@@ -76,6 +76,7 @@ final class DirectAUHALMicCapture {
         st = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &clientFmt, UInt32(MemoryLayout<AudioStreamBasicDescription>.size))
         guard st == noErr else { throw fail(st, "设置 AUHAL 单声道格式失败") }
 
+
         var maxFrames: UInt32 = 0
         var maxFramesSize = UInt32(MemoryLayout<UInt32>.size)
         if AudioUnitGetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxFrames, &maxFramesSize) == noErr,
@@ -217,6 +218,15 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
 
     private var latestTranscript: String = ""
     private var sessionStartTime: Date = Date()
+    private let sessionTokenLock = NSLock()
+    private var sessionTokenCounter: UInt64 = 0
+    private var activeSessionToken: UInt64 = 0
+
+    private func getLatestTranscript() -> String {
+        sampleLock.lock()
+        defer { sampleLock.unlock() }
+        return latestTranscript
+    }
 
     public private(set) var isUsingSenseVoice: Bool = false
     public private(set) var isFullPrecisionFP32: Bool = false
@@ -225,28 +235,28 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     public var activeSessionUsesAnyCloudASR: Bool {
         activeSessionUsesCloudSeedASR || activeSessionUsesOpenAIASR
     }
-    /// Latest live streaming transcript from Seed-ASR (available at `t=0ms` on stop trigger before `enable_nonstream` two-pass finishes).
-    public var currentCloudStreamingDraft: String {
-        sampleLock.lock()
-        let usingVolc = activeSessionUsesCloudSeedASR
-        sampleLock.unlock()
-        guard usingVolc else { return "" }
-        let serverSnap = seedASRClient.currentServerTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
-        return serverSnap.isEmpty ? latestTranscript.trimmingCharacters(in: .whitespacesAndNewlines) : serverSnap
-    }
 
     /// Latest live streaming transcript across Seed-ASR or local SenseVoice (empty for batch OpenAI Whisper).
     public var currentLiveStreamingDraft: String {
         sampleLock.lock()
         let usingVolc = activeSessionUsesCloudSeedASR
         let usingOpenAI = activeSessionUsesOpenAIASR
+        let localSnap = latestTranscript
         sampleLock.unlock()
         if usingOpenAI { return "" }
         if usingVolc {
             let serverSnap = seedASRClient.currentServerTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
             if !serverSnap.isEmpty { return serverSnap }
         }
-        return latestTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+        return localSnap.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Current trailing silence duration in seconds (`<1µs` lock read), used by optional Web AI idle guard.
+    public var currentTrailingSilenceSeconds: Double {
+        sampleLock.lock()
+        defer { sampleLock.unlock() }
+        guard isCaptureActive, hasDetectedSpeechOverall else { return 0.0 }
+        return Double(consecutiveSilentSamples) / Double(max(1, Int(currentSampleRate)))
     }
 
     /// Active ASR backend label captured before `finishStreaming()` resets session flags.
@@ -274,9 +284,11 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     public var enableWhisperAGC: Bool = true
     public var speechLocale: String = "auto"
     public var onPartialResult: ((_ text: String, _ flushTrailingChar: Bool) -> Void)?
+    public var onTokenizedPartialResult: ((_ token: UInt64, _ text: String, _ flushTrailingChar: Bool) -> Void)?
     public var onModelReady: (() -> Void)?
     public var onCloudFailoverNotice: ((_ reason: String) -> Void)?
     public var onError: ((String) -> Void)?
+    public var onTokenizedError: ((_ token: UInt64, _ message: String) -> Void)?
     private var didFlushMicroPauseTail: Bool = false
     private var openAIActiveHotwords: [String] = []
     private var openAIActiveLocale: String = "auto"
@@ -349,19 +361,24 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
 
     private func setupSeedASRCallbacks() {
         seedASRClient.onStreamingTranscript = { [weak self] text, isDefinite in
-            guard let self else { return }
+            guard let self, !text.isEmpty else { return }
             self.sampleLock.lock()
             let usingCloud = self.activeSessionUsesCloudSeedASR
-            if usingCloud {
+            let capturing = self.isCaptureActive
+            let tok = self.activeSessionToken
+            var shouldEmit = false
+            if usingCloud && capturing && tok != 0 {
                 self.didFlushMicroPauseTail = isDefinite
+                if text != self.latestTranscript || isDefinite {
+                    self.latestTranscript = text
+                    shouldEmit = true
+                }
             }
             self.sampleLock.unlock()
 
-            guard usingCloud, self.isHardwareCaptureRunning, !text.isEmpty else { return }
-            if text != self.latestTranscript || isDefinite {
-                self.latestTranscript = text
-                self.onPartialResult?(text, isDefinite)
-            }
+            guard shouldEmit else { return }
+            self.onTokenizedPartialResult?(tok, text, isDefinite)
+            self.onPartialResult?(text, isDefinite)
         }
 
         seedASRClient.onConnectionFallbackNeeded = { [weak self] reason in
@@ -644,6 +661,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         )
     }
 
+
     private static var currentAudioRouteAllowsHotStandby: Bool {
         shouldAllowHotMicStandby(
             inputTransport: defaultDeviceTransportType(isInput: true),
@@ -686,25 +704,44 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
 
     /// Non-blocking ultra-fast streaming start: launches CoreAudio tap on dedicated `.userInteractive` queue
     /// so `@MainActor` UI responds in 0.0ms without dropping the first spoken syllable!
+    @discardableResult
     public func startStreamingAsync(
         localeIdentifier: String = "auto",
         contextualStrings: [String] = [],
         dialogContext: [String] = []
-    ) {
+    ) -> UInt64 {
+        sessionTokenLock.lock()
+        sessionTokenCounter &+= 1
+        let token = sessionTokenCounter
+        sessionTokenLock.unlock()
+
+        sampleLock.lock()
+        activeSessionToken = token
+        latestTranscript = ""
+        sampleLock.unlock()
+
         audioControlQueue.async { [weak self] in
             guard let self else { return }
+            self.sampleLock.lock()
+            let stillCurrent = (self.activeSessionToken == token)
+            self.sampleLock.unlock()
+            guard stillCurrent else { return }
             do {
                 try self.startStreamingInternal(
+                    sessionToken: token,
                     localeIdentifier: localeIdentifier,
                     contextualStrings: contextualStrings,
                     dialogContext: dialogContext
                 )
             } catch {
+                let msg = error.localizedDescription
                 DispatchQueue.main.async {
-                    self.onError?(error.localizedDescription)
+                    self.onTokenizedError?(token, msg)
+                    self.onError?(msg)
                 }
             }
         }
+        return token
     }
 
     /// Wakes hardware microphone immediately on KeyDown (before key release) ONLY when the capture route
@@ -713,6 +750,10 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         guard Self.isMicrophoneAuthorized else { return }
         audioControlQueue.async { [weak self] in
             guard let self else { return }
+            self.sampleLock.lock()
+            let capturing = self.isCaptureActive
+            self.sampleLock.unlock()
+            guard !capturing else { return }
             guard Self.currentRouteSupportsZeroImpactStandby else { return }
             self.idleHardwareShutdownWorkItem?.cancel()
             self.idleHardwareShutdownWorkItem = nil
@@ -828,8 +869,8 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         sampleLock.lock()
         let capturing = self.isCaptureActive
         if !capturing {
-            // Hot-standby mode: silently maintain a rolling ~220ms pre-roll ring buffer (zero network/CPU/UI work)
-            let maxPreRoll = max(1600, Int(Double(self.currentSampleRate) * 0.22))
+            // Hot-standby mode: silently maintain a rolling ~280ms pre-roll ring buffer (zero network/CPU/UI work)
+            let maxPreRoll = max(2400, Int(Double(self.currentSampleRate) * 0.28))
             self.preRollSamples.append(contentsOf: UnsafeBufferPointer(start: channel0, count: count))
             if self.preRollSamples.count > maxPreRoll {
                 self.preRollSamples.removeFirst(self.preRollSamples.count - maxPreRoll)
@@ -875,7 +916,8 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             }
         } else {
             self.consecutiveSilentSamples += count
-            let maxIdlePreRoll = Int(self.currentSampleRate) / 4
+            // Keep 500ms of pre-onset audio so soft unvoiced initials (s/sh/x/z/c/f/h/q/t) are NEVER trimmed before vowel peak!
+            let maxIdlePreRoll = Int(self.currentSampleRate) / 2
             if !currentlyOpenAICloud && !self.hasDetectedSpeechInSegment && self.activeSegmentSamples.count > maxIdlePreRoll {
                 let excess = self.activeSegmentSamples.count - maxIdlePreRoll
                 self.activeSegmentSamples.removeFirst(excess)
@@ -900,6 +942,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     }
 
     private func startStreamingInternal(
+        sessionToken: UInt64,
         localeIdentifier: String = "auto",
         contextualStrings: [String] = [],
         dialogContext: [String] = []
@@ -919,8 +962,14 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             loadSenseVoiceIfAvailable()
         }
 
+        sampleLock.lock()
+        guard activeSessionToken == sessionToken else {
+            sampleLock.unlock()
+            return
+        }
         latestTranscript = ""
         sessionStartTime = Date()
+        sampleLock.unlock()
 
         let cleanSpeechKey = volcSpeechAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanCloudJWT = cloudTrialJWT.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -976,8 +1025,8 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                 openAIASRClient.prewarmConnection(baseURL: openAIASRBaseURL, apiKey: cleanOpenAIKey)
             }
 
-            // Seamlessly prepend up to 180ms of hot-standby pre-roll audio so the opening syllable is 100% preserved!
-            let maxInjectSamples = max(800, Int(Double(hwRate) * 0.18))
+            // Seamlessly prepend up to 260ms of hot-standby pre-roll audio so the opening 1–2 characters are 100% preserved!
+            let maxInjectSamples = max(1600, Int(Double(hwRate) * 0.26))
             sampleLock.lock()
             let preRollToInject: [Float] = preRollSamples.count > maxInjectSamples
                 ? Array(preRollSamples.suffix(maxInjectSamples))
@@ -1066,14 +1115,26 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             try engine.start()
         }
 
+        sampleLock.lock()
+        isCaptureActive = true
+        sampleLock.unlock()
+
         fallbackTask = recognizer.recognitionTask(with: request) { [weak self] result, _ in
             guard let self, let result else { return }
             let text = result.bestTranscription.formattedString
-            if !text.isEmpty {
-                DispatchQueue.main.async {
-                    self.latestTranscript = text
-                    self.onPartialResult?(text, false)
-                }
+            guard !text.isEmpty else { return }
+            self.sampleLock.lock()
+            let capturing = self.isCaptureActive
+            let tok = self.activeSessionToken
+            let shouldEmit = capturing && tok == sessionToken && tok != 0
+            if shouldEmit {
+                self.latestTranscript = text
+            }
+            self.sampleLock.unlock()
+            guard shouldEmit else { return }
+            DispatchQueue.main.async {
+                self.onTokenizedPartialResult?(tok, text, false)
+                self.onPartialResult?(text, false)
             }
         }
     }
@@ -1111,9 +1172,16 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         }
 
         if shouldFlushTail {
+            self.sampleLock.lock()
+            let tok = self.activeSessionToken
+            let capturing = self.isCaptureActive
+            let snap = self.latestTranscript
+            self.sampleLock.unlock()
+            guard capturing, tok != 0, !snap.isEmpty else { return }
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.isHardwareCaptureRunning, !self.latestTranscript.isEmpty else { return }
-                self.onPartialResult?(self.latestTranscript, true)
+                guard let self else { return }
+                self.onTokenizedPartialResult?(tok, snap, true)
+                self.onPartialResult?(snap, true)
             }
         }
     }
@@ -1286,13 +1354,18 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                     }
                 }
                 let fullCombined = self.frozenTranscriptPrefix
+                let capturing = self.isCaptureActive
+                let tok = self.activeSessionToken
+                let shouldEmit = capturing && tok != 0 && !fullCombined.isEmpty
+                if shouldEmit {
+                    self.latestTranscript = fullCombined
+                }
                 self.isDecodingChunk = false
                 self.sampleLock.unlock()
 
-                if !fullCombined.isEmpty {
+                if shouldEmit {
                     DispatchQueue.main.async {
-                        guard self.isHardwareCaptureRunning else { return }
-                        self.latestTranscript = fullCombined
+                        self.onTokenizedPartialResult?(tok, fullCombined, true)
                         self.onPartialResult?(fullCombined, true)
                     }
                 }
@@ -1304,9 +1377,13 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         if hasDetectedSpeechInSegment && silenceSeconds >= 0.185 && !didFlushMicroPauseTail && !latestTranscript.isEmpty {
             didFlushMicroPauseTail = true
             let cached = latestTranscript
+            let tok = activeSessionToken
+            let capturing = isCaptureActive
             sampleLock.unlock()
+            guard capturing, tok != 0 else { return }
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.isHardwareCaptureRunning else { return }
+                guard let self else { return }
+                self.onTokenizedPartialResult?(tok, cached, true)
                 self.onPartialResult?(cached, true)
             }
             return
@@ -1339,52 +1416,109 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             if latestFrozen == prefixCopy {
                 self.lastDecodedVoiceSampleMark = voiceMarkSnapshot
             }
+            let combined = latestFrozen + activeText
+            let capturing = self.isCaptureActive
+            let tok = self.activeSessionToken
+            let shouldEmit = (latestFrozen == prefixCopy) && !activeText.isEmpty && capturing && tok != 0 && (combined != self.latestTranscript)
+            if shouldEmit {
+                self.latestTranscript = combined
+            }
             self.isDecodingChunk = false
             self.sampleLock.unlock()
 
-            guard latestFrozen == prefixCopy, !activeText.isEmpty else { return }
-            let combined = latestFrozen + activeText
-
+            guard shouldEmit else { return }
             DispatchQueue.main.async {
-                guard self.isHardwareCaptureRunning else { return }
-                if combined != self.latestTranscript {
-                    self.latestTranscript = combined
-                    self.onPartialResult?(combined, false)
-                }
+                self.onTokenizedPartialResult?(tok, combined, false)
+                self.onPartialResult?(combined, false)
             }
         }
     }
 
-    private func takeCloudFinishSnapshot() -> (wasVolcCloud: Bool, wasOpenAICloud: Bool, hadSpeech: Bool, backup: [Float], sr: Int32, hotwords: [String], locale: String) {
+    private struct CloudFinishSnapshot {
+        let wasVolcCloud: Bool
+        let wasOpenAICloud: Bool
+        let hadSpeech: Bool
+        let backup: [Float]
+        let sr: Int32
+        let hotwords: [String]
+        let locale: String
+        let elapsed: Double
+    }
+
+    private func takeCloudFinishSnapshot() -> CloudFinishSnapshot {
         sampleLock.lock()
         defer { sampleLock.unlock() }
         let wasVolc = activeSessionUsesCloudSeedASR
         let wasOpenAI = activeSessionUsesOpenAIASR
         activeSessionUsesCloudSeedASR = false
         activeSessionUsesOpenAIASR = false
+        activeSessionToken = 0
         let hadAnySpeech = hasDetectedSpeechOverall
         let backupSamples = cloudFailoverBackupSamples
         let backupSR = currentSampleRate
         let hw = openAIActiveHotwords
         let loc = openAIActiveLocale
+        let elapsed = Date().timeIntervalSince(sessionStartTime)
         openAIActiveHotwords = []
         cloudFailoverBackupSamples.removeAll(keepingCapacity: false)
-        return (wasVolc, wasOpenAI, hadAnySpeech, backupSamples, backupSR, hw, loc)
+        return CloudFinishSnapshot(
+            wasVolcCloud: wasVolc,
+            wasOpenAICloud: wasOpenAI,
+            hadSpeech: hadAnySpeech,
+            backup: backupSamples,
+            sr: backupSR,
+            hotwords: hw,
+            locale: loc,
+            elapsed: elapsed
+        )
     }
 
-    public func finishStreaming() async -> (transcript: String, duration: Double) {
-        let elapsed = Date().timeIntervalSince(sessionStartTime)
-        liveTimer?.cancel()
-        liveTimer = nil
-        cloudWatchdogTimer?.cancel()
-        cloudWatchdogTimer = nil
+    public func finishStreaming(
+        expectedToken: UInt64? = nil,
+        onIntermediateDraft: (@Sendable (String) -> Void)? = nil
+    ) async -> (transcript: String, duration: Double) {
         AudioLevelBus.shared.reset()
 
-        let (wasUsingVolcCloud, wasUsingOpenAICloud, hadAnySpeech, backupSamples, backupSR, openAIHotwords, openAILocale) = takeCloudFinishSnapshot()
+        // Queue barrier on `audioControlQueue`: guarantees any queued `startStreamingInternal` has completed
+        // before snapshotting session flags and stopping capture — eliminating cold-start races & stale transcript leaks!
+        let snapshotOpt: CloudFinishSnapshot? = await withCheckedContinuation { cont in
+            audioControlQueue.async { [weak self] in
+                guard let self else {
+                    cont.resume(returning: nil)
+                    return
+                }
+                self.sampleLock.lock()
+                let tokenMatches = (expectedToken == nil || self.activeSessionToken == expectedToken)
+                let started = tokenMatches && self.isCaptureActive
+                self.sampleLock.unlock()
 
-        audioControlQueue.async { [weak self] in
-            self?.pauseActiveTapOnly()
+                guard started else {
+                    if tokenMatches {
+                        self.clearSessionBuffers()
+                        self.pauseActiveTapOnly()
+                    }
+                    cont.resume(returning: nil)
+                    return
+                }
+
+                let snap = self.takeCloudFinishSnapshot()
+                self.pauseActiveTapOnly()
+                cont.resume(returning: snap)
+            }
         }
+
+        guard let snap = snapshotOpt else {
+            return ("", 0)
+        }
+
+        let wasUsingVolcCloud = snap.wasVolcCloud
+        let wasUsingOpenAICloud = snap.wasOpenAICloud
+        let hadAnySpeech = snap.hadSpeech
+        let backupSamples = snap.backup
+        let backupSR = snap.sr
+        let openAIHotwords = snap.hotwords
+        let openAILocale = snap.locale
+        let elapsed = snap.elapsed
 
         if wasUsingOpenAICloud {
             guard hadAnySpeech, backupSamples.count > Int(backupSR) / 8 else {
@@ -1447,7 +1581,9 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                 }
                 let errMsg = error.localizedDescription
                 clearSessionBuffers()
+                let errToken = expectedToken ?? 0
                 DispatchQueue.main.async { [weak self] in
+                    self?.onTokenizedError?(errToken, "云端语音识别失败：\(errMsg)")
                     self?.onError?("云端语音识别失败：\(errMsg)")
                 }
                 return ("", elapsed)
@@ -1458,13 +1594,16 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         }
 
         if wasUsingVolcCloud {
-            if !hadAnySpeech && latestTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !hadAnySpeech && getLatestTranscript().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 seedASRClient.stopAndReset()
                 clearSessionBuffers()
                 return ("", elapsed)
             }
 
-            if let cloudFinal = await seedASRClient.finishAndAwaitFinalTranscript(timeoutMs: 1200),
+            if let cloudFinal = await seedASRClient.finishAndAwaitFinalTranscript(
+                timeoutMs: 1200,
+                onIntermediateTranscript: onIntermediateDraft
+            ),
                !cloudFinal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 clearSessionBuffers()
                 DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .milliseconds(120)) { [weak self] in
@@ -1495,7 +1634,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                     return (localFallback, elapsed)
                 }
             }
-            let partialCached = latestTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+            let partialCached = getLatestTranscript().trimmingCharacters(in: .whitespacesAndNewlines)
             clearSessionBuffers()
             return (partialCached, elapsed)
         }
@@ -1530,7 +1669,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
 
         fallbackRequest?.endAudio()
         try? await Task.sleep(nanoseconds: 35_000_000)
-        let finalString = latestTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalString = getLatestTranscript().trimmingCharacters(in: .whitespacesAndNewlines)
         clearSessionBuffers()
         return (finalString, elapsed)
     }
@@ -1688,6 +1827,8 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
 
     private func clearSessionBuffers() {
         sampleLock.lock()
+        activeSessionToken = 0
+        latestTranscript = ""
         activeSessionUsesCloudSeedASR = false
         activeSessionUsesOpenAIASR = false
         openAIActiveHotwords = []

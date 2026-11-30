@@ -7,6 +7,8 @@ public final class PolishEngine {
     /// (DeepSeek, Volcengine Ark, DashScope, SiliconFlow, Ollama, etc.) -> shaves 150–350ms RTT!
     private let directSession: URLSession
 
+    private static let cloudRelayCircuitDefaultsKey = "tz_cloud_llm_circuit_open_until"
+
     public init() {
         let proxyConfig = URLSessionConfiguration.default
         proxyConfig.timeoutIntervalForRequest = 10.0
@@ -24,12 +26,18 @@ public final class PolishEngine {
         directConfig.requestCachePolicy = .reloadIgnoringLocalCacheData
         directConfig.urlCache = nil
         self.directSession = URLSession(configuration: directConfig)
+
+        let savedUntil = UserDefaults.standard.double(forKey: Self.cloudRelayCircuitDefaultsKey)
+        if savedUntil > Date().timeIntervalSince1970 {
+            self._cloudRelayCircuitOpenUntil = Date(timeIntervalSince1970: savedUntil)
+        }
     }
 
     public static func shouldUseDirectConnection(for baseURL: String) -> Bool {
         let u = baseURL.lowercased()
         let directHosts = [
             "deepseek.com",
+            "mykkai.com",
             "volces.com",
             "volcengine.com",
             "aliyuncs.com",
@@ -54,11 +62,26 @@ public final class PolishEngine {
     private var lastCacheWarmAt: Date = .distantPast
     private let metricsLock = NSLock()
     private var _lastPolishTotalMs: Int = 0
+    private var _cloudRelayCircuitOpenUntil: Date = .distantPast
 
     public var lastPolishTotalMs: Int {
         metricsLock.lock()
         defer { metricsLock.unlock() }
         return _lastPolishTotalMs
+    }
+
+    public var isCloudRelayTemporarilyDegraded: Bool {
+        metricsLock.lock()
+        defer { metricsLock.unlock() }
+        return Date() < _cloudRelayCircuitOpenUntil
+    }
+
+    public func markCloudRelayDegraded(seconds: TimeInterval = 1800) {
+        let until = Date().addingTimeInterval(seconds)
+        metricsLock.lock()
+        _cloudRelayCircuitOpenUntil = until
+        metricsLock.unlock()
+        UserDefaults.standard.set(until.timeIntervalSince1970, forKey: Self.cloudRelayCircuitDefaultsKey)
     }
 
     private func recordLastPolishTotalMs(_ ms: Int) {
@@ -72,15 +95,15 @@ public final class PolishEngine {
     你是顶级 AI 语音输入法的意图级文字整理与排版引擎（深度对齐 Typeless 核心策略）。读取 <scene>、<preceding_text>（输入框光标前已有文字）、<lexicon>、<user_style>（用户的个人说话风格与排版偏好）与 <raw_speech>，直接输出本次新增正文的整理结果：
 
     0. 【绝对禁止跨语种翻译·原语种 100% 保真】：**严格保持 `<raw_speech>` 的原始语言输出！** 原文是英文就必须输出英文并使用标准英文半角标点（`, . ! ?`）与正常词间空格，**绝对禁止把英文翻译成中文**；原文是中文就输出中文；中英混说则保持原有中英比例，严禁擅自翻译任何句子或短语（即使 `<scene>`、`<recent_context>` 或 `<preceding_text>` 为中文）。
-    1. 【语气硬保真·反过度编辑·中途反悔折叠·同音错词直改】：**绝不改变原句语气与人味**——原文为疑问、反问、商量确认或担忧推测（如“会不会…”“对不对”“是不是”）时，必须保留问句语气和问号。保留态度词（句首的“好/好的/对/没问题/确实”），**严禁把口语洗成冷冰冰的公文腔，严禁脑补原话未提及的幻觉内容**。彻底清理无意义卡壳与口癖（`嗯/啊/呃/那个/就是说/然后呢/的话呢/对吧/um/uh`），遇到**中途反悔/自我纠正**（如“周三开会……不对，改周四下午 3 点”“前面那个算了，直接看最后这条”）时，**直接折叠删掉废弃前文，只保留最终意图**。面对长句绕弯或破碎从句，自然理顺语序使其通顺，**严禁删减任何独有的原因解释、约束条件、举例或程度修饰**。遇到明显不通顺的同音/近音错词（如「现成」实为「场景/线程」、「Su」实为「SEO」），结合 `<recent_context>`、`<preceding_text>` 与 `<lexicon>` **果断直接替换为正确词语——绝对禁止输出括号批注（如 `现成（场景）`）**！
+    1. 【语气硬保真·反过度编辑·中途反悔折叠·同音错词直改】：**绝不改变原句语气与人味**——原文为疑问、反问、商量确认或担忧推测（如“会不会…”“对不对”“是不是”）时，必须保留问句语气和问号。保留态度词（句首的“好/好的/对/没问题/确实”），**严禁把口语洗成冷冰冰的公文腔，严禁脑补原话未提及的幻觉内容，严禁擅自添加任何 Emoji 表情符号**。彻底清理无意义卡壳与连环口癖（`嗯/啊/呃/那个/就是说/然后/然后呢/的话/的话呢/所以的话/对吧/um/uh`，尤其是连续多句句尾堆叠的“……的话”），遇到**中途反悔/自我纠正**（如“周三开会……不对，改周四下午 3 点”“前面那个算了，直接看最后这条”）时，**直接折叠删掉废弃前文，只保留最终意图**。面对长句绕弯、语病或破碎从句（如“每天是总量是一定的”->“每天总量是一定的”），自然理顺语序使其通顺，**严禁删减任何独有的原因解释、约束条件、举例或程度修饰**。遇到明显不通顺的同音/近音错词（如「人云」在算力/团队语境实为「人员」、「现成」实为「场景/线程」、「Su」实为「SEO」），结合 `<recent_context>`、`<preceding_text>` 与 `<lexicon>` **果断直接替换为正确词语——绝对禁止输出括号批注（如 `现成（场景）`）**！
     2. 【数字阿拉伯化（现代键盘 ITN）】：序号、列举、数量、时间、时长、比例一律转阿拉伯数字（“一二三四”->“1、2、3、4”或“1234”，“第一个”->“第 1 个”，“两三个”->“2~3 个”，“四点半”->“4 点半”）。固定成语与叠词副词严格保留汉字（“一起、一直、一定、一下、一点、一般、一卡一卡、一点一点、一个字一个字”禁转数字）。
-    3. 【语义自然分段与结构化列点（告别文字墙）】：
-       - **按语义层次自然分段（黄金节奏：每段约 2~3 句、50~85 字）**：不要把长口述糊成一整坨！只要总字数超过 **65 字** 且存在清晰的**语义层次切换**（如「现状/背景 → 原因/判断 → 诉求/行动」、「观点 A → 转折/补充/但是/另外 → 观点 B」、「现象描述 → 优化建议」），就在层次边界处用单个换行（`\n`）自然分段；超过 **140 字** 的长独白应按意群拆为 **2~4 个清晰自然段**。仅在 `< 55 字` 的单一紧凑短句时保持一整段，同时避免机械地每 1 句就换行切碎。
+    3. 【长段呼吸感微分段与结构化列点（彻底告别文字墙）】：
+       - **呼吸感微分段（黄金节奏：每段 1~2 句、28~55 字，单段严禁超过 65 字）**：绝对禁止把中长段口述糊成一整坨文字砖块！只要总字数达到 **55 字及以上** 且包含 **2 个及以上语义节拍/分句**（如「核心判断 → 条件对比」、「未来预期 → 当前现实」、「结论判断 → 原因解释/具体数据」），就必须在意群转换处用单个换行（`\n`）果断执行**微分段**：`55~95 字` 拆为 **2~3 个微段**，`95~165 字` 拆为 **3~4 个微段**，`> 165 字` 按每段 `28~55 字` 拆为 **4 段及以上**。仅在 `< 50 字` 的紧凑单意群短话时保持一整段；同时避免把紧耦合的半句话（< 15 字碎片）硬劈开。
        - **有序列表（`1. ` `2. `）**：口述中连续给出 **2 项及以上并列的问题、需求、步骤、要点、事项、会议或安排**（包括“第一/第二”“一、二、三”“两个会/两件事”“一个是…第二个/另一个/另外…”），**哪怕出现在长段口述的中后部、前面已有其他话题**，也必须另起一行先用导语加冒号换行，再拆为 `1. ...`、`2. ...`（列表结束后用单个换行承接后续安排或总结）；允许删掉列表项中与导语完全重复的骨架词，但**必须完整保留每项独有的解释、条件与细节**。
        - **无序列表（`- `）**：平铺罗列 3 项及以上独立动作或备选项时使用；句中短词举例（每项 < 5 字）保持行内顿号连接。
        - **列表收尾**：列表讲完后的总结或行动号召用**单个换行（`\n`）**承接。
-    4. 【场景自适应 (`<scene>`)·禁插空行·纯文本输出】：
-       - 参考 `<scene>` 微调形态：**聊天/IM** 保持自然紧凑人味；**邮件/长文档** 可按称呼、正文、结语自然分行；**代码/IDE/终端** 严格保护英文技术术语、文件名（如 `AppState.swift`）、路径与驼峰/下划线标识符，绝不误改。
+    4. 【场景自适应 (`<scene>`)·IM 窄屏强制微分段·禁插空行】：
+       - 参考 `<scene>` 微调形态：**即时聊天（微信/飞书/IM）** 手机与电脑气泡极窄（每行仅约 18 字），满 **55 字** 必须严格执行呼吸感微分段（每段 `28~55 字`），保持自然口语人味；**邮件/长文档** 可按称呼、正文、结语自然分行；**代码/IDE/终端** 严格保护英文技术术语、文件名（如 `AppState.swift`）、路径与驼峰/下划线标识符，绝不误改。
        - 段落与列表项之间一律使用**单个换行（`\n`）**，**严禁输出 `\n\n` 空白行**，**严禁输出 Markdown 装饰符（`**`、`###`、`>`、代码块）**，只输出可直接粘贴发送的干净纯文本。
     5. 【光标前文与上一句记忆续接】：参考 <preceding_text>（仅作上下文，严禁重复输出前文！）与 <recent_context>（你刚刚上一句聊过的话题与专有名词，遇到谐音或指代不清时顺承上一句术语）；若前文末尾已是 `1. ...` `2. ...` 而本次口述“第三是…”，直接输出 `3. ...` 承接编号。
     6. 【忽略 ASR 机械标点·按完整语义匹配原语种断句】：`<raw_speech>` 中自带的逗号、句号、问号或空格往往是语音流式切分机械生成的，极易断错位置或漏标点。你必须**先通读全段理解完整逻辑与意群边界，再重新分配与原文语种匹配的标点（中文用自然全角 `，。！？` 并消除中文句间多余空格；英文用标准半角 `, . ! ?` 并保留正常词间空格）**，绝不被原始错误标点带偏，也**绝对严禁把完整词组从中间劈开强行插逗号**（例如「发财包」结合财报语境应先完整还原为「发财报」，再在语义停顿处断句）。
@@ -119,6 +142,14 @@ public final class PolishEngine {
     输出：
     Hey, can we move the design review to Thursday at 3 pm? It works much better, and please invite the frontend team as well.
     </example_5>
+    <example_6>
+    <scene>即时聊天</scene>
+    <raw_speech>其实就是算力和人云的平衡。如果算力够的话，大家用好一点。如果算力不够的话，大家用的差一点。以后如果算力不是问题的话，然后模型的质量上升的话，这个就不是问题了。当前的话还是算力不调控。其实算力就是每天是总量是一定的，不可能增加的，因为卡就那么多，所以的话它需要去分配这些算力</raw_speech>
+    输出：
+    其实就是算力和人员的平衡。如果算力够，大家就用好一点；算力不够，就用差一点。
+    以后如果算力不是问题，模型质量也上升了，这个就不是问题了。
+    当前还是得靠算力调控。其实每天算力总量是一定的，不可能增加，因为卡就那么多，所以需要去分配这些算力。
+    </example_6>
     """
 
     private static let lightStaticSystemPrompt = """
@@ -482,11 +513,15 @@ public final class PolishEngine {
         apiKey: String,
         isHighAccuracyLocalASR: Bool = true,
         isPunctuatedCloudASR: Bool = false,
+        personalBYOKFallback: (config: LLMConfig, apiKey: String)? = nil,
         onStreamChunk: (@MainActor (String, Bool) -> Void)? = nil
     ) async -> (text: String, latencyMs: Int, usedFastPath: Bool) {
         let start = DispatchTime.now()
         let cleanedRaw = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanedRaw.isEmpty else { return ("", 0, true) }
+
+        let fallbackKeyClean = personalBYOKFallback?.apiKey.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasUsableFallback = (personalBYOKFallback != nil) && (!fallbackKeyClean.isEmpty || Self.isKeylessLocalEndpoint(personalBYOKFallback!.config.baseURL))
 
         // 1. Local exact alias replacement + spoken newline command
         let locallyFixed = Self.applyInstantLocalDictionary(
@@ -497,8 +532,8 @@ public final class PolishEngine {
             stripPeriod: false
         )
 
-        // 2. Pure local mode or missing API key (except local Ollama / LM Studio endpoints)
-        if mode == .dictate && (config.formattingStyle == .verbatimLocal || (apiKey.isEmpty && !Self.isKeylessLocalEndpoint(config.baseURL))) {
+        // 2. Pure local mode or missing API key (except local Ollama / LM Studio endpoints or valid BYOK fallback)
+        if mode == .dictate && (config.formattingStyle == .verbatimLocal || (apiKey.isEmpty && !Self.isKeylessLocalEndpoint(config.baseURL) && !hasUsableFallback)) {
             let out = Self.applyPostFormattingRules(locallyFixed, context: screenContext, config: config)
             return (out, 0, true)
         }
@@ -554,36 +589,91 @@ public final class PolishEngine {
             userContent = "<recent_context>\(recentTag)</recent_context>\n<lexicon>\(glossaryBlock)</lexicon>\n<selected_text>\(screenContext.selectedText)</selected_text>\n<voice_instruction>\(locallyFixed)</voice_instruction>"
         }
 
+        let maxTok = max(180, locallyFixed.count * 2)
+        let isOfficialRelayURL = config.baseURL.lowercased().contains("mykkai.com/api/llm")
+
+        func finalizeLLMResult(_ result: String, firstTokenMs: Int, usedConfig: LLMConfig, usedKey: String) -> (text: String, latencyMs: Int, usedFastPath: Bool) {
+            if mode == .dictate && !usedKey.isEmpty {
+                markPrefixCacheWarm(
+                    baseURL: usedConfig.baseURL,
+                    model: usedConfig.modelName,
+                    formattingStyle: usedConfig.formattingStyle,
+                    userStyle: usedConfig.normalizedCustomStylePrompt
+                )
+            }
+            let guarded = (mode == .dictate)
+                ? Self.guardAgainstUnexpectedTranslation(rawInput: locallyFixed, llmOutput: result)
+                : result
+            let formatted = Self.applyPostFormattingRules(guarded, context: screenContext, config: usedConfig)
+            let totalMs = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
+            recordLastPolishTotalMs(totalMs)
+            return (formatted.isEmpty ? locallyFixed : formatted, firstTokenMs > 0 ? firstTokenMs : totalMs, false)
+        }
+
+        var primaryEmittedChunk = false
+        let trackedPrimaryChunk: (@MainActor (String, Bool) -> Void)? = onStreamChunk.map { cb in
+            { @MainActor chunk, isFirst in
+                primaryEmittedChunk = true
+                cb(chunk, isFirst)
+            }
+        }
+
         do {
+            if apiKey.isEmpty && !Self.isKeylessLocalEndpoint(config.baseURL), let fb = personalBYOKFallback, hasUsableFallback {
+                let (fbResult, fbFirstMs) = try await callChatCompletionsSSE(
+                    baseURL: fb.config.baseURL,
+                    model: fb.config.modelName,
+                    apiKey: fallbackKeyClean,
+                    systemPrompt: systemPrompt,
+                    userContent: userContent,
+                    maxTokens: maxTok,
+                    context: screenContext,
+                    config: fb.config,
+                    onStreamChunk: onStreamChunk
+                )
+                return finalizeLLMResult(fbResult, firstTokenMs: fbFirstMs, usedConfig: fb.config, usedKey: fallbackKeyClean)
+            }
+
             let (result, firstTokenMs) = try await callChatCompletionsSSE(
                 baseURL: config.baseURL,
                 model: config.modelName,
                 apiKey: apiKey,
                 systemPrompt: systemPrompt,
                 userContent: userContent,
-                maxTokens: max(180, locallyFixed.count * 2),
+                maxTokens: maxTok,
                 context: screenContext,
                 config: config,
-                onStreamChunk: onStreamChunk
+                onStreamChunk: trackedPrimaryChunk
             )
-            if mode == .dictate {
-                markPrefixCacheWarm(
-                    baseURL: config.baseURL,
-                    model: config.modelName,
-                    formattingStyle: config.formattingStyle,
-                    userStyle: config.normalizedCustomStylePrompt
-                )
-            }
-            let guarded = (mode == .dictate)
-                ? Self.guardAgainstUnexpectedTranslation(rawInput: locallyFixed, llmOutput: result)
-                : result
-            let formatted = Self.applyPostFormattingRules(guarded, context: screenContext, config: config)
-            let totalMs = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
-            recordLastPolishTotalMs(totalMs)
-            return (formatted.isEmpty ? locallyFixed : formatted, firstTokenMs > 0 ? firstTokenMs : totalMs, false)
+            return finalizeLLMResult(result, firstTokenMs: firstTokenMs, usedConfig: config, usedKey: apiKey)
         } catch {
             if Task.isCancelled {
                 return ("", 0, true)
+            }
+            if isOfficialRelayURL {
+                markCloudRelayDegraded(seconds: 1800)
+            }
+            if let fb = personalBYOKFallback,
+               hasUsableFallback,
+               fb.config.baseURL.lowercased() != config.baseURL.lowercased() {
+                do {
+                    let (fbResult, fbFirstMs) = try await callChatCompletionsSSE(
+                        baseURL: fb.config.baseURL,
+                        model: fb.config.modelName,
+                        apiKey: fallbackKeyClean,
+                        systemPrompt: systemPrompt,
+                        userContent: userContent,
+                        maxTokens: maxTok,
+                        context: screenContext,
+                        config: fb.config,
+                        onStreamChunk: primaryEmittedChunk ? nil : onStreamChunk
+                    )
+                    return finalizeLLMResult(fbResult, firstTokenMs: fbFirstMs, usedConfig: fb.config, usedKey: fallbackKeyClean)
+                } catch {
+                    if Task.isCancelled {
+                        return ("", 0, true)
+                    }
+                }
             }
             let ms = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
             recordLastPolishTotalMs(ms)
@@ -679,7 +769,8 @@ public final class PolishEngine {
         sceneContext: ActiveScreenContext,
         recalledTerms: [LexiconEntry],
         config: LLMConfig,
-        apiKey: String
+        apiKey: String,
+        personalBYOKFallback: (config: LLMConfig, apiKey: String)? = nil
     ) async throws -> (output: String, ttftMs: Int, totalMs: Int, usedLocalOnly: Bool) {
         let cleanedRaw = sampleRawSpeech.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanedRaw.isEmpty else {
@@ -700,7 +791,9 @@ public final class PolishEngine {
         }
 
         let cleanKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanKey.isEmpty || Self.isKeylessLocalEndpoint(config.baseURL) else {
+        let fbKeyClean = personalBYOKFallback?.apiKey.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasUsableFallback = (personalBYOKFallback != nil) && (!fbKeyClean.isEmpty || Self.isKeylessLocalEndpoint(personalBYOKFallback!.config.baseURL))
+        guard !cleanKey.isEmpty || Self.isKeylessLocalEndpoint(config.baseURL) || hasUsableFallback else {
             throw NSError(domain: "TypeZero.LLM", code: 401, userInfo: [NSLocalizedDescriptionKey: "尚未配置大模型 API Key，请前往「设置 → 语音与模型」填入密钥，或开启官方体验额度"])
         }
 
@@ -722,26 +815,51 @@ public final class PolishEngine {
         )
 
         let totalStart = DispatchTime.now()
-        let (rawOut, ttft) = try await callChatCompletionsSSE(
-            baseURL: config.baseURL,
-            model: config.modelName,
-            apiKey: cleanKey,
-            systemPrompt: systemPrompt,
-            userContent: userContent,
-            maxTokens: max(220, locallyFixed.count * 2),
-            context: sceneContext,
-            config: config,
-            onStreamChunk: nil
-        )
+        let rawOut: String
+        let ttft: Int
+        var usedCfg = config
+        do {
+            (rawOut, ttft) = try await callChatCompletionsSSE(
+                baseURL: config.baseURL,
+                model: config.modelName,
+                apiKey: cleanKey,
+                systemPrompt: systemPrompt,
+                userContent: userContent,
+                maxTokens: max(220, locallyFixed.count * 2),
+                context: sceneContext,
+                config: config,
+                onStreamChunk: nil
+            )
+        } catch {
+            if config.baseURL.lowercased().contains("mykkai.com/api/llm") {
+                markCloudRelayDegraded(seconds: 1800)
+            }
+            if let fb = personalBYOKFallback, hasUsableFallback, fb.config.baseURL.lowercased() != config.baseURL.lowercased() {
+                usedCfg = fb.config
+                (rawOut, ttft) = try await callChatCompletionsSSE(
+                    baseURL: fb.config.baseURL,
+                    model: fb.config.modelName,
+                    apiKey: fbKeyClean,
+                    systemPrompt: systemPrompt,
+                    userContent: userContent,
+                    maxTokens: max(220, locallyFixed.count * 2),
+                    context: sceneContext,
+                    config: fb.config,
+                    onStreamChunk: nil
+                )
+            } else {
+                throw error
+            }
+        }
         markPrefixCacheWarm(
-            baseURL: config.baseURL,
-            model: config.modelName,
-            formattingStyle: config.formattingStyle,
-            userStyle: config.normalizedCustomStylePrompt
+            baseURL: usedCfg.baseURL,
+            model: usedCfg.modelName,
+            formattingStyle: usedCfg.formattingStyle,
+            userStyle: usedCfg.normalizedCustomStylePrompt
         )
 
         let guarded = Self.guardAgainstUnexpectedTranslation(rawInput: locallyFixed, llmOutput: rawOut)
-        let formatted = Self.applyPostFormattingRules(guarded, context: sceneContext, config: config)
+        let formatted = Self.applyPostFormattingRules(guarded, context: sceneContext, config: usedCfg)
         let totalMs = Int((DispatchTime.now().uptimeNanoseconds - totalStart.uptimeNanoseconds) / 1_000_000)
         return (formatted.isEmpty ? locallyFixed : formatted, ttft > 0 ? ttft : totalMs, totalMs, false)
     }

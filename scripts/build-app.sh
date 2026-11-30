@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
 APP_NAME="TypeZero"
-VERSION="0.6.8"
+VERSION="0.6.9"
 # Use .noindex suffix so macOS Spotlight / Apps Launcher never indexes local build artifacts as duplicate apps
 BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/build.noindex}"
 APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
@@ -79,7 +79,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <key>CFBundleShortVersionString</key>
     <string>${VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>31</string>
+    <string>32</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>

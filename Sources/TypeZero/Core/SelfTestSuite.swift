@@ -589,16 +589,75 @@ public enum SelfTestSuite {
                     builtInInputDeviceID: 78,
                     isClamshellClosed: true
                 )
-                && SystemAudioDucker.shouldAttemptMediaPause(isOutputRunning: true, mediaRemoteIsPlaying: nil, ignoreOwnAudio: false)
-                && !SystemAudioDucker.shouldAttemptMediaPause(isOutputRunning: true, mediaRemoteIsPlaying: nil, ignoreOwnAudio: true)
-                && !SystemAudioDucker.shouldAttemptMediaPause(isOutputRunning: false, mediaRemoteIsPlaying: false, ignoreOwnAudio: false)
-                && SystemAudioDucker.shouldAttemptMediaPause(isOutputRunning: false, mediaRemoteIsPlaying: true, ignoreOwnAudio: false)
-                && !SystemAudioDucker.shouldResumeMedia(strategy: .none, isOutputCurrentlyRunning: false)
-                && SystemAudioDucker.shouldResumeMedia(strategy: .pendingMediaRemote, isOutputCurrentlyRunning: false)
-                && SystemAudioDucker.shouldResumeMedia(strategy: .mediaRemote, isOutputCurrentlyRunning: true)
-                && SystemAudioDucker.shouldResumeMedia(strategy: .mediaKey, isOutputCurrentlyRunning: false)
-                && !SystemAudioDucker.shouldResumeMedia(strategy: .mediaKey, isOutputCurrentlyRunning: true),
-            "Bluetooth mic auto-bypasses to MacBook Built-In mic via Direct AUHAL (preserving stereo A2DP + warm standby), auto-pauses/resumes active media safely, and restores all AVRCP channels/devices"
+                // Case 1: Empty active set -> zero media commands, never resumes
+                && !SystemAudioDucker.shouldSendInitialMediaRemotePause(externalActiveBundleIDs: [], ignoreMediaPause: false)
+                && !SystemAudioDucker.shouldResumeMedia(strategy: .mediaRemote, pausedBundleIDs: [], currentlyRunningExternal: [])
+                // Case 2: Only TypeZero itself playing pet audio -> filtered out -> zero media commands
+                && SystemAudioDucker.externalActiveAudioBundleIDs(
+                    from: ["io.github.typezero.macos", ""],
+                    ownBundleID: "io.github.typezero.macos"
+                ).isEmpty
+                && !SystemAudioDucker.shouldSendInitialMediaRemotePause(
+                    externalActiveBundleIDs: SystemAudioDucker.externalActiveAudioBundleIDs(
+                        from: ["io.github.typezero.macos"],
+                        ownBundleID: "io.github.typezero.macos"
+                    ),
+                    ignoreMediaPause: false
+                )
+                // Case 3: Browser only -> MR stops it => resume allowed; MR fails => .giveUpMuteOnly (NEVER .fallbackToMediaKey!)
+                && !SystemAudioDucker.isAllowlistedMediaPlayerBundleID("com.google.Chrome")
+                && !SystemAudioDucker.isAllowlistedMediaPlayerBundleID("com.apple.Safari")
+                && SystemAudioDucker.evaluatePostMediaRemotePause(
+                    initialTargets: ["com.google.Chrome"],
+                    currentlyRunningExternal: []
+                ) == .pausedByMediaRemote(pausedBundleIDs: ["com.google.Chrome"])
+                && SystemAudioDucker.evaluatePostMediaRemotePause(
+                    initialTargets: ["com.google.Chrome"],
+                    currentlyRunningExternal: ["com.google.Chrome"]
+                ) == .giveUpMuteOnly
+                // Case 4: Allowlisted player -> MR fails => .fallbackToMediaKey => stops => .mediaKey; fails key => .none
+                && SystemAudioDucker.isAllowlistedMediaPlayerBundleID("com.tencent.QQMusicMac")
+                && SystemAudioDucker.isAllowlistedMediaPlayerBundleID("com.spotify.client.helper")
+                && SystemAudioDucker.evaluatePostMediaRemotePause(
+                    initialTargets: ["com.tencent.QQMusicMac"],
+                    currentlyRunningExternal: ["com.tencent.QQMusicMac"]
+                ) == .fallbackToMediaKey(allowlistedTargets: ["com.tencent.QQMusicMac"])
+                && SystemAudioDucker.evaluatePostMediaKeyPause(
+                    allowlistedTargets: ["com.tencent.QQMusicMac"],
+                    currentlyRunningExternal: []
+                ) == (.mediaKey, ["com.tencent.QQMusicMac"])
+                && SystemAudioDucker.evaluatePostMediaKeyPause(
+                    allowlistedTargets: ["com.tencent.QQMusicMac"],
+                    currentlyRunningExternal: ["com.tencent.QQMusicMac"]
+                ) == (.none, [])
+                // Case 5: User manually resumes mid-recording -> never reverse-toggle / resume on finish
+                && SystemAudioDucker.shouldResumeMedia(
+                    strategy: .mediaRemote,
+                    pausedBundleIDs: ["com.tencent.QQMusicMac"],
+                    currentlyRunningExternal: []
+                )
+                && SystemAudioDucker.shouldResumeMedia(
+                    strategy: .mediaKey,
+                    pausedBundleIDs: ["com.tencent.QQMusicMac"],
+                    currentlyRunningExternal: []
+                )
+                && !SystemAudioDucker.shouldResumeMedia(
+                    strategy: .mediaRemote,
+                    pausedBundleIDs: ["com.tencent.QQMusicMac"],
+                    currentlyRunningExternal: ["com.tencent.QQMusicMac"]
+                )
+                && !SystemAudioDucker.shouldResumeMedia(
+                    strategy: .mediaKey,
+                    pausedBundleIDs: ["com.tencent.QQMusicMac"],
+                    currentlyRunningExternal: ["com.tencent.QQMusicMac"]
+                )
+                && !SystemAudioDucker.shouldResumeMedia(
+                    strategy: .none,
+                    pausedBundleIDs: ["com.tencent.QQMusicMac"],
+                    currentlyRunningExternal: []
+                )
+                && !SystemAudioDucker.activeExternalOutputBundleIDs().contains("io.github.typezero.macos"),
+            "Bluetooth mic auto-bypasses to MacBook Built-In mic via Direct AUHAL, CoreAudio per-process Ducker enforces safe allowlisted pause/resume across all 5 cases with live self-exclusion, and AVRCP channels restore"
         )
 
         // 14. Steady Window-Bottom Pill Anchor (Never chases mouse cursor, never flips to window top)
@@ -1144,6 +1203,22 @@ public enum SelfTestSuite {
         expect(
             directAUHALPassed,
             "DirectAUHALMicCapture live Built-In Mic bypass produces real PCM callbacks with zero AVAudioEngine mismatch (\(directAUHALDetail))"
+        )
+
+        // Test: Cloud relay direct connection routing + StreamingASREngine cancel & stale-token barrier
+        let directMykkai = PolishEngine.shouldUseDirectConnection(for: "https://typezero.mykkai.com/api/llm/v1")
+        let tokenEngine = StreamingASREngine()
+        tokenEngine.cancel()
+        var staleTokenResult: (String, Double) = ("not-run", -1.0)
+        let staleSem = DispatchSemaphore(value: 0)
+        Task {
+            staleTokenResult = await tokenEngine.finishStreaming(expectedToken: 999_999)
+            staleSem.signal()
+        }
+        _ = staleSem.wait(timeout: .now() + 2.0)
+        expect(
+            directMykkai && staleTokenResult.0.isEmpty && staleTokenResult.1 == 0.0,
+            "PolishEngine routes typezero.mykkai.com direct (no VPN proxy) and StreamingASREngine stale-token finishStreaming returns empty cleanly"
         )
 
         print("==> Summary: \(passed) passed, \(failed) failed.")
