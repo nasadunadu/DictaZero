@@ -3,6 +3,13 @@ import SwiftUI
 import AppKit
 
 @MainActor
+private final class SpeculativePolishBox {
+    var task: Task<(text: String, latencyMs: Int, totalMs: Int, usedFastPath: Bool), Never>? = nil
+    var draft: String = ""
+    var reason: String = "init"
+}
+
+@MainActor
 public final class AppState: ObservableObject {
     @Published public var phase: PipelinePhase = .idle {
         didSet {
@@ -209,6 +216,7 @@ public final class AppState: ObservableObject {
     private var activeMode: DictationMode = .dictate
     private var isSessionActive: Bool = false
     private var isFinalizingSession: Bool = false
+    private var activeDictationASRToken: UInt64 = 0
     private var userSubmittedViaEnter: Bool = false
     private var liveInputSession: LiveInputSession? = nil
     private var sandboxBaseBeforeSession: String = ""
@@ -217,6 +225,7 @@ public final class AppState: ObservableObject {
     private var permissionPollTimer: Timer? = nil
     private var workspaceActivateObserver: NSObjectProtocol? = nil
     private var llmKeepAliveTask: Task<Void, Never>? = nil
+    private var terminationSignalSources: [DispatchSourceSignal] = []
 
     private let historyURL: URL
     private let configURL: URL
@@ -311,6 +320,7 @@ public final class AppState: ObservableObject {
                     self?.petController.shutdown()
                 }
             }
+            self.installSignalRestoreGuards()
 
             if !self.micAuthorized || !self.speechAuthorized {
                 StreamingASREngine.requestPermissions { [weak self] mic, speech in
@@ -346,6 +356,21 @@ public final class AppState: ObservableObject {
                     }
                 }
             }
+        }
+    }
+
+    private func installSignalRestoreGuards() {
+        guard terminationSignalSources.isEmpty else { return }
+        for sig in [SIGTERM, SIGINT] {
+            signal(sig, SIG_IGN)
+            let src = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            src.setEventHandler { [weak self] in
+                self?.asrEngine.shutdownHardwareImmediately()
+                self?.audioDucker.restoreIfNeeded(scheduleBluetoothRecheck: false, resumeMedia: false)
+                exit(0)
+            }
+            src.resume()
+            terminationSignalSources.append(src)
         }
     }
 
@@ -465,8 +490,9 @@ public final class AppState: ObservableObject {
                 }
             }
         }
-        asrEngine.onError = { [weak self] errMsg in
-            guard let self else { return }
+        asrEngine.onTokenizedError = { [weak self] token, errMsg in
+            guard let self, token != 0, token == self.activeDictationASRToken else { return }
+            self.activeDictationASRToken = 0
             self.isSessionActive = false
             self.audioDucker.restoreIfNeeded()
             self.hotkeyMonitor.syncRecordingState(false)
@@ -474,8 +500,8 @@ public final class AppState: ObservableObject {
             self.phase = .error(message: errMsg)
             self.scheduleIdleReset(after: 2.5)
         }
-        asrEngine.onPartialResult = { [weak self] partial, flushTail in
-            guard let self, self.isSessionActive else { return }
+        asrEngine.onTokenizedPartialResult = { [weak self] token, partial, flushTail in
+            guard let self, self.isSessionActive, token != 0, token == self.activeDictationASRToken else { return }
             let instantFixed = PolishEngine.applyInstantLocalDictionary(
                 partial,
                 entries: self.lexiconStore.entries,
@@ -510,6 +536,9 @@ public final class AppState: ObservableObject {
         }
         hotkeyMonitor.onPrewarmMic = { [weak self] in
             self?.asrEngine.prewarmHotMicAsync()
+        }
+        hotkeyMonitor.onRegistrationFailed = { [weak self] comboLabel in
+            self?.statusBanner = "⚠️ 快捷键「\(comboLabel)」被系统或其他应用占用，请在设置中更换"
         }
         hotkeyMonitor.onTriggerStart = { [weak self] in
             self?.beginDictationSession()
@@ -546,6 +575,7 @@ public final class AppState: ObservableObject {
         }
         userSubmittedViaEnter = true
         isSessionActive = false
+        activeDictationASRToken = 0
         hotkeyMonitor.syncRecordingState(false)
         asrEngine.cancel()
         audioDucker.restoreIfNeeded()
@@ -566,6 +596,7 @@ public final class AppState: ObservableObject {
     public func cancelDictationSession() {
         guard isSessionActive else { return }
         isSessionActive = false
+        activeDictationASRToken = 0
         llmKeepAliveTask?.cancel()
         llmKeepAliveTask = nil
         hotkeyMonitor.syncRecordingState(false)
@@ -1595,15 +1626,20 @@ public final class AppState: ObservableObject {
         sampleText: String,
         toneProfile: AppToneProfile
     ) async throws -> (output: String, ttftMs: Int, totalMs: Int, usedLocalOnly: Bool) {
+        let personalBYOKKey = KeychainHelper.loadAPIKey(for: llmConfig.selectedProvider).trimmingCharacters(in: .whitespacesAndNewlines)
+        let personalFallbackPair: (config: LLMConfig, apiKey: String)? = (!personalBYOKKey.isEmpty && isOfficialCloudTrialActive)
+            ? (llmConfig, personalBYOKKey)
+            : nil
+
         var effectiveConfig = llmConfig
         var key = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        if isOfficialCloudTrialActive {
+        if isOfficialCloudTrialActive && (!polishEngine.isCloudRelayTemporarilyDegraded || personalBYOKKey.isEmpty) {
             effectiveConfig.selectedProvider = .deepseek
             effectiveConfig.baseURL = CloudAuthClient.cloudLLMBaseURL
             effectiveConfig.modelName = "typezero-engine"
             key = KeychainHelper.loadCloudJWT().trimmingCharacters(in: .whitespacesAndNewlines)
         } else if key.isEmpty {
-            key = KeychainHelper.loadAPIKey(for: effectiveConfig.selectedProvider)
+            key = personalBYOKKey
         }
 
         let syntheticContext: ActiveScreenContext = {
@@ -1625,7 +1661,8 @@ public final class AppState: ObservableObject {
             sceneContext: syntheticContext,
             recalledTerms: recalled,
             config: effectiveConfig,
-            apiKey: key
+            apiKey: key,
+            personalBYOKFallback: personalFallbackPair
         )
     }
 
@@ -1640,6 +1677,7 @@ public final class AppState: ObservableObject {
         }
 
         if !micAuthorized || !speechAuthorized {
+            hotkeyMonitor.syncRecordingState(false)
             StreamingASREngine.requestPermissions { [weak self] mic, speech in
                 guard let self else { return }
                 self.micAuthorized = mic
@@ -1691,7 +1729,7 @@ public final class AppState: ObservableObject {
         liveInputSession = session
         phase = .listening(livePreview: "", mode: .dictate)
         if llmConfig.enableAutoMuteDuringDictation {
-            audioDucker.muteIfNeeded(ignoreMediaPause: PetAudioBank.shared.isRecentlyPlayingOwnSound)
+            audioDucker.muteIfNeeded()
         } else {
             playSubtleCue("Tink", volume: 0.30)
         }
@@ -1709,20 +1747,23 @@ public final class AppState: ObservableObject {
 
         let currentBaseURL = llmConfig.baseURL
         let currentKey = KeychainHelper.loadAPIKey(for: llmConfig.selectedProvider)
+        let useCloudRelayNow = isOfficialCloudTrialActive && (!polishEngine.isCloudRelayTemporarilyDegraded || currentKey.isEmpty)
         let didDispatchKVPrewarm = polishEngine.prewarmPrefixCacheIfNeeded(
             config: llmConfig,
             apiKey: currentKey,
-            isCloudTrialRelay: isOfficialCloudTrialActive
+            isCloudTrialRelay: useCloudRelayNow
         )
         if !didDispatchKVPrewarm {
-            polishEngine.prewarmConnection(baseURL: currentBaseURL, apiKey: currentKey)
+            let warmURL = useCloudRelayNow ? CloudAuthClient.cloudLLMBaseURL : currentBaseURL
+            let warmKey = useCloudRelayNow ? KeychainHelper.loadCloudJWT() : currentKey
+            polishEngine.prewarmConnection(baseURL: warmURL, apiKey: warmKey)
         }
 
         // Mid-recording HTTP/2 TLS keep-alive pulse every 5.5s so gateway idle timeouts never close the warm socket during 10-30s speeches!
         llmKeepAliveTask?.cancel()
-        if llmConfig.formattingStyle != .verbatimLocal && (!currentKey.isEmpty || isOfficialCloudTrialActive) {
-            let keepAliveURL = isOfficialCloudTrialActive ? CloudAuthClient.cloudLLMBaseURL : currentBaseURL
-            let keepAliveKey = isOfficialCloudTrialActive ? KeychainHelper.loadCloudJWT() : currentKey
+        if llmConfig.formattingStyle != .verbatimLocal && (!currentKey.isEmpty || useCloudRelayNow) {
+            let keepAliveURL = useCloudRelayNow ? CloudAuthClient.cloudLLMBaseURL : currentBaseURL
+            let keepAliveKey = useCloudRelayNow ? KeychainHelper.loadCloudJWT() : currentKey
             llmKeepAliveTask = Task { [weak self] in
                 while !Task.isCancelled {
                     try? await Task.sleep(nanoseconds: 5_500_000_000)
@@ -1754,7 +1795,7 @@ public final class AppState: ObservableObject {
                 dialogCtxItems.append(String(s.suffix(100)))
             }
         }
-        asrEngine.startStreamingAsync(
+        activeDictationASRToken = asrEngine.startStreamingAsync(
             localeIdentifier: localeID,
             contextualStrings: topTerms,
             dialogContext: Array(dialogCtxItems.prefix(2))
@@ -1792,18 +1833,24 @@ public final class AppState: ObservableObject {
         let snapshotContext = activeContext
         let snapshotMode = activeMode
         let recentTexts = history.prefix(3).map(\.polishedText).reversed() as [String]
+        let personalBYOKKey = KeychainHelper.loadAPIKey(for: llmConfig.selectedProvider).trimmingCharacters(in: .whitespacesAndNewlines)
+        let personalFallbackPair: (config: LLMConfig, apiKey: String)? = (!personalBYOKKey.isEmpty && isOfficialCloudTrialActive)
+            ? (llmConfig, personalBYOKKey)
+            : nil
+
         var effectiveConfig = llmConfig
         var key = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        if isOfficialCloudTrialActive {
+        if isOfficialCloudTrialActive && (!polishEngine.isCloudRelayTemporarilyDegraded || personalBYOKKey.isEmpty) {
             effectiveConfig.selectedProvider = .deepseek
             effectiveConfig.baseURL = CloudAuthClient.cloudLLMBaseURL
             effectiveConfig.modelName = "typezero-engine"
             key = KeychainHelper.loadCloudJWT().trimmingCharacters(in: .whitespacesAndNewlines)
         } else if key.isEmpty {
-            key = KeychainHelper.loadAPIKey(for: effectiveConfig.selectedProvider)
+            key = personalBYOKKey
         }
         let frozenConfig = effectiveConfig
         let frozenKey = key
+        let frozenPersonalFallback = personalFallbackPair
         let localSenseVoiceFlag = asrEngine.isUsingSenseVoice
 
         typealias SpecPolishOutcome = (text: String, latencyMs: Int, totalMs: Int, usedFastPath: Bool)
@@ -1849,6 +1896,7 @@ public final class AppState: ObservableObject {
                     apiKey: frozenKey,
                     isHighAccuracyLocalASR: localSenseVoiceFlag,
                     isPunctuatedCloudASR: specIsCloudASR,
+                    personalBYOKFallback: frozenPersonalFallback,
                     onStreamChunk: nil
                 )
                 let tot = Int((DispatchTime.now().uptimeNanoseconds - t0.uptimeNanoseconds) / 1_000_000)
@@ -1859,20 +1907,38 @@ public final class AppState: ObservableObject {
 
         // Stage 1 (`t = 0ms`): Launch speculative full-prompt DeepSeek pass immediately on stop trigger!
         let stopTriggeredAt = DispatchTime.now()
-        var (specTask, specLaunchedDraft, specSkipReason) = makeSpeculativeTask(for: asrEngine.currentLiveStreamingDraft)
+        let specBox = SpeculativePolishBox()
+        let initialSpec = makeSpeculativeTask(for: asrEngine.currentLiveStreamingDraft)
+        specBox.task = initialSpec.task
+        specBox.draft = initialSpec.draft
+        specBox.reason = initialSpec.reason
 
-        // Tail-capture grace window: keep microphone & ASR stream open for 0.1s after stop trigger
-        try? await Task.sleep(nanoseconds: 100_000_000)
+        // Adaptive tail-capture grace window: keeps full 120ms protection when stopping mid-syllable,
+        // while trimming dead air to 15ms/55ms when user already paused speaking before tapping Stop!
+        let trailingSilence = asrEngine.currentTrailingSilenceSeconds
+        let graceNs: UInt64
+        if trailingSilence >= 0.24 {
+            graceNs = 15_000_000
+        } else if trailingSilence >= 0.13 {
+            graceNs = 55_000_000
+        } else {
+            graceNs = 120_000_000
+        }
+        try? await Task.sleep(nanoseconds: graceNs)
 
-        // Stage 2 (`t = 100ms`): If a trailing syllable arrived during the 100ms grace window, refresh speculative pass
+        // Stage 2: If a trailing syllable arrived during the grace window, refresh speculative pass
         // right before `finishStreaming()` waits for Seed-ASR two-pass or SenseVoice tail decode!
         let postGraceDraft = asrEngine.currentLiveStreamingDraft
-        if !postGraceDraft.isEmpty && postGraceDraft != specLaunchedDraft {
-            specTask?.cancel()
-            (specTask, specLaunchedDraft, specSkipReason) = makeSpeculativeTask(for: postGraceDraft)
+        if !postGraceDraft.isEmpty && postGraceDraft != specBox.draft {
+            specBox.task?.cancel()
+            let nextSpec = makeSpeculativeTask(for: postGraceDraft)
+            specBox.task = nextSpec.task
+            specBox.draft = nextSpec.draft
+            specBox.reason = nextSpec.reason
         }
 
         isSessionActive = false
+        let capturedDictationToken = activeDictationASRToken
         let asrSourceLabel = asrEngine.activeASRSourceLabel
         let sessionUsedPunctuatedCloudASR = asrEngine.activeSessionUsesAnyCloudASR
         if asrEngine.activeSessionUsesOpenAIASR {
@@ -1880,12 +1946,29 @@ public final class AppState: ObservableObject {
         }
         let asrFinishStart = DispatchTime.now()
         // Release microphone hardware inside `finishStreaming()` first (0s teardown on Bluetooth/USB),
-        // then restore system output audio immediately after ASR finishes (+450ms Bluetooth A2DP re-check)!
-        let (rawText, duration) = await asrEngine.finishStreaming()
+        // while forwarding intermediate streaming tail frames so DeepSeek runs in parallel with Seed-ASR two-pass!
+        let (rawText, duration) = await asrEngine.finishStreaming(
+            expectedToken: capturedDictationToken,
+            onIntermediateDraft: { intermediateText in
+                Task { @MainActor in
+                    let cleanInter = intermediateText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !cleanInter.isEmpty,
+                          !PolishEngine.canReuseSpeculativeResult(speculativeDraft: specBox.draft, finalASRTranscript: cleanInter) else {
+                        return
+                    }
+                    specBox.task?.cancel()
+                    let refreshed = makeSpeculativeTask(for: cleanInter)
+                    specBox.task = refreshed.task
+                    specBox.draft = refreshed.draft
+                    specBox.reason = refreshed.reason
+                }
+            }
+        )
+        activeDictationASRToken = 0
         audioDucker.restoreIfNeeded()
         let asrFinishMs = Int((DispatchTime.now().uptimeNanoseconds - asrFinishStart.uptimeNanoseconds) / 1_000_000)
         guard !rawText.isEmpty else {
-            specTask?.cancel()
+            specBox.task?.cancel()
             if isTypingInsideOwnApp {
                 sandboxText = sandboxBaseBeforeSession
             } else {
@@ -1893,7 +1976,7 @@ public final class AppState: ObservableObject {
             }
             liveInputSession = nil
             if case .error = phase {
-                // Preserve error banner emitted by asrEngine.onError
+                // Preserve error banner emitted by asrEngine.onTokenizedError
             } else {
                 phase = .idle
             }
@@ -1934,10 +2017,10 @@ public final class AppState: ObservableObject {
         let polishMs: Int
         let llmTotalMs: Int
         let usedFastPath: Bool
-        var specStatus = specSkipReason
+        var specStatus = specBox.reason
 
-        if let activeSpec = specTask {
-            if !canStreamSSELive && PolishEngine.canReuseSpeculativeResult(speculativeDraft: specLaunchedDraft, finalASRTranscript: rawText) {
+        if let activeSpec = specBox.task {
+            if !canStreamSSELive && PolishEngine.canReuseSpeculativeResult(speculativeDraft: specBox.draft, finalASRTranscript: rawText) {
                 let specRes = await activeSpec.value
                 if !specRes.text.isEmpty {
                     finalText = specRes.text
@@ -1956,6 +2039,7 @@ public final class AppState: ObservableObject {
                         apiKey: frozenKey,
                         isHighAccuracyLocalASR: localSenseVoiceFlag,
                         isPunctuatedCloudASR: sessionUsedPunctuatedCloudASR,
+                        personalBYOKFallback: frozenPersonalFallback,
                         onStreamChunk: nil
                     )
                     finalText = fallbackRes.text
@@ -1978,6 +2062,7 @@ public final class AppState: ObservableObject {
                     apiKey: frozenKey,
                     isHighAccuracyLocalASR: localSenseVoiceFlag,
                     isPunctuatedCloudASR: sessionUsedPunctuatedCloudASR,
+                    personalBYOKFallback: frozenPersonalFallback,
                     onStreamChunk: { [weak self] chunk, isFirst in
                         guard let self else { return }
                         if self.isTypingInsideOwnApp && self.llmConfig.enableLiveInlineTyping {
@@ -2010,6 +2095,7 @@ public final class AppState: ObservableObject {
                 apiKey: frozenKey,
                 isHighAccuracyLocalASR: localSenseVoiceFlag,
                 isPunctuatedCloudASR: sessionUsedPunctuatedCloudASR,
+                personalBYOKFallback: frozenPersonalFallback,
                 onStreamChunk: { [weak self] chunk, isFirst in
                     guard let self else { return }
                     if self.isTypingInsideOwnApp && self.llmConfig.enableLiveInlineTyping {
@@ -2032,7 +2118,7 @@ public final class AppState: ObservableObject {
         }
 
         let e2eMs = Int((DispatchTime.now().uptimeNanoseconds - stopTriggeredAt.uptimeNanoseconds) / 1_000_000)
-        ContextInjector.appendInjectionTrace("timing provider=\(frozenConfig.selectedProvider.rawValue) model=\(frozenConfig.modelName) asr=\(asrSourceLabel) spec=\(specStatus) draft=\(specLaunchedDraft.count) chars=\(rawText.count) asrMs=\(asrFinishMs) ttftMs=\(polishMs) llmTotalMs=\(llmTotalMs) e2ePrePasteMs=\(e2eMs) fastPath=\(usedFastPath)")
+        ContextInjector.appendInjectionTrace("timing provider=\(frozenConfig.selectedProvider.rawValue) model=\(frozenConfig.modelName) asr=\(asrSourceLabel) spec=\(specStatus) draft=\(specBox.draft.count) chars=\(rawText.count) asrMs=\(asrFinishMs) ttftMs=\(polishMs) llmTotalMs=\(llmTotalMs) e2ePrePasteMs=\(e2eMs) fastPath=\(usedFastPath)")
 
         guard !finalText.isEmpty else {
             liveInputSession = nil

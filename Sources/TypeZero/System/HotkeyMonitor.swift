@@ -56,12 +56,16 @@ public final class HotkeyMonitor {
     /// Fires when the user physically presses bare `Return` / `Numpad Enter` / `Cmd+Return` (not Shift/Opt newline),
     /// allowing TypeZero to immediately abort post-polish pasting if the user already sent the message!
     public var onUserSubmitKeyPressed: (() -> Void)?
+    /// Fires if Carbon `RegisterEventHotKey` returns an error (e.g. shortcut conflict with macOS or another app).
+    public var onRegistrationFailed: ((String) -> Void)?
 
     private var isStarted: Bool = false
     private var globalFlagsMonitor: Any?
     private var localFlagsMonitor: Any?
     private var globalKeyMonitor: Any?
     private var localKeyMonitor: Any?
+    private var globalMouseMonitor: Any?
+    private var localMouseMonitor: Any?
 
     private var carbonHotKeyRef: EventHotKeyRef?
     private var carbonEventHandlerRef: EventHandlerRef?
@@ -123,6 +127,17 @@ public final class HotkeyMonitor {
             self?.handleRegularKeyDown(event)
             return event
         }
+        let mouseMask: NSEvent.EventTypeMask = [
+            .leftMouseDown, .rightMouseDown, .otherMouseDown,
+            .leftMouseDragged, .rightMouseDragged, .scrollWheel
+        ]
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mouseMask) { [weak self] _ in
+            self?.handleMouseChordActivity()
+        }
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: mouseMask) { [weak self] event in
+            self?.handleMouseChordActivity()
+            return event
+        }
         installCarbonEventHandlerIfNeeded()
         refreshCarbonHotKeyRegistration()
     }
@@ -134,10 +149,14 @@ public final class HotkeyMonitor {
         if let localFlagsMonitor { NSEvent.removeMonitor(localFlagsMonitor) }
         if let globalKeyMonitor { NSEvent.removeMonitor(globalKeyMonitor) }
         if let localKeyMonitor { NSEvent.removeMonitor(localKeyMonitor) }
+        if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor) }
+        if let localMouseMonitor { NSEvent.removeMonitor(localMouseMonitor) }
         globalFlagsMonitor = nil
         localFlagsMonitor = nil
         globalKeyMonitor = nil
         localKeyMonitor = nil
+        globalMouseMonitor = nil
+        localMouseMonitor = nil
         unregisterCarbonHotKey()
         if let handler = carbonEventHandlerRef {
             RemoveEventHandler(handler)
@@ -247,6 +266,21 @@ public final class HotkeyMonitor {
             { _, eventRef, userData -> OSStatus in
                 guard let eventRef, let userData else { return OSStatus(eventNotHandledErr) }
                 let monitor = Unmanaged<HotkeyMonitor>.fromOpaque(userData).takeUnretainedValue()
+                var receivedID = EventHotKeyID()
+                let status = GetEventParameter(
+                    eventRef,
+                    EventParamName(kEventParamDirectObject),
+                    EventParamType(typeEventHotKeyID),
+                    nil,
+                    MemoryLayout<EventHotKeyID>.size,
+                    nil,
+                    &receivedID
+                )
+                guard status == noErr,
+                      receivedID.signature == OSType(0x545A_484B),
+                      receivedID.id == 1 else {
+                    return OSStatus(eventNotHandledErr)
+                }
                 let kind = GetEventKind(eventRef)
                 monitor.handleCarbonHotKeyEvent(kind: kind)
                 return noErr
@@ -280,7 +314,7 @@ public final class HotkeyMonitor {
         }
 
         let hotKeyID = EventHotKeyID(signature: OSType(0x545A_484B), id: 1) // 'TZHK'
-        RegisterEventHotKey(
+        let status = RegisterEventHotKey(
             UInt32(targetSpec.keyCode),
             targetSpec.carbonModifiers,
             hotKeyID,
@@ -288,6 +322,12 @@ public final class HotkeyMonitor {
             0,
             &carbonHotKeyRef
         )
+        if status != noErr {
+            let label = targetSpec.label
+            DispatchQueue.main.async { [weak self] in
+                self?.onRegistrationFailed?(label)
+            }
+        }
     }
 
     private func handleCarbonHotKeyEvent(kind: UInt32) {
@@ -384,6 +424,19 @@ public final class HotkeyMonitor {
         }
     }
 
+    /// Cancels modifier-only trigger whenever the user performs `Option + Click` / `Option + Drag` / `Option + Scroll`!
+    private func handleMouseChordActivity() {
+        guard isModifierPhysicallyDown else { return }
+        otherKeyPressedDuringHold = true
+        pendingHoldStartWorkItem?.cancel()
+        pendingHoldStartWorkItem = nil
+        if behavior == .holdToTalk && holdDidFireStart {
+            holdDidFireStart = false
+            isRecordingToggledOn = false
+            DispatchQueue.main.async { self.onCancel?() }
+        }
+    }
+
     private func handleTapToggle(_ event: NSEvent) {
         let rawFlags = event.modifierFlags.rawValue
         if swallowNextReleaseAfterInstantStop {
@@ -395,7 +448,8 @@ public final class HotkeyMonitor {
         }
 
         if !isModifierPhysicallyDown {
-            guard Self.matchesSingleModifierPress(option: triggerOption, keyCode: event.keyCode, rawFlags: rawFlags) else { return }
+            guard NSEvent.pressedMouseButtons == 0,
+                  Self.matchesSingleModifierPress(option: triggerOption, keyCode: event.keyCode, rawFlags: rawFlags) else { return }
             isModifierPhysicallyDown = true
             otherKeyPressedDuringHold = false
 
@@ -408,13 +462,13 @@ public final class HotkeyMonitor {
                 DispatchQueue.main.async { self.onPrewarmMic?() }
             }
         } else {
-            if Self.hasConflictingModifiers(option: triggerOption, rawFlags: rawFlags) {
+            if Self.hasConflictingModifiers(option: triggerOption, rawFlags: rawFlags) || NSEvent.pressedMouseButtons != 0 {
                 otherKeyPressedDuringHold = true
             }
             guard Self.matchesSingleModifierRelease(option: triggerOption, keyCode: event.keyCode, rawFlags: rawFlags) else { return }
             isModifierPhysicallyDown = false
 
-            guard !otherKeyPressedDuringHold else { return }
+            guard !otherKeyPressedDuringHold, NSEvent.pressedMouseButtons == 0 else { return }
 
             if !isRecordingToggledOn {
                 isRecordingToggledOn = true
@@ -426,7 +480,8 @@ public final class HotkeyMonitor {
     private func handleHoldToTalk(_ event: NSEvent) {
         let rawFlags = event.modifierFlags.rawValue
         if !isModifierPhysicallyDown {
-            guard Self.matchesSingleModifierPress(option: triggerOption, keyCode: event.keyCode, rawFlags: rawFlags) else { return }
+            guard NSEvent.pressedMouseButtons == 0,
+                  Self.matchesSingleModifierPress(option: triggerOption, keyCode: event.keyCode, rawFlags: rawFlags) else { return }
             isModifierPhysicallyDown = true
             otherKeyPressedDuringHold = false
             holdDidFireStart = false
@@ -434,17 +489,20 @@ public final class HotkeyMonitor {
             pendingHoldStartWorkItem = nil
 
             if triggerOption.isComboProneLeftModifier {
-                // Wake mic immediately on KeyDown so 140ms combo-debounce never clips the opening syllable!
+                // Wake mic immediately on KeyDown so 180ms combo-debounce never clips the opening syllable!
                 DispatchQueue.main.async { self.onPrewarmMic?() }
-                // 140ms debounce on Left Cmd/Shift/Opt/Ctrl so `⌘+C` or `⇧+A` never triggers Tink sound!
+                // 180ms intentional-hold guard on Left Cmd/Shift/Opt/Ctrl so thumb grazes & `⌘+C` / `⌥+Click` NEVER trigger!
                 let work = DispatchWorkItem { [weak self] in
-                    guard let self, self.isModifierPhysicallyDown, !self.otherKeyPressedDuringHold else { return }
+                    guard let self,
+                          self.isModifierPhysicallyDown,
+                          !self.otherKeyPressedDuringHold,
+                          NSEvent.pressedMouseButtons == 0 else { return }
                     self.holdDidFireStart = true
                     self.isRecordingToggledOn = true
                     self.onTriggerStart?()
                 }
                 pendingHoldStartWorkItem = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: work)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
             } else {
                 holdDidFireStart = true
                 isRecordingToggledOn = true

@@ -419,6 +419,9 @@ public final class PetCompanionController: ObservableObject {
 
     public func notifyDictationStarted() {
         guard isEnabled, let p = physics else { return }
+        cachedMusicPlaying = false
+        musicAudioSustainedSince = 0
+        p.isMusicPlaying = false
         p.isDictationListening = true
         wakeToActive(immediateRedraw: true)
     }
@@ -1736,7 +1739,8 @@ public final class PetCompanionController: ObservableObject {
     // MARK: - CoreAudio Sustained Output Detection (Headphones Easter Egg)
 
     private func pollMusicStateIfNeeded(now: CFTimeInterval) {
-        guard CatSettings.shared.autoHeadphonesOnMusic else {
+        guard CatSettings.shared.autoHeadphonesOnMusic,
+              overlayWindow?.catView.physics.isDictationListening != true else {
             if cachedMusicPlaying {
                 cachedMusicPlaying = false
                 musicAudioSustainedSince = 0

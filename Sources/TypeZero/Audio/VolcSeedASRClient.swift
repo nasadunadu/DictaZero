@@ -31,6 +31,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
     private var didReceiveFinalPacket: Bool = false
     private var receivedServerFrameCount: Int = 0
     private var finalContinuation: CheckedContinuation<String?, Never>?
+    private var finalizationIntermediateHandler: (@Sendable (String) -> Void)?
 
     public var onStreamingTranscript: ((_ text: String, _ isDefiniteUtterance: Bool) -> Void)?
     public var onConnectionFallbackNeeded: ((_ reason: String) -> Void)?
@@ -288,7 +289,10 @@ public final class VolcSeedASRClient: @unchecked Sendable {
 
     /// Sends final trailing audio frame (`flags = 0x2`) and waits up to `timeoutMs` for Seed-ASR 2.0's definitive full-utterance result.
     /// Returns `nil` if connection failed or timed out so caller can seamlessly fall back to local FP32 SenseVoice!
-    public func finishAndAwaitFinalTranscript(timeoutMs: UInt64 = 550) async -> String? {
+    public func finishAndAwaitFinalTranscript(
+        timeoutMs: UInt64 = 550,
+        onIntermediateTranscript: (@Sendable (String) -> Void)? = nil
+    ) async -> String? {
         let task: URLSessionWebSocketTask
         let remainingPCM: Data
         switch prepareFinalizationState() {
@@ -321,6 +325,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
                 return
             }
             self.finalContinuation = cont
+            self.finalizationIntermediateHandler = onIntermediateTranscript
             stateLock.unlock()
 
             // Hard timeout guard so a sudden Wi-Fi drop never hangs dictation finalization!
@@ -329,6 +334,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
                 self.stateLock.lock()
                 if let waiting = self.finalContinuation {
                     self.finalContinuation = nil
+                    self.finalizationIntermediateHandler = nil
                     let bestSoFar = self.hasFailedOver ? nil : (self.latestServerText.isEmpty ? nil : self.latestServerText)
                     self.stateLock.unlock()
                     waiting.resume(returning: bestSoFar)
@@ -349,6 +355,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         webSocketTask = nil
         let waiting = finalContinuation
         finalContinuation = nil
+        finalizationIntermediateHandler = nil
         replayHandshakeFrames.removeAll(keepingCapacity: false)
         pendingPCM16Bytes.removeAll(keepingCapacity: false)
         stateLock.unlock()
@@ -521,6 +528,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
                 didReceiveFinalPacket = true
                 let waiting = finalContinuation
                 finalContinuation = nil
+                finalizationIntermediateHandler = nil
                 let finalOut = latestServerText
                 stateLock.unlock()
 
@@ -532,11 +540,13 @@ public final class VolcSeedASRClient: @unchecked Sendable {
                 waiting?.resume(returning: finalOut.isEmpty ? nil : finalOut)
                 return false
             }
+            let intermediateHandler = finalizationIntermediateHandler
             stateLock.unlock()
 
             if !trimmed.isEmpty {
                 DispatchQueue.main.async { [weak self] in
                     self?.onStreamingTranscript?(trimmed, isDefiniteClause)
+                    intermediateHandler?(trimmed)
                 }
             }
         } else if isFinalStreamPacket {
@@ -551,6 +561,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         didReceiveFinalPacket = true
         let waiting = finalContinuation
         finalContinuation = nil
+        finalizationIntermediateHandler = nil
         let finalOut = latestServerText
         stateLock.unlock()
         waiting?.resume(returning: finalOut.isEmpty ? nil : finalOut)

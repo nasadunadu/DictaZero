@@ -5,20 +5,27 @@ import AudioToolbox
 
 /// Thread-safe macOS dictation media pauser + CoreAudio output muter.
 /// - When dictation starts:
-///   1) Immediately silences the default output device in <1ms (preventing tail bleed into the opening syllable),
-///      including Bluetooth AVRCP volume-scalar ducking for AirPods/Sony/Bose;
-///   2) If active music/video playback is detected (via CoreAudio `DeviceIsRunningSomewhere` or MediaRemote),
-///      pauses playback cleanly (`MRMediaRemoteSendCommand(kMRPause)` with verified hardware Play/Pause key fallback)
-///      so tracks/podcasts/videos truly pause instead of drifting forward silently!
+///   1) Immediately silences the default output device in <1ms via CoreAudio HAL mute + AVRCP volume ducking
+///      (preventing speaker/headphone bleed into the opening syllable);
+///   2) Queries public macOS 14.2+ CoreAudio per-process output activity (`kAudioHardwarePropertyProcessObjectList`),
+///      ignoring TypeZero's own process/bundleID so pet sounds never masquerade as music;
+///   3) If external processes are actively outputting audio, pauses cleanly via `MRMediaRemoteSendCommand(kMRPause)`.
+///      Only if an allowlisted native media player (`mediaKeyPlayerAllowlist`) ignores MediaRemote after 150ms does it
+///      fall back ONCE to synthetic hardware Play/Pause key (never sent to browsers or silent players!).
 /// - When dictation ends:
-///   Restores output volume/mute state first (with Bluetooth A2DP re-checks at +450ms/+1200ms), then resumes
-///   playback automatically ONLY if TypeZero paused it (never starts music when the Mac was originally silent).
+///   Restores CoreAudio output volume/mute state first (with Bluetooth A2DP re-checks at +450ms/+1200ms), then
+///   resumes playback ONLY if `strategy != .none` and none of the paused targets were already resumed manually.
 public final class SystemAudioDucker: @unchecked Sendable {
     public enum MediaPauseStrategy: Equatable, Sendable {
         case none
-        case pendingMediaRemote
         case mediaRemote
         case mediaKey
+    }
+
+    public enum MediaRemotePauseCheckAction: Equatable, Sendable {
+        case pausedByMediaRemote(pausedBundleIDs: Set<String>)
+        case fallbackToMediaKey(allowlistedTargets: Set<String>)
+        case giveUpMuteOnly
     }
 
     private struct MutedDeviceSnapshot {
@@ -33,7 +40,6 @@ public final class SystemAudioDucker: @unchecked Sendable {
         private static let kMRPause: UInt32 = 1
 
         private typealias SendCommandFn = @convention(c) (UInt32, CFDictionary?) -> Bool
-        private typealias GetIsPlayingFn = @convention(c) (DispatchQueue, @escaping @convention(block) (Bool) -> Void) -> Void
 
         private static let handle: UnsafeMutableRawPointer? = dlopen(
             "/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote",
@@ -43,11 +49,6 @@ public final class SystemAudioDucker: @unchecked Sendable {
         private static let sendCommandSym: SendCommandFn? = {
             guard let h = handle, let sym = dlsym(h, "MRMediaRemoteSendCommand") else { return nil }
             return unsafeBitCast(sym, to: SendCommandFn.self)
-        }()
-
-        private static let getIsPlayingSym: GetIsPlayingFn? = {
-            guard let h = handle, let sym = dlsym(h, "MRMediaRemoteGetNowPlayingApplicationIsPlaying") else { return nil }
-            return unsafeBitCast(sym, to: GetIsPlayingFn.self)
         }()
 
         @discardableResult
@@ -60,39 +61,8 @@ public final class SystemAudioDucker: @unchecked Sendable {
             sendCommandSym?(kMRPlay, nil) ?? false
         }
 
-        private final class OnceFlag: @unchecked Sendable {
-            private let lock = NSLock()
-            private var done = false
-            func claim() -> Bool {
-                lock.lock()
-                defer { lock.unlock() }
-                guard !done else { return false }
-                done = true
-                return true
-            }
-        }
-
-        static func queryNowPlayingIsPlaying(timeoutMs: Int = 35, completion: @escaping @Sendable (Bool?) -> Void) {
-            guard let fn = getIsPlayingSym else {
-                completion(nil)
-                return
-            }
-            let once = OnceFlag()
-            let finish: @Sendable (Bool?) -> Void = { value in
-                guard once.claim() else { return }
-                completion(value)
-            }
-            let q = DispatchQueue.global(qos: .userInteractive)
-            fn(q) { playing in
-                finish(playing)
-            }
-            q.asyncAfter(deadline: .now() + .milliseconds(timeoutMs)) {
-                finish(nil)
-            }
-        }
-
         /// Posts a synthetic macOS hardware Play/Pause media key (NX_KEYTYPE_PLAY = 16) on main thread.
-        /// Used ONLY as a verified fallback when `MRMediaRemoteSendCommand(kMRPause)` does not stop an active stream.
+        /// Used ONLY as a verified fallback when `MRMediaRemoteSendCommand(kMRPause)` does not stop an allowlisted player.
         static func postSystemPlayPauseMediaKey() {
             let postBlock = {
                 let keyPlay = 16 // NX_KEYTYPE_PLAY
@@ -133,49 +103,119 @@ public final class SystemAudioDucker: @unchecked Sendable {
         }
     }
 
-    private let lock = NSLock()
+    public static let mediaKeyPlayerAllowlist: Set<String> = [
+        "com.apple.Music",
+        "com.spotify.client",
+        "com.tencent.QQMusicMac",
+        "com.netease.163music",
+        "com.apple.podcasts",
+        "com.apple.TV",
+        "com.colliderli.iina",
+        "org.videolan.vlc"
+    ]
+
+    private static let ownBundleFallbackID = "io.github.typezero.macos"
+    private static let queueSpecificKey = DispatchSpecificKey<UInt8>()
+
+    private let duckerQueue = DispatchQueue(label: "io.github.typezero.audio.ducker", qos: .userInteractive)
     private var isSessionActive: Bool = false
     private var primarySnapshot: MutedDeviceSnapshot?
     private var secondarySnapshot: MutedDeviceSnapshot?
     private var mediaPauseStrategy: MediaPauseStrategy = .none
+    private var pausedBundleIDs: Set<String> = []
+    private var owedResumeStrategy: MediaPauseStrategy = .none
+    private var owedPausedBundleIDs: Set<String> = []
     private var sessionGeneration: UInt64 = 0
 
-    public init() {}
+    public init() {
+        duckerQueue.setSpecific(key: Self.queueSpecificKey, value: 1)
+    }
 
     deinit {
         restoreIfNeeded(scheduleBluetoothRecheck: false, resumeMedia: false)
     }
 
-    /// Pure helper: decides whether dictation should attempt to pause active system media.
-    /// Combines CoreAudio hardware stream activity (immune to macOS 15.4+ MediaRemote entitlements)
-    /// with MediaRemote now-playing state while never triggering on silence or TypeZero's own pet clicks.
-    public static func shouldAttemptMediaPause(
-        isOutputRunning: Bool,
-        mediaRemoteIsPlaying: Bool?,
-        ignoreOwnAudio: Bool
-    ) -> Bool {
-        if mediaRemoteIsPlaying == true {
-            return true
+    private func runOnDuckerQueueSync<T>(_ body: () -> T) -> T {
+        if DispatchQueue.getSpecific(key: Self.queueSpecificKey) != nil {
+            return body()
         }
-        return isOutputRunning && !ignoreOwnAudio
+        return duckerQueue.sync(execute: body)
     }
 
-    /// Pure helper: decides whether to resume playback when dictation finishes.
-    /// - `.none`: never starts music if we didn't pause it.
-    /// - `.pendingMediaRemote` / `.mediaRemote`: idempotent `kMRPlay` is safe even if playback already resumed.
-    /// - `.mediaKey`: toggle key fires ONLY if output is still silent (prevents toggling back to paused if user resumed manually).
+    // MARK: - Pure Testable Policies
+
+    public static func externalActiveAudioBundleIDs(
+        from activeBundleIDs: [String],
+        ownBundleID: String = Bundle.main.bundleIdentifier ?? "io.github.typezero.macos"
+    ) -> Set<String> {
+        let ownLower = ownBundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let fallbackLower = ownBundleFallbackID.lowercased()
+        var out = Set<String>()
+        for raw in activeBundleIDs {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let lower = trimmed.lowercased()
+            if (!ownLower.isEmpty && lower == ownLower) || lower == fallbackLower {
+                continue
+            }
+            out.insert(trimmed)
+        }
+        return out
+    }
+
+    public static func isAllowlistedMediaPlayerBundleID(_ bundleID: String) -> Bool {
+        let lower = bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        for allowed in mediaKeyPlayerAllowlist {
+            let allowedLower = allowed.lowercased()
+            if lower == allowedLower || lower.hasPrefix(allowedLower + ".") {
+                return true
+            }
+        }
+        return false
+    }
+
+    public static func shouldSendInitialMediaRemotePause(
+        externalActiveBundleIDs: Set<String>,
+        ignoreMediaPause: Bool = false
+    ) -> Bool {
+        !ignoreMediaPause && !externalActiveBundleIDs.isEmpty
+    }
+
+    public static func evaluatePostMediaRemotePause(
+        initialTargets: Set<String>,
+        currentlyRunningExternal: Set<String>
+    ) -> MediaRemotePauseCheckAction {
+        guard !initialTargets.isEmpty else { return .giveUpMuteOnly }
+        let stillRunning = initialTargets.intersection(currentlyRunningExternal)
+        if stillRunning.isEmpty {
+            return .pausedByMediaRemote(pausedBundleIDs: initialTargets)
+        }
+        let allowlisted = stillRunning.filter { isAllowlistedMediaPlayerBundleID($0) }
+        if !allowlisted.isEmpty {
+            return .fallbackToMediaKey(allowlistedTargets: allowlisted)
+        }
+        return .giveUpMuteOnly
+    }
+
+    public static func evaluatePostMediaKeyPause(
+        allowlistedTargets: Set<String>,
+        currentlyRunningExternal: Set<String>
+    ) -> (strategy: MediaPauseStrategy, pausedBundleIDs: Set<String>) {
+        let stopped = allowlistedTargets.subtracting(currentlyRunningExternal)
+        if !stopped.isEmpty {
+            return (.mediaKey, stopped)
+        }
+        return (.none, [])
+    }
+
     public static func shouldResumeMedia(
         strategy: MediaPauseStrategy,
-        isOutputCurrentlyRunning: Bool
+        pausedBundleIDs: Set<String>,
+        currentlyRunningExternal: Set<String>
     ) -> Bool {
-        switch strategy {
-        case .none:
-            return false
-        case .pendingMediaRemote, .mediaRemote:
-            return true
-        case .mediaKey:
-            return !isOutputCurrentlyRunning
-        }
+        guard strategy != .none, !pausedBundleIDs.isEmpty else { return false }
+        return pausedBundleIDs.isDisjoint(with: currentlyRunningExternal)
     }
 
     /// Pure helper: chooses either Master mute (`0`) or ALL settable stereo output channels (`[1, 2]`),
@@ -207,174 +247,315 @@ public final class SystemAudioDucker: @unchecked Sendable {
         return result
     }
 
+    // MARK: - Mute / Pause & Restore / Resume Lifecycle
+
     public func muteIfNeeded(ignoreMediaPause: Bool = false) {
-        lock.lock()
-        guard !isSessionActive else {
-            lock.unlock()
-            return
-        }
+        runOnDuckerQueueSync {
+            guard !isSessionActive else { return }
 
-        let deviceID = Self.defaultOutputDeviceID()
-        let wasOutputRunning = (deviceID != kAudioObjectUnknown) && Self.isOutputDeviceRunning(deviceID: deviceID)
-        let snap = (deviceID != kAudioObjectUnknown)
-            ? Self.silenceDevice(deviceID, isOutputRunning: wasOutputRunning)
-            : nil
+            let deviceID = Self.defaultOutputDeviceID()
+            let wasDeviceRunning = (deviceID != kAudioObjectUnknown) && Self.isOutputDeviceRunning(deviceID: deviceID)
+            let snap = (deviceID != kAudioObjectUnknown)
+                ? Self.silenceDevice(deviceID, isOutputRunning: wasDeviceRunning)
+                : nil
 
-        let shouldPauseImmediately = Self.shouldAttemptMediaPause(
-            isOutputRunning: wasOutputRunning,
-            mediaRemoteIsPlaying: nil,
-            ignoreOwnAudio: ignoreMediaPause
-        )
+            sessionGeneration &+= 1
+            let gen = sessionGeneration
+            isSessionActive = true
+            primarySnapshot = snap
+            secondarySnapshot = nil
 
-        sessionGeneration &+= 1
-        let gen = sessionGeneration
-        isSessionActive = true
-        primarySnapshot = snap
-        secondarySnapshot = nil
-        mediaPauseStrategy = shouldPauseImmediately ? .pendingMediaRemote : .none
-        lock.unlock()
+            let externalActive = Self.activeExternalOutputBundleIDs()
+            let inheritedStrategy = owedResumeStrategy
+            let inheritedTargets = owedPausedBundleIDs
+            owedResumeStrategy = .none
+            owedPausedBundleIDs = []
 
-        // 1. Truly pause active music / video (Apple Music, Spotify, NetEase, QQ Music, Chrome/Safari YouTube/Bilibili)
-        if shouldPauseImmediately {
-            triggerMediaPauseWithVerification(deviceID: deviceID, generation: gen)
-        } else if !ignoreMediaPause {
-            // Even during a brief track-boundary silence gap (CoreAudio temporarily idle), ask MediaRemote if a player is active
-            MediaRemoteBridge.queryNowPlayingIsPlaying(timeoutMs: 35) { [weak self] isPlaying in
-                guard let self, isPlaying == true else { return }
-                self.lock.lock()
-                guard self.isSessionActive, self.sessionGeneration == gen, self.mediaPauseStrategy == .none else {
-                    self.lock.unlock()
-                    return
+            if inheritedStrategy != .none && !inheritedTargets.isEmpty {
+                mediaPauseStrategy = inheritedStrategy
+                pausedBundleIDs = inheritedTargets
+                ContextInjector.appendInjectionTrace(
+                    "ducker mute gen=\(gen) inherited=\(inheritedStrategy) targets=\(inheritedTargets.sorted().joined(separator: ","))"
+                )
+            } else {
+                mediaPauseStrategy = .none
+                pausedBundleIDs = []
+
+                let willPause = Self.shouldSendInitialMediaRemotePause(
+                    externalActiveBundleIDs: externalActive,
+                    ignoreMediaPause: ignoreMediaPause
+                )
+                ContextInjector.appendInjectionTrace(
+                    "ducker mute gen=\(gen) extActive=\(externalActive.sorted().joined(separator: ",")) ignore=\(ignoreMediaPause) willPause=\(willPause)"
+                )
+                if willPause {
+                    duckerQueue.async { [weak self] in
+                        self?.triggerMediaPauseWithVerification(initialTargets: externalActive, generation: gen)
+                    }
                 }
-                self.mediaPauseStrategy = .pendingMediaRemote
-                self.lock.unlock()
-                self.triggerMediaPauseWithVerification(deviceID: deviceID, generation: gen)
             }
-        }
 
-        // 2. Closed-clamshell / Mac mini Bluetooth fallback guard:
-        // If no Built-In mic exists and Bluetooth switches from A2DP (`deviceID`) to a separate HFP output
-        // `AudioDeviceID` ~150–250ms into dictation, silence that newly activated HFP output device too!
-        if deviceID != kAudioObjectUnknown {
-            DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .milliseconds(240)) { [weak self] in
-                guard let self else { return }
-                let curID = Self.defaultOutputDeviceID()
-                guard curID != kAudioObjectUnknown, curID != deviceID else { return }
-                self.lock.lock()
-                guard self.isSessionActive, self.sessionGeneration == gen, self.secondarySnapshot == nil else {
-                    self.lock.unlock()
-                    return
+            // Closed-clamshell / Mac mini Bluetooth fallback guard:
+            // If no Built-In mic exists and Bluetooth switches from A2DP (`deviceID`) to a separate HFP output
+            // `AudioDeviceID` ~150–250ms into dictation, silence that newly activated HFP output device too!
+            if deviceID != kAudioObjectUnknown {
+                duckerQueue.asyncAfter(deadline: .now() + .milliseconds(240)) { [weak self] in
+                    guard let self else { return }
+                    guard self.isSessionActive, self.sessionGeneration == gen, self.secondarySnapshot == nil else {
+                        return
+                    }
+                    let curID = Self.defaultOutputDeviceID()
+                    guard curID != kAudioObjectUnknown, curID != deviceID else { return }
+                    let running = Self.isOutputDeviceRunning(deviceID: curID)
+                    if let secondSnap = Self.silenceDevice(curID, isOutputRunning: running) {
+                        self.secondarySnapshot = secondSnap
+                    }
                 }
-                let running = Self.isOutputDeviceRunning(deviceID: curID)
-                if let secondSnap = Self.silenceDevice(curID, isOutputRunning: running) {
-                    self.secondarySnapshot = secondSnap
-                }
-                self.lock.unlock()
             }
         }
     }
 
-    private func triggerMediaPauseWithVerification(deviceID: AudioDeviceID, generation gen: UInt64) {
-        let q = DispatchQueue.global(qos: .userInteractive)
-        q.async { [weak self] in
-            guard let self else { return }
-            _ = MediaRemoteBridge.sendPause()
+    private func triggerMediaPauseWithVerification(initialTargets: Set<String>, generation gen: UInt64) {
+        guard isSessionActive, sessionGeneration == gen else { return }
+        _ = MediaRemoteBridge.sendPause()
 
-            // Wait ~150ms for MediaRemote-compliant players to pause their CoreAudio output stream.
-            q.asyncAfter(deadline: .now() + .milliseconds(150)) { [weak self] in
-                guard let self else { return }
-                self.lock.lock()
-                guard self.isSessionActive, self.sessionGeneration == gen else {
-                    self.lock.unlock()
-                    return
-                }
-                self.lock.unlock()
+        // Wait 150ms for MediaRemote-compliant players to tear down or pause their CoreAudio output stream.
+        duckerQueue.asyncAfter(deadline: .now() + .milliseconds(150)) { [weak self] in
+            guard let self, self.isSessionActive, self.sessionGeneration == gen else { return }
 
-                let stillRunning = (deviceID != kAudioObjectUnknown) && Self.isOutputDeviceRunning(deviceID: deviceID)
-                if !stillRunning {
-                    self.lock.lock()
-                    if self.isSessionActive && self.sessionGeneration == gen {
-                        self.mediaPauseStrategy = .mediaRemote
-                    }
-                    self.lock.unlock()
-                    return
-                }
-
-                // MediaRemote did not stop the active player (e.g., restricted entitlement or legacy player):
-                // fall back ONCE to synthetic hardware Play/Pause key and verify it actually stopped playback!
+            let currentExternal = Self.activeExternalOutputBundleIDs()
+            let action = Self.evaluatePostMediaRemotePause(
+                initialTargets: initialTargets,
+                currentlyRunningExternal: currentExternal
+            )
+            switch action {
+            case .pausedByMediaRemote(let paused):
+                self.mediaPauseStrategy = .mediaRemote
+                self.pausedBundleIDs = paused
+                ContextInjector.appendInjectionTrace(
+                    "ducker pauseCheck gen=\(gen) strategy=mediaRemote paused=\(paused.sorted().joined(separator: ","))"
+                )
+            case .giveUpMuteOnly:
+                self.mediaPauseStrategy = .none
+                self.pausedBundleIDs = []
+                ContextInjector.appendInjectionTrace(
+                    "ducker pauseCheck gen=\(gen) strategy=none reason=nonAllowlistedStillRunning running=\(currentExternal.sorted().joined(separator: ","))"
+                )
+            case .fallbackToMediaKey(let allowlisted):
+                ContextInjector.appendInjectionTrace(
+                    "ducker pauseCheck gen=\(gen) action=fallbackMediaKey targets=\(allowlisted.sorted().joined(separator: ","))"
+                )
                 MediaRemoteBridge.postSystemPlayPauseMediaKey()
-                q.asyncAfter(deadline: .now() + .milliseconds(190)) { [weak self] in
-                    guard let self else { return }
-                    let stoppedNow = (deviceID != kAudioObjectUnknown) && !Self.isOutputDeviceRunning(deviceID: deviceID)
-                    self.lock.lock()
-                    if self.isSessionActive && self.sessionGeneration == gen {
-                        // Only mark `.mediaKey` if the key actually paused audio; otherwise `.none` (keep CoreAudio mute only, never blind-toggle on restore!)
-                        self.mediaPauseStrategy = stoppedNow ? .mediaKey : .none
-                    }
-                    self.lock.unlock()
-                }
+                self.verifyPostMediaKeyPause(allowlisted: allowlisted, generation: gen, allowPassiveRetry: true)
+            }
+        }
+    }
+
+    private func verifyPostMediaKeyPause(allowlisted: Set<String>, generation gen: UInt64, allowPassiveRetry: Bool) {
+        duckerQueue.asyncAfter(deadline: .now() + .milliseconds(190)) { [weak self] in
+            guard let self, self.isSessionActive, self.sessionGeneration == gen else { return }
+            let curExternal = Self.activeExternalOutputBundleIDs()
+            let outcome = Self.evaluatePostMediaKeyPause(
+                allowlistedTargets: allowlisted,
+                currentlyRunningExternal: curExternal
+            )
+            if outcome.strategy == .mediaKey {
+                self.mediaPauseStrategy = .mediaKey
+                self.pausedBundleIDs = outcome.pausedBundleIDs
+                ContextInjector.appendInjectionTrace(
+                    "ducker mediaKeyVerified gen=\(gen) strategy=mediaKey paused=\(outcome.pausedBundleIDs.sorted().joined(separator: ","))"
+                )
+            } else if allowPassiveRetry {
+                // Player may still be draining its short ~200ms fade-out buffer after receiving hardware key;
+                // perform ONE passive re-check without sending another toggle key!
+                self.verifyPostMediaKeyPause(allowlisted: allowlisted, generation: gen, allowPassiveRetry: false)
+            } else {
+                self.mediaPauseStrategy = .none
+                self.pausedBundleIDs = []
+                ContextInjector.appendInjectionTrace(
+                    "ducker mediaKeyVerified gen=\(gen) strategy=none running=\(curExternal.sorted().joined(separator: ","))"
+                )
             }
         }
     }
 
     public func restoreIfNeeded(scheduleBluetoothRecheck: Bool = true, resumeMedia: Bool = true) {
-        lock.lock()
-        guard isSessionActive else {
-            lock.unlock()
-            return
-        }
-        let primary = primarySnapshot
-        let secondary = secondarySnapshot
-        let pauseStrategy = mediaPauseStrategy
-        let gen = sessionGeneration
-        isSessionActive = false
-        primarySnapshot = nil
-        secondarySnapshot = nil
-        mediaPauseStrategy = .none
-        lock.unlock()
+        runOnDuckerQueueSync {
+            guard isSessionActive else { return }
 
-        Self.applyRestore(primary: primary, secondary: secondary)
+            let primary = primarySnapshot
+            let secondary = secondarySnapshot
+            let pauseStrategy = mediaPauseStrategy
+            let targets = pausedBundleIDs
+            let gen = sessionGeneration
 
-        // Resume paused music/video slightly after volume is restored (~70ms) so the first beat never clips!
-        if resumeMedia && pauseStrategy != .none {
-            DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .milliseconds(70)) { [weak self] in
-                guard let self else { return }
-                self.lock.lock()
-                let stillSameSession = (!self.isSessionActive && self.sessionGeneration == gen)
-                self.lock.unlock()
-                guard stillSameSession else { return }
+            isSessionActive = false
+            primarySnapshot = nil
+            secondarySnapshot = nil
+            mediaPauseStrategy = .none
+            pausedBundleIDs = []
 
-                let curOut = Self.defaultOutputDeviceID()
-                let currentlyRunning = (curOut != kAudioObjectUnknown) && Self.isOutputDeviceRunning(deviceID: curOut)
-                guard Self.shouldResumeMedia(strategy: pauseStrategy, isOutputCurrentlyRunning: currentlyRunning) else {
-                    return
-                }
-                switch pauseStrategy {
-                case .pendingMediaRemote, .mediaRemote:
-                    _ = MediaRemoteBridge.sendPlay()
-                case .mediaKey:
-                    MediaRemoteBridge.postSystemPlayPauseMediaKey()
-                case .none:
-                    break
-                }
+            if resumeMedia && pauseStrategy != .none && !targets.isEmpty && scheduleBluetoothRecheck {
+                owedResumeStrategy = pauseStrategy
+                owedPausedBundleIDs = targets
+            } else {
+                owedResumeStrategy = .none
+                owedPausedBundleIDs = []
             }
-        }
 
-        // When Bluetooth headphones switch back ~300–1100ms after teardown, CoreAudio can transiently drop
-        // an early unmute/volume restore. Re-verify at +450ms and +1200ms ONLY if no new session started.
-        if scheduleBluetoothRecheck && (primary != nil || secondary != nil) {
-            for delayMs in [450, 1200] {
-                DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .milliseconds(delayMs)) { [weak self] in
+            Self.applyRestore(primary: primary, secondary: secondary)
+
+            // Resume paused music/video slightly after volume is restored (+70ms) ONLY if paused targets are still silent.
+            if resumeMedia && pauseStrategy != .none && !targets.isEmpty && scheduleBluetoothRecheck {
+                duckerQueue.asyncAfter(deadline: .now() + .milliseconds(70)) { [weak self] in
                     guard let self else { return }
-                    self.lock.lock()
                     let stillSameSession = (!self.isSessionActive && self.sessionGeneration == gen)
-                    self.lock.unlock()
+                    if stillSameSession {
+                        self.owedResumeStrategy = .none
+                        self.owedPausedBundleIDs = []
+                    }
                     guard stillSameSession else { return }
-                    Self.applyRestoreIfStillSilenced(primary: primary, secondary: secondary)
+
+                    let currentlyRunning = Self.activeExternalOutputBundleIDs()
+                    let canResume = Self.shouldResumeMedia(
+                        strategy: pauseStrategy,
+                        pausedBundleIDs: targets,
+                        currentlyRunningExternal: currentlyRunning
+                    )
+                    ContextInjector.appendInjectionTrace(
+                        "ducker restoreResume gen=\(gen) strategy=\(pauseStrategy) targets=\(targets.sorted().joined(separator: ",")) curExt=\(currentlyRunning.sorted().joined(separator: ",")) canResume=\(canResume)"
+                    )
+                    guard canResume else { return }
+
+                    switch pauseStrategy {
+                    case .mediaRemote:
+                        _ = MediaRemoteBridge.sendPlay()
+                    case .mediaKey:
+                        MediaRemoteBridge.postSystemPlayPauseMediaKey()
+                    case .none:
+                        break
+                    }
+                }
+            } else {
+                ContextInjector.appendInjectionTrace(
+                    "ducker restore gen=\(gen) resumeMedia=\(resumeMedia) strategy=\(pauseStrategy)"
+                )
+            }
+
+            // When Bluetooth headphones switch back ~300–1100ms after teardown, CoreAudio can transiently drop
+            // an early unmute/volume restore. Re-verify at +450ms and +1200ms ONLY if no new session started.
+            if scheduleBluetoothRecheck && (primary != nil || secondary != nil) {
+                for delayMs in [450, 1200] {
+                    duckerQueue.asyncAfter(deadline: .now() + .milliseconds(delayMs)) { [weak self] in
+                        guard let self else { return }
+                        guard !self.isSessionActive, self.sessionGeneration == gen else { return }
+                        Self.applyRestoreIfStillSilenced(primary: primary, secondary: secondary)
+                    }
                 }
             }
         }
     }
+
+    // MARK: - CoreAudio Per-Process Output Detection (macOS 14.2+)
+
+    public static func activeExternalOutputBundleIDs() -> Set<String> {
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let rawIDs = queryRunningOutputProcessBundleIDs(excludingPID: ownPID)
+        return externalActiveAudioBundleIDs(from: rawIDs)
+    }
+
+    private static func queryRunningOutputProcessBundleIDs(excludingPID ownPID: pid_t) -> [String] {
+        var listAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyProcessObjectList,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(
+            AudioObjectID(kAudioObjectSystemObject),
+            &listAddr,
+            0,
+            nil,
+            &size
+        ) == noErr,
+        size >= UInt32(MemoryLayout<AudioObjectID>.size) else {
+            return []
+        }
+
+        let count = Int(size) / MemoryLayout<AudioObjectID>.size
+        var processObjectIDs = [AudioObjectID](repeating: kAudioObjectUnknown, count: count)
+        guard AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &listAddr,
+            0,
+            nil,
+            &size,
+            &processObjectIDs
+        ) == noErr else {
+            return []
+        }
+
+        var result: [String] = []
+        for objID in processObjectIDs where objID != kAudioObjectUnknown {
+            guard isProcessRunningOutput(objectID: objID) else { continue }
+            let pid = readProcessPID(objectID: objID)
+            if pid > 0 && pid == ownPID {
+                continue
+            }
+            let bundleID = readProcessBundleID(objectID: objID).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !bundleID.isEmpty {
+                result.append(bundleID)
+            } else if pid > 0 {
+                result.append("pid:\(pid)")
+            }
+        }
+        return result
+    }
+
+    private static func isProcessRunningOutput(objectID: AudioObjectID) -> Bool {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioProcessPropertyIsRunningOutput,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var running: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(objectID, &addr, 0, nil, &size, &running) == noErr else {
+            return false
+        }
+        return running != 0
+    }
+
+    private static func readProcessPID(objectID: AudioObjectID) -> pid_t {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioProcessPropertyPID,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var pid: pid_t = 0
+        var size = UInt32(MemoryLayout<pid_t>.size)
+        guard AudioObjectGetPropertyData(objectID, &addr, 0, nil, &size, &pid) == noErr else {
+            return 0
+        }
+        return pid
+    }
+
+    private static func readProcessBundleID(objectID: AudioObjectID) -> String {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioProcessPropertyBundleID,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var rawPtr: UnsafeRawPointer? = nil
+        var size = UInt32(MemoryLayout<UnsafeRawPointer?>.size)
+        let status = withUnsafeMutablePointer(to: &rawPtr) { ptr in
+            AudioObjectGetPropertyData(objectID, &addr, 0, nil, &size, ptr)
+        }
+        guard status == noErr, let validPtr = rawPtr else { return "" }
+        return Unmanaged<CFString>.fromOpaque(validPtr).takeRetainedValue() as String
+    }
+
+    // MARK: - CoreAudio Mute & Volume Scalar Helpers
 
     private static func silenceDevice(_ deviceID: AudioDeviceID, isOutputRunning: Bool) -> MutedDeviceSnapshot? {
         let origVirtualVol = getVirtualMainVolume(deviceID: deviceID)
@@ -465,8 +646,6 @@ public final class SystemAudioDucker: @unchecked Sendable {
             }
         }
     }
-
-    // MARK: - CoreAudio Property Helpers
 
     private static func defaultOutputDeviceID() -> AudioDeviceID {
         var deviceID = AudioDeviceID(kAudioObjectUnknown)
