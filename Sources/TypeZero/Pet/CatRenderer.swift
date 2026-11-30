@@ -863,7 +863,8 @@ enum CatRenderer {
         let kbSkin: KeyboardSkinSpec
         let scale: CGSize
     }
-    private static var cachedIdleMouse: (key: MouseCacheKey, bitmap: KeyboardBitmap)?
+    private static var idleMouseCache: [(key: MouseCacheKey, bitmap: KeyboardBitmap)] = []
+    private static let maxRasterCacheSlots = 4
 
     private static func currentRasterScale(in ctx: CGContext) -> CGSize {
         let transform = ctx.userSpaceToDeviceSpaceTransform
@@ -889,13 +890,21 @@ enum CatRenderer {
         if !isPressed {
             let scale = currentRasterScale(in: ctx)
             let key = MouseCacheKey(kbSkin: kbSkin, scale: scale)
-            if cachedIdleMouse?.key != key {
-                let bmp = KeyboardBitmap(bounds: CGRect(x: -16, y: -19, width: 32, height: 39), scale: scale) { mctx in
-                    drawMouseVector(in: mctx, pressLeft: 0, pressRight: 0, pressMiddle: 0, kbSkin: kbSkin)
+            var resolved: KeyboardBitmap?
+            if let idx = idleMouseCache.firstIndex(where: { $0.key == key }) {
+                let hit = idleMouseCache.remove(at: idx)
+                idleMouseCache.append(hit)
+                resolved = hit.bitmap
+            } else if let bmp = KeyboardBitmap(bounds: CGRect(x: -16, y: -19, width: 32, height: 39), scale: scale, draw: { mctx in
+                drawMouseVector(in: mctx, pressLeft: 0, pressRight: 0, pressMiddle: 0, kbSkin: kbSkin)
+            }) {
+                idleMouseCache.append((key, bmp))
+                if idleMouseCache.count > maxRasterCacheSlots {
+                    idleMouseCache.removeFirst(idleMouseCache.count - maxRasterCacheSlots)
                 }
-                if let bmp { cachedIdleMouse = (key, bmp) }
+                resolved = bmp
             }
-            if let bmp = cachedIdleMouse?.bitmap {
+            if let bmp = resolved {
                 bmp.draw(in: ctx)
                 ctx.restoreGState()
                 return
@@ -968,8 +977,8 @@ enum CatRenderer {
         let theme: KeyboardTheme
         let scale: CGSize
     }
-    private static var cachedTabletBase: (key: TabletCacheKey, bitmap: KeyboardBitmap, padPath: CGPath)?
-    private static var cachedParkedStylus: (key: TabletCacheKey, bitmap: KeyboardBitmap)?
+    private static var tabletBaseCache: [(key: TabletCacheKey, bitmap: KeyboardBitmap, padPath: CGPath)] = []
+    private static var parkedStylusCache: [(key: TabletCacheKey, bitmap: KeyboardBitmap)] = []
 
     private static func drawTablet(in ctx: CGContext, physics: CatPhysics, theme: KeyboardTheme, eyeTheme: EyeColorTheme) {
         let accentColor: NSColor
@@ -984,7 +993,12 @@ enum CatRenderer {
 
         let scale = currentRasterScale(in: ctx)
         let key = TabletCacheKey(theme: theme, scale: scale)
-        if cachedTabletBase?.key != key {
+        var resolvedBase: (key: TabletCacheKey, bitmap: KeyboardBitmap, padPath: CGPath)?
+        if let idx = tabletBaseCache.firstIndex(where: { $0.key == key }) {
+            let hit = tabletBaseCache.remove(at: idx)
+            tabletBaseCache.append(hit)
+            resolvedBase = hit
+        } else {
             let tl = CatPhysics.tabletQuadPoint(u: 0, v: 0)
             let tr = CatPhysics.tabletQuadPoint(u: 1, v: 0)
             let bl = CatPhysics.tabletQuadPoint(u: 0, v: 1)
@@ -1084,11 +1098,16 @@ enum CatRenderer {
                     tctx.fillPath()
                 }
             }) {
-                cachedTabletBase = (key, bmp, padPath)
+                let entry = (key: key, bitmap: bmp, padPath: padPath)
+                tabletBaseCache.append(entry)
+                if tabletBaseCache.count > maxRasterCacheSlots {
+                    tabletBaseCache.removeFirst(tabletBaseCache.count - maxRasterCacheSlots)
+                }
+                resolvedBase = entry
             }
         }
 
-        if let base = cachedTabletBase {
+        if let base = resolvedBase {
             base.bitmap.draw(in: ctx)
             let ledPt = CatPhysics.tabletQuadPoint(u: 0.105, v: 0.14)
             let ledCol = physics.tabletPenPress.value > 0.15 ? eyeTheme.primaryColor : accentColor
@@ -1203,7 +1222,12 @@ enum CatRenderer {
     private static func drawParkedStylus(in ctx: CGContext, theme: KeyboardTheme, eyeTheme: EyeColorTheme) {
         let scale = currentRasterScale(in: ctx)
         let key = TabletCacheKey(theme: theme, scale: scale)
-        if cachedParkedStylus?.key != key {
+        var resolvedStylus: KeyboardBitmap?
+        if let idx = parkedStylusCache.firstIndex(where: { $0.key == key }) {
+            let hit = parkedStylusCache.remove(at: idx)
+            parkedStylusCache.append(hit)
+            resolvedStylus = hit.bitmap
+        } else {
             let nib = CatPhysics.tabletQuadPoint(u: 0.88, v: -0.02)
             let tail = CatPhysics.tabletQuadPoint(u: 0.18, v: -0.02)
             let ang = atan2(tail.y - nib.y, tail.x - nib.x)
@@ -1227,10 +1251,14 @@ enum CatRenderer {
                 drawStylusBody(in: sctx, length: len, theme: theme, eyeTheme: eyeTheme, pressed: 0)
                 sctx.restoreGState()
             }) {
-                cachedParkedStylus = (key, bmp)
+                parkedStylusCache.append((key, bmp))
+                if parkedStylusCache.count > maxRasterCacheSlots {
+                    parkedStylusCache.removeFirst(parkedStylusCache.count - maxRasterCacheSlots)
+                }
+                resolvedStylus = bmp
             }
         }
-        if let bmp = cachedParkedStylus?.bitmap {
+        if let bmp = resolvedStylus {
             bmp.draw(in: ctx)
             return
         }
@@ -1363,10 +1391,18 @@ enum CatRenderer {
         let mode: KeyboardMarqueeMode
     }
 
-    // Keep only the currently displayed keyboard. Retina scale can change when the window moves screens.
-    private static var keyboardArtwork: KeyboardArtwork?
-    private static var marqueeCycleCache: (key: MarqueeCycleKey, bitmaps: [Int: KeyboardBitmap])?
+    // Multi-slot LRU caches prevent desktop overlay + settings preview + studio preview from thrashing each other's
+    // rasterized 61-key CoreText bitmaps when rendered at different scales in the same process.
+    private static var keyboardArtworkCache: [KeyboardArtwork] = []
+    private static var marqueeCycleCaches: [(key: MarqueeCycleKey, bitmaps: [Int: KeyboardBitmap])] = []
     private static let marqueeStops: [CGFloat] = (0..<24).map { CGFloat($0) / 23.0 }
+    static private(set) var keyboardArtworkRebuildCount: Int = 0
+
+    static func resetRenderCacheStatsForTests() {
+        keyboardArtworkRebuildCount = 0
+        keyboardArtworkCache.removeAll(keepingCapacity: false)
+        marqueeCycleCaches.removeAll(keepingCapacity: false)
+    }
 
     private static func drawKeyboard(
         in ctx: CGContext,
@@ -1380,11 +1416,20 @@ enum CatRenderer {
         let scale = currentRasterScale(in: ctx)
         let style = KeyboardStyle(kbSkin: kbSkin, showLegends: showLegends, flipped: flipped,
                                   levelKeyboard: KeyboardLayout.levelKeyboard, scale: scale)
-        if keyboardArtwork?.style != style {
-            keyboardArtwork = makeKeyboardArtwork(style: style)
-            marqueeCycleCache = nil
+        let artwork: KeyboardArtwork
+        if let idx = keyboardArtworkCache.firstIndex(where: { $0.style == style }) {
+            let hit = keyboardArtworkCache.remove(at: idx)
+            keyboardArtworkCache.append(hit)
+            artwork = hit
+        } else {
+            let built = makeKeyboardArtwork(style: style)
+            keyboardArtworkRebuildCount += 1
+            keyboardArtworkCache.append(built)
+            if keyboardArtworkCache.count > maxRasterCacheSlots {
+                keyboardArtworkCache.removeFirst(keyboardArtworkCache.count - maxRasterCacheSlots)
+            }
+            artwork = built
         }
-        guard let artwork = keyboardArtwork else { return }
 
         let glowBaseColor = eyeTheme.glowColor
         if !marquee, physics.keyGlow.isEmpty, let idle = artwork.idle {
@@ -1399,10 +1444,19 @@ enum CatRenderer {
             let steps = marqueeSteps(asleep: asleep)
             let bucket = marqueeBucket(phase: physics.marqueePhase, asleep: asleep)
             let cKey = MarqueeCycleKey(style: style, glowColor: glowRGBA, steps: steps, mode: marqueeMode)
-            if marqueeCycleCache?.key != cKey {
-                marqueeCycleCache = (cKey, Dictionary(minimumCapacity: steps))
+            let cacheIdx: Int
+            if let existing = marqueeCycleCaches.firstIndex(where: { $0.key == cKey }) {
+                let entry = marqueeCycleCaches.remove(at: existing)
+                marqueeCycleCaches.append(entry)
+                cacheIdx = marqueeCycleCaches.count - 1
+            } else {
+                marqueeCycleCaches.append((cKey, Dictionary(minimumCapacity: steps)))
+                if marqueeCycleCaches.count > 2 {
+                    marqueeCycleCaches.removeFirst(marqueeCycleCaches.count - 2)
+                }
+                cacheIdx = marqueeCycleCaches.count - 1
             }
-            if let cached = marqueeCycleCache?.bitmaps[bucket] {
+            if let cached = marqueeCycleCaches[cacheIdx].bitmaps[bucket] {
                 cached.draw(in: ctx)
                 return
             }
@@ -1411,7 +1465,7 @@ enum CatRenderer {
                 renderMarqueeKeyboard(in: mctx, artwork: artwork, phase: qPhase,
                                       glowBaseColor: glowBaseColor, mode: marqueeMode)
             }) {
-                marqueeCycleCache?.bitmaps[bucket] = bmp
+                marqueeCycleCaches[cacheIdx].bitmaps[bucket] = bmp
                 bmp.draw(in: ctx)
                 return
             }
@@ -1932,9 +1986,21 @@ enum CatRenderer {
     private static var headMarksBakedCache: [HeadBakedKey: BakedTexture] = [:]
 
     static func purgeVolatileCaches() {
-        marqueeCycleCache = nil
+        marqueeCycleCaches.removeAll(keepingCapacity: false)
         marqueeGradientCache.removeAll(keepingCapacity: false)
         headMarksBakedCache.removeAll(keepingCapacity: false)
+        if keyboardArtworkCache.count > 1 {
+            keyboardArtworkCache.removeFirst(keyboardArtworkCache.count - 1)
+        }
+        if idleMouseCache.count > 1 {
+            idleMouseCache.removeFirst(idleMouseCache.count - 1)
+        }
+        if tabletBaseCache.count > 1 {
+            tabletBaseCache.removeFirst(tabletBaseCache.count - 1)
+        }
+        if parkedStylusCache.count > 1 {
+            parkedStylusCache.removeFirst(parkedStylusCache.count - 1)
+        }
     }
 
     private static func cachedHeadBakedMarks(

@@ -781,11 +781,17 @@ final class CatCanvasView: NSView {
         let currentScreenPt = NSEvent.mouseLocation
         let t = max(0, min(1, physics.scruffDrag.value))
         let ease = t * t * (3.0 - 2.0 * t)
-        let newOrigin = CGPoint(
+        let rawOrigin = CGPoint(
             x: dragStartWindowOrigin.x + (currentScreenPt.x - dragStartScreenPt.x) + dragScruffAnchorDelta.x * ease,
             y: dragStartWindowOrigin.y + (currentScreenPt.y - dragStartScreenPt.y) + dragScruffAnchorDelta.y * ease
         )
-        win.setFrameOrigin(newOrigin)
+        let scale = max(0.3, win.frame.width / Self.stageSize.width)
+        let safeOrigin = PetOverlayWindow.dragClampedOrigin(
+            for: rawOrigin,
+            scale: scale,
+            screens: PetOverlayWindow.currentScreenMetrics()
+        )
+        win.setFrameOrigin(safeOrigin)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -879,8 +885,12 @@ final class CatCanvasView: NSView {
         }
         if activeResizeCorner >= 0 {
             activeResizeCorner = -1
+            if let petWin = win as? PetOverlayWindow {
+                _ = petWin.ensureOnScreen(persist: true)
+            }
             UserDefaults.standard.set(Double(win.frame.origin.x), forKey: "TypeZero.Pet.PosX")
             UserDefaults.standard.set(Double(win.frame.origin.y), forKey: "TypeZero.Pet.PosY")
+            UserDefaults.standard.set(true, forKey: "TypeZero.Pet.StagePosV2")
             return
         }
         guard isDragging else { return }
@@ -888,8 +898,12 @@ final class CatCanvasView: NSView {
         dragScruffAnchorDelta = .zero
         physics.setDragging(false)
         setCursorIfNeeded(.openHand)
+        if let petWin = win as? PetOverlayWindow {
+            _ = petWin.ensureOnScreen(persist: true)
+        }
         UserDefaults.standard.set(Double(win.frame.origin.x), forKey: "TypeZero.Pet.PosX")
         UserDefaults.standard.set(Double(win.frame.origin.y), forKey: "TypeZero.Pet.PosY")
+        UserDefaults.standard.set(true, forKey: "TypeZero.Pet.StagePosV2")
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -1318,6 +1332,125 @@ final class PetOverlayWindow: NSPanel {
         }
     }
 
+    struct ScreenMetrics: Equatable {
+        let frame: CGRect
+        let visibleFrame: CGRect
+    }
+
+    static func currentScreenMetrics() -> [ScreenMetrics] {
+        let list = NSScreen.screens.map { ScreenMetrics(frame: $0.frame, visibleFrame: $0.visibleFrame) }
+        if !list.isEmpty { return list }
+        let fallback = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        return [ScreenMetrics(frame: fallback, visibleFrame: fallback)]
+    }
+
+    /// Screen-space rectangle covering the visible pet + keyboard + mouse canvas
+    /// (excluding the transparent left/right Clack handover runway `stagePadX` and upper toast headroom).
+    static func visibleBodyRect(origin: CGPoint, scale: CGFloat) -> CGRect {
+        let s = max(0.3, scale)
+        return CGRect(
+            x: origin.x + CatCanvasView.stagePadX * s,
+            y: origin.y,
+            width: CatPhysics.canvasSize.width * s,
+            height: CatPhysics.canvasSize.height * s
+        )
+    }
+
+    /// Clamps `origin` so the visible pet body + keyboard stays comfortably on-screen on the best matching display.
+    /// Handles display disconnects (e.g., 1920 external -> 1512 built-in), resolution changes, menu bar clipping, and scaling.
+    static func clampedOrigin(for origin: CGPoint, scale: CGFloat, screens: [ScreenMetrics]) -> CGPoint {
+        guard !screens.isEmpty else { return origin }
+        let s = max(0.3, scale)
+        let padX = CatCanvasView.stagePadX * s
+        let body = visibleBodyRect(origin: origin, scale: s)
+        let bodyCenter = CGPoint(x: body.midX, y: body.midY)
+
+        func distanceSquared(_ pt: CGPoint, to rect: CGRect) -> CGFloat {
+            let dx = max(rect.minX - pt.x, 0, pt.x - rect.maxX)
+            let dy = max(rect.minY - pt.y, 0, pt.y - rect.maxY)
+            return dx * dx + dy * dy
+        }
+
+        // 1. Prefer the screen with the largest visible intersection area; tie-break by center distance.
+        var bestScreen = screens[0]
+        var bestArea: CGFloat = -1
+        var bestDistSq: CGFloat = .greatestFiniteMagnitude
+        for sc in screens {
+            let inter = sc.frame.intersection(body)
+            let area = inter.isNull ? 0 : (inter.width * inter.height)
+            let dSq = distanceSquared(bodyCenter, to: sc.visibleFrame)
+            if area > bestArea + 0.5 || (abs(area - bestArea) <= 0.5 && dSq < bestDistSq) {
+                bestArea = area
+                bestDistSq = dSq
+                bestScreen = sc
+            }
+        }
+
+        // Allow subtle slack matching the transparent inner canvas margins so the pet can sit snugly against screen edges
+        // without ever disappearing off-screen or slipping under the top menu bar.
+        let slackX = 16.0 * s
+        let minBodyX = bestScreen.visibleFrame.minX - slackX
+        let maxBodyX = bestScreen.visibleFrame.maxX + slackX - body.width
+        let clampedBodyX: CGFloat = (minBodyX <= maxBodyX)
+            ? max(minBodyX, min(maxBodyX, body.minX))
+            : (bestScreen.visibleFrame.midX - body.width * 0.5)
+
+        let minBodyY = bestScreen.frame.minY
+        let maxBodyY = bestScreen.visibleFrame.maxY + 12.0 * s - body.height
+        let clampedBodyY: CGFloat = (minBodyY <= maxBodyY)
+            ? max(minBodyY, min(maxBodyY, body.minY))
+            : (bestScreen.visibleFrame.midY - body.height * 0.5)
+
+        return CGPoint(x: clampedBodyX - padX, y: clampedBodyY)
+    }
+
+    /// Relaxed union-bounds clamping during active pointer drags so users can smoothly drag across multi-monitor seams
+    /// while still preventing the pet from flying off into unreachable space; `mouseUp` applies strict per-screen clamping.
+    static func dragClampedOrigin(for origin: CGPoint, scale: CGFloat, screens: [ScreenMetrics]) -> CGPoint {
+        guard !screens.isEmpty else { return origin }
+        if screens.count == 1 {
+            return clampedOrigin(for: origin, scale: scale, screens: screens)
+        }
+        let s = max(0.3, scale)
+        let padX = CatCanvasView.stagePadX * s
+        let body = visibleBodyRect(origin: origin, scale: s)
+        var unionFrame = screens[0].frame
+        var unionMaxVisibleY = screens[0].visibleFrame.maxY
+        for sc in screens.dropFirst() {
+            unionFrame = unionFrame.union(sc.frame)
+            unionMaxVisibleY = max(unionMaxVisibleY, sc.visibleFrame.maxY)
+        }
+        let slackX = 16.0 * s
+        let minBodyX = unionFrame.minX - slackX
+        let maxBodyX = unionFrame.maxX + slackX - body.width
+        let clampedBodyX: CGFloat = (minBodyX <= maxBodyX)
+            ? max(minBodyX, min(maxBodyX, body.minX))
+            : (unionFrame.midX - body.width * 0.5)
+        let minBodyY = unionFrame.minY
+        let maxBodyY = unionMaxVisibleY + 12.0 * s - body.height
+        let clampedBodyY: CGFloat = (minBodyY <= maxBodyY)
+            ? max(minBodyY, min(maxBodyY, body.minY))
+            : (unionFrame.midY - body.height * 0.5)
+        return CGPoint(x: clampedBodyX - padX, y: clampedBodyY)
+    }
+
+    @discardableResult
+    func ensureOnScreen(persist: Bool = true) -> Bool {
+        let scale = max(0.3, frame.width / CatCanvasView.stageSize.width)
+        let clamped = Self.clampedOrigin(for: frame.origin, scale: scale, screens: Self.currentScreenMetrics())
+        guard hypot(clamped.x - frame.origin.x, clamped.y - frame.origin.y) > 0.5 else {
+            return false
+        }
+        setFrameOrigin(clamped)
+        catView.needsDisplay = true
+        if persist {
+            UserDefaults.standard.set(Double(clamped.x), forKey: "TypeZero.Pet.PosX")
+            UserDefaults.standard.set(Double(clamped.y), forKey: "TypeZero.Pet.PosY")
+            UserDefaults.standard.set(true, forKey: "TypeZero.Pet.StagePosV2")
+        }
+        return true
+    }
+
     func applyScale(_ newScale: CGFloat) {
         CatSettings.shared.scale = newScale
         let oldFrame = frame
@@ -1325,14 +1458,15 @@ final class PetOverlayWindow: NSPanel {
             width: CatCanvasView.stageSize.width * newScale,
             height: CatCanvasView.stageSize.height * newScale
         )
-        let newOrigin = CGPoint(
+        let rawOrigin = CGPoint(
             x: oldFrame.midX - newSize.width * 0.5,
             y: oldFrame.minY
         )
-        setFrame(CGRect(origin: newOrigin, size: newSize), display: true)
+        let safeOrigin = Self.clampedOrigin(for: rawOrigin, scale: newScale, screens: Self.currentScreenMetrics())
+        setFrame(CGRect(origin: safeOrigin, size: newSize), display: true)
         catView.needsDisplay = true
-        UserDefaults.standard.set(Double(newOrigin.x), forKey: "TypeZero.Pet.PosX")
-        UserDefaults.standard.set(Double(newOrigin.y), forKey: "TypeZero.Pet.PosY")
+        UserDefaults.standard.set(Double(safeOrigin.x), forKey: "TypeZero.Pet.PosX")
+        UserDefaults.standard.set(Double(safeOrigin.y), forKey: "TypeZero.Pet.PosY")
         UserDefaults.standard.set(true, forKey: "TypeZero.Pet.StagePosV2")
     }
 
@@ -1358,6 +1492,7 @@ final class PetOverlayWindow: NSPanel {
 
     private static func initialOrigin(for size: CGSize, scale: CGFloat) -> CGPoint {
         let d = UserDefaults.standard
+        let screens = currentScreenMetrics()
         if d.object(forKey: "TypeZero.Pet.PosX") != nil && d.object(forKey: "TypeZero.Pet.PosY") != nil {
             var saved = CGPoint(
                 x: CGFloat(d.double(forKey: "TypeZero.Pet.PosX")),
@@ -1369,24 +1504,23 @@ final class PetOverlayWindow: NSPanel {
                 d.set(Double(saved.x), forKey: "TypeZero.Pet.PosX")
                 d.set(true, forKey: "TypeZero.Pet.StagePosV2")
             }
-            let innerRect = CGRect(
-                x: saved.x + CatCanvasView.stagePadX * scale,
-                y: saved.y,
-                width: CatPhysics.canvasSize.width * scale,
-                height: size.height
-            )
-            if NSScreen.screens.contains(where: { $0.frame.intersects(innerRect) }) {
-                return saved
+            let clamped = clampedOrigin(for: saved, scale: scale, screens: screens)
+            if hypot(clamped.x - saved.x, clamped.y - saved.y) > 0.5 {
+                d.set(Double(clamped.x), forKey: "TypeZero.Pet.PosX")
+                d.set(Double(clamped.y), forKey: "TypeZero.Pet.PosY")
+                d.set(true, forKey: "TypeZero.Pet.StagePosV2")
             }
+            return clamped
         }
         return defaultOrigin(for: size, scale: scale)
     }
 
     private static func defaultOrigin(for size: CGSize, scale: CGFloat) -> CGPoint {
         let screen = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        return CGPoint(
+        let raw = CGPoint(
             x: screen.maxX - (CatPhysics.canvasSize.width + CatCanvasView.stagePadX) * scale - 24,
             y: screen.minY + 18
         )
+        return clampedOrigin(for: raw, scale: scale, screens: currentScreenMetrics())
     }
 }

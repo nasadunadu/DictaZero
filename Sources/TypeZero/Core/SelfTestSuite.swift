@@ -1026,6 +1026,72 @@ public enum SelfTestSuite {
             "All 10 CatPatternFamily Procedural Rigs compile losslessly to .kurocat v2, dual-render (KuroSticker + ClackOriginal + Head-Top Name Bubble) cleanly, support 1-4 multi-photo fusion, and preserve heterochromia eyes"
         )
 
+        // Test: Pet Overlay Screen-Safe Clamping (External 1920 -> Built-in 1512 disconnect, edge/menubar clip, multi-monitor)
+        let builtIn1512 = PetOverlayWindow.ScreenMetrics(
+            frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            visibleFrame: CGRect(x: 0, y: 57, width: 1512, height: 891)
+        )
+        let extRight1920 = PetOverlayWindow.ScreenMetrics(
+            frame: CGRect(x: 1512, y: 0, width: 1920, height: 1080),
+            visibleFrame: CGRect(x: 1512, y: 0, width: 1920, height: 1049)
+        )
+        // Repro exact live bug: saved PosX=1455, PosY=94, scale=0.92 on 1920 display -> disconnected back to 1512 display
+        let scale92: CGFloat = 0.92
+        let reproClamped = PetOverlayWindow.clampedOrigin(
+            for: CGPoint(x: 1455, y: 94),
+            scale: scale92,
+            screens: [builtIn1512]
+        )
+        let reproBody = PetOverlayWindow.visibleBodyRect(origin: reproClamped, scale: scale92)
+        let reproOnScreen = reproBody.minX >= builtIn1512.visibleFrame.minX - 16.0 * scale92 - 0.5
+            && reproBody.maxX <= builtIn1512.visibleFrame.maxX + 16.0 * scale92 + 0.5
+            && reproBody.minY >= builtIn1512.frame.minY - 0.5
+            && reproBody.maxY <= builtIn1512.visibleFrame.maxY + 12.0 * scale92 + 0.5
+            && reproClamped.x < 1200
+
+        // Top menu bar & bottom offscreen & left offscreen clamping
+        let topOffClamped = PetOverlayWindow.clampedOrigin(for: CGPoint(x: 500, y: 920), scale: scale92, screens: [builtIn1512])
+        let topOffBody = PetOverlayWindow.visibleBodyRect(origin: topOffClamped, scale: scale92)
+        let leftBotClamped = PetOverlayWindow.clampedOrigin(for: CGPoint(x: -500, y: -300), scale: scale92, screens: [builtIn1512])
+        let leftBotBody = PetOverlayWindow.visibleBodyRect(origin: leftBotClamped, scale: scale92)
+
+        // Multi-monitor: stays on right external display when connected, snaps smoothly back to built-in when unplugged
+        let extOrigin = CGPoint(x: 2800, y: 120)
+        let staysOnExt = PetOverlayWindow.clampedOrigin(for: extOrigin, scale: scale92, screens: [builtIn1512, extRight1920])
+        let snappedBackAfterUnplug = PetOverlayWindow.clampedOrigin(for: extOrigin, scale: scale92, screens: [builtIn1512])
+        let snappedBody = PetOverlayWindow.visibleBodyRect(origin: snappedBackAfterUnplug, scale: scale92)
+
+        expect(
+            reproOnScreen
+                && topOffBody.maxY <= builtIn1512.visibleFrame.maxY + 12.0 * scale92 + 0.5
+                && leftBotBody.minX >= builtIn1512.visibleFrame.minX - 16.0 * scale92 - 0.5
+                && leftBotBody.minY >= builtIn1512.frame.minY - 0.5
+                && abs(staysOnExt.x - extOrigin.x) < 1.0
+                && snappedBody.maxX <= builtIn1512.visibleFrame.maxX + 16.0 * scale92 + 0.5
+                && snappedBody.minX >= 0,
+            "PetOverlayWindow screen clamping rescues external-to-built-in offscreen coordinates (PosX=1455 on 1512pt display), prevents top/bottom/left clipping, and preserves multi-monitor placement"
+        )
+
+        // Test: Multi-slot LRU keyboard artwork cache eliminates cross-window scale thrashing (overlay vs preview)
+        CatRenderer.resetRenderCacheStatsForTests()
+        let thrashPhysics = CatPhysics()
+        let csThrash = CGColorSpaceCreateDeviceRGB()
+        if let overlayCtx = CGContext(data: nil, width: 662, height: 589, bitsPerComponent: 8, bytesPerRow: 0, space: csThrash, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+           let previewCtx = CGContext(data: nil, width: 396, height: 352, bitsPerComponent: 8, bytesPerRow: 0, space: csThrash, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+            overlayCtx.translateBy(x: 0, y: 589)
+            overlayCtx.scaleBy(x: 662.0 / CatPhysics.canvasSize.width, y: -589.0 / CatPhysics.canvasSize.height)
+            previewCtx.translateBy(x: 0, y: 352)
+            previewCtx.scaleBy(x: 396.0 / CatPhysics.canvasSize.width, y: -352.0 / CatPhysics.canvasSize.height)
+            for _ in 0..<6 {
+                CatRenderer.draw(in: overlayCtx, physics: thrashPhysics, showPermissionPill: false, isPreview: false)
+                CatRenderer.draw(in: previewCtx, physics: thrashPhysics, showPermissionPill: false, isPreview: true)
+            }
+        }
+        expect(
+            CatRenderer.keyboardArtworkRebuildCount == 2,
+            "CatRenderer multi-slot LRU keyboard cache builds each scale exactly once (rebuilds=\(CatRenderer.keyboardArtworkRebuildCount), expected=2 across 12 alternating overlay/preview frames)"
+        )
+
         print("==> Summary: \(passed) passed, \(failed) failed.")
         return failed == 0 ? 0 : 1
     }

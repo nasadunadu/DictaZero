@@ -137,6 +137,8 @@ public final class PetCompanionController: ObservableObject {
     private var cachedMusicPlaying = false
     private let musicCheckQueue = DispatchQueue(label: "io.github.typezero.pet.music", qos: .utility)
     private var workspaceObservers: [NSObjectProtocol] = []
+    private var defaultCenterObservers: [NSObjectProtocol] = []
+    private var pendingScreenRecheckWork: DispatchWorkItem?
     private var isEngineAttached = false
 
     var physics: CatPhysics? {
@@ -237,10 +239,16 @@ public final class PetCompanionController: ObservableObject {
             InputEngine.shared.stop()
             isEngineAttached = false
         }
+        pendingScreenRecheckWork?.cancel()
+        pendingScreenRecheckWork = nil
         for obs in workspaceObservers {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
         }
         workspaceObservers.removeAll()
+        for obs in defaultCenterObservers {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        defaultCenterObservers.removeAll()
     }
 
     // MARK: - Enable / Disable Lifecycle
@@ -313,6 +321,7 @@ public final class PetCompanionController: ObservableObject {
 
         win.applyWindowLevelAndBehavior()
         win.applyOBSMode()
+        _ = win.ensureOnScreen(persist: true)
         if !(obsCaptureMode > 0 && obsHideDesktop) {
             win.alphaValue = 1.0
             win.orderFrontRegardless()
@@ -632,7 +641,11 @@ public final class PetCompanionController: ObservableObject {
         CatSettings.shared.autoHideFullscreen = value
         if !value && hiddenByFullscreen {
             hiddenByFullscreen = false
+            _ = overlayWindow?.ensureOnScreen(persist: false)
             overlayWindow?.alphaValue = 1.0
+            if !(obsCaptureMode > 0 && obsHideDesktop) {
+                overlayWindow?.orderFrontRegardless()
+            }
             wakeToActive(immediateRedraw: true)
         }
     }
@@ -1389,6 +1402,11 @@ public final class PetCompanionController: ObservableObject {
     }
 
     private func checkPeriodicPetMoments() {
+        if isEnabled, !screensAsleep, let win = overlayWindow, !win.catView.isDraggingOrResizing {
+            if win.ensureOnScreen(persist: true) {
+                reconcileOverlayGeometryAndVisibility(persist: false)
+            }
+        }
         checkHourlyAnnouncement()
         checkAmbientNameBubble()
     }
@@ -1467,7 +1485,7 @@ public final class PetCompanionController: ObservableObject {
     }
 
     private func observePowerNotificationsIfNeeded() {
-        guard workspaceObservers.isEmpty else { return }
+        guard workspaceObservers.isEmpty && defaultCenterObservers.isEmpty else { return }
         let nc = NSWorkspace.shared.notificationCenter
         workspaceObservers.append(
             nc.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
@@ -1483,20 +1501,79 @@ public final class PetCompanionController: ObservableObject {
                     guard let self else { return }
                     self.screensAsleep = false
                     self.lastFrameTime = CACurrentMediaTime()
-                    self.wakeToActive(immediateRedraw: true)
+                    self.handleScreenParametersChanged()
+                }
+            }
+        )
+        workspaceObservers.append(
+            nc.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    self?.screensAsleep = true
+                    self?.configureRenderTimer(for: .paused)
+                }
+            }
+        )
+        workspaceObservers.append(
+            nc.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.screensAsleep = false
+                    self.lastFrameTime = CACurrentMediaTime()
+                    self.handleScreenParametersChanged()
                 }
             }
         )
         workspaceObservers.append(
             nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
-                    guard let self, self.isEnabled, self.fullScreenOverlay, !self.hiddenByFullscreen else { return }
+                    guard let self, self.isEnabled, !self.hiddenByFullscreen else { return }
+                    _ = self.overlayWindow?.ensureOnScreen(persist: false)
                     if !(self.obsCaptureMode > 0 && self.obsHideDesktop) {
-                        self.overlayWindow?.orderFrontRegardless()
+                        self.overlayWindow?.alphaValue = 1.0
+                        if self.fullScreenOverlay {
+                            self.overlayWindow?.orderFrontRegardless()
+                        }
                     }
                 }
             }
         )
+        defaultCenterObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    self?.handleScreenParametersChanged()
+                }
+            }
+        )
+    }
+
+    private func handleScreenParametersChanged() {
+        guard isEnabled else { return }
+        reconcileOverlayGeometryAndVisibility(persist: true)
+        pendingScreenRecheckWork?.cancel()
+        // macOS often settles Dock/menu-bar visibleFrame 150-300ms after display unplug/replug.
+        let work = DispatchWorkItem { [weak self] in
+            Task { @MainActor in
+                guard let self, self.isEnabled, !self.screensAsleep else { return }
+                self.reconcileOverlayGeometryAndVisibility(persist: true)
+            }
+        }
+        pendingScreenRecheckWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+    }
+
+    private func reconcileOverlayGeometryAndVisibility(persist: Bool) {
+        guard let win = overlayWindow else { return }
+        _ = win.ensureOnScreen(persist: persist)
+        win.applyWindowLevelAndBehavior()
+        if !hiddenByFullscreen && !(obsCaptureMode > 0 && obsHideDesktop) {
+            win.alphaValue = 1.0
+            win.orderFrontRegardless()
+        }
+        wakeToActive(immediateRedraw: true)
     }
 
     private func updateFullscreenAutoHide(now: CFTimeInterval) -> Bool {
@@ -1528,6 +1605,8 @@ public final class PetCompanionController: ObservableObject {
                     if fs {
                         self.overlayWindow?.ignoresMouseEvents = true
                     } else {
+                        _ = self.overlayWindow?.ensureOnScreen(persist: false)
+                        self.overlayWindow?.orderFrontRegardless()
                         self.lastFrameTime = CACurrentMediaTime()
                         self.overlayWindow?.catView.needsDisplay = true
                     }
