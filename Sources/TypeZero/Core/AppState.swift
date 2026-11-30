@@ -306,7 +306,7 @@ public final class AppState: ObservableObject {
                 queue: .main
             ) { [weak self] _ in
                 self?.asrEngine.shutdownHardwareImmediately()
-                self?.audioDucker.restoreIfNeeded(scheduleBluetoothRecheck: false)
+                self?.audioDucker.restoreIfNeeded(scheduleBluetoothRecheck: false, resumeMedia: false)
                 Task { @MainActor in
                     self?.petController.shutdown()
                 }
@@ -1691,7 +1691,7 @@ public final class AppState: ObservableObject {
         liveInputSession = session
         phase = .listening(livePreview: "", mode: .dictate)
         if llmConfig.enableAutoMuteDuringDictation {
-            audioDucker.muteIfNeeded()
+            audioDucker.muteIfNeeded(ignoreMediaPause: PetAudioBank.shared.isRecentlyPlayingOwnSound)
         } else {
             playSubtleCue("Tink", volume: 0.30)
         }
