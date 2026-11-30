@@ -578,8 +578,27 @@ public enum SelfTestSuite {
                     isClamshellClosed: false
                 ) == nil
                 && SystemAudioDucker.devicesToRestore(mutedDeviceID: 42, currentDefaultDeviceID: 42) == [42]
-                && SystemAudioDucker.devicesToRestore(mutedDeviceID: 42, currentDefaultDeviceID: 99) == [42, 99],
-            "Bluetooth mic auto-bypasses to MacBook Built-In mic (preserving stereo A2DP), AVRCP Bluetooth volume ducks to 0.0, and all channels/devices restore"
+                && SystemAudioDucker.devicesToRestore(mutedDeviceID: 42, currentDefaultDeviceID: 99) == [42, 99]
+                && StreamingASREngine.shouldAllowBuiltInBypassStandby(
+                    defaultInputTransport: kAudioDeviceTransportTypeBluetooth,
+                    builtInInputDeviceID: 78,
+                    isClamshellClosed: false
+                )
+                && !StreamingASREngine.shouldAllowBuiltInBypassStandby(
+                    defaultInputTransport: kAudioDeviceTransportTypeBluetooth,
+                    builtInInputDeviceID: 78,
+                    isClamshellClosed: true
+                )
+                && SystemAudioDucker.shouldAttemptMediaPause(isOutputRunning: true, mediaRemoteIsPlaying: nil, ignoreOwnAudio: false)
+                && !SystemAudioDucker.shouldAttemptMediaPause(isOutputRunning: true, mediaRemoteIsPlaying: nil, ignoreOwnAudio: true)
+                && !SystemAudioDucker.shouldAttemptMediaPause(isOutputRunning: false, mediaRemoteIsPlaying: false, ignoreOwnAudio: false)
+                && SystemAudioDucker.shouldAttemptMediaPause(isOutputRunning: false, mediaRemoteIsPlaying: true, ignoreOwnAudio: false)
+                && !SystemAudioDucker.shouldResumeMedia(strategy: .none, isOutputCurrentlyRunning: false)
+                && SystemAudioDucker.shouldResumeMedia(strategy: .pendingMediaRemote, isOutputCurrentlyRunning: false)
+                && SystemAudioDucker.shouldResumeMedia(strategy: .mediaRemote, isOutputCurrentlyRunning: true)
+                && SystemAudioDucker.shouldResumeMedia(strategy: .mediaKey, isOutputCurrentlyRunning: false)
+                && !SystemAudioDucker.shouldResumeMedia(strategy: .mediaKey, isOutputCurrentlyRunning: true),
+            "Bluetooth mic auto-bypasses to MacBook Built-In mic via Direct AUHAL (preserving stereo A2DP + warm standby), auto-pauses/resumes active media safely, and restores all AVRCP channels/devices"
         )
 
         // 14. Steady Window-Bottom Pill Anchor (Never chases mouse cursor, never flips to window top)
@@ -1090,6 +1109,41 @@ public enum SelfTestSuite {
         expect(
             CatRenderer.keyboardArtworkRebuildCount == 2,
             "CatRenderer multi-slot LRU keyboard cache builds each scale exactly once (rebuilds=\(CatRenderer.keyboardArtworkRebuildCount), expected=2 across 12 alternating overlay/preview frames)"
+        )
+
+        // Test: DirectAUHALMicCapture live hardware callback verification (guarantees non-zero PCM frames on Built-In Mic without touching Bluetooth HFP)
+        var directAUHALPassed = true
+        var directAUHALDetail = "skipped (no built-in mic or mic permission)"
+        if StreamingASREngine.isMicrophoneAuthorized,
+           let builtInMicID = StreamingASREngine.findLiveBuiltInInputDeviceID() {
+            let countLock = NSLock()
+            var cbCount = 0
+            var totalFrames = 0
+            do {
+                let cap = try DirectAUHALMicCapture(deviceID: builtInMicID) { _, n in
+                    countLock.lock()
+                    cbCount += 1
+                    totalFrames += n
+                    countLock.unlock()
+                }
+                try cap.start()
+                Thread.sleep(forTimeInterval: 0.28)
+                let sr = cap.sampleRate
+                cap.stopAndDispose()
+                countLock.lock()
+                let finalCB = cbCount
+                let finalFrames = totalFrames
+                countLock.unlock()
+                directAUHALPassed = (sr >= 16_000 && finalCB > 0 && finalFrames > 0)
+                directAUHALDetail = "sr=\(Int(sr))Hz cbs=\(finalCB) frames=\(finalFrames)"
+            } catch {
+                directAUHALPassed = false
+                directAUHALDetail = "error=\(error.localizedDescription)"
+            }
+        }
+        expect(
+            directAUHALPassed,
+            "DirectAUHALMicCapture live Built-In Mic bypass produces real PCM callbacks with zero AVAudioEngine mismatch (\(directAUHALDetail))"
         )
 
         print("==> Summary: \(passed) passed, \(failed) failed.")

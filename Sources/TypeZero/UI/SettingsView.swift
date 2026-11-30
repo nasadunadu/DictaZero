@@ -238,7 +238,7 @@ struct SettingsView: View {
 
             // Smart Switches
             TZGroupedSection(title: "智能体验") {
-                settingsSwitchRow(icon: "speaker.slash.fill", tint: TZTheme.accent, title: "听写时自动静音外放", subtitle: "录音结束自动恢复系统音量", isOn: $appState.llmConfig.enableAutoMuteDuringDictation)
+                settingsSwitchRow(icon: "pause.circle.fill", tint: TZTheme.accent, title: "听写时自动暂停媒体并静音", subtitle: "开始说话暂停音乐/视频并防漏音，结束自动续播", isOn: $appState.llmConfig.enableAutoMuteDuringDictation)
                 TZHairline(leadingInset: 54)
                 settingsSwitchRow(icon: "hare.fill", tint: TZTheme.emerald, title: "28 字内短句免检直通", subtitle: "干净短句跳过云端排版，极速落字", isOn: $appState.llmConfig.enableFastBypassForShortPhrases)
                 TZHairline(leadingInset: 54)
