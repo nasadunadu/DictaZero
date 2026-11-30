@@ -21,30 +21,114 @@ private final class StudioCatPreviewNSView: NSView {
     private var animTimer: Timer?
     private var lastTick: CFTimeInterval = CACurrentMediaTime()
     private var bubblePhase: CGFloat = 0
+    private var windowObservers: [NSObjectProtocol] = []
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var screensAsleep = false
 
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
+
+    private var shouldAnimate: Bool {
+        guard let win = window, !screensAsleep, !isHiddenOrHasHiddenAncestor else { return false }
+        guard win.isVisible, !win.isMiniaturized else { return false }
+        return win.occlusionState.contains(.visible)
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         wantsLayer = true
         registerForDraggedTypes([.fileURL])
-        if window != nil {
+        removeWindowObservers()
+        if let win = window {
+            installWindowObservers(for: win)
+        }
+        syncLoopState()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        stopLoop()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        syncLoopState()
+    }
+
+    func teardown() {
+        stopLoop()
+        removeWindowObservers()
+    }
+
+    deinit {
+        animTimer?.invalidate()
+        for obs in windowObservers {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        for obs in workspaceObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+        }
+    }
+
+    private func installWindowObservers(for win: NSWindow) {
+        let nc = NotificationCenter.default
+        let names: [Notification.Name] = [
+            NSWindow.didChangeOcclusionStateNotification,
+            NSWindow.willCloseNotification,
+            NSWindow.didMiniaturizeNotification,
+            NSWindow.didDeminiaturizeNotification
+        ]
+        for name in names {
+            windowObservers.append(
+                nc.addObserver(forName: name, object: win, queue: .main) { [weak self] _ in
+                    self?.syncLoopState()
+                }
+            )
+        }
+        let ws = NSWorkspace.shared.notificationCenter
+        workspaceObservers.append(
+            ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.screensAsleep = true
+                self?.stopLoop()
+            }
+        )
+        workspaceObservers.append(
+            ws.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.screensAsleep = false
+                self?.syncLoopState()
+            }
+        )
+    }
+
+    private func removeWindowObservers() {
+        for obs in windowObservers {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        windowObservers.removeAll()
+        for obs in workspaceObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+        }
+        workspaceObservers.removeAll()
+    }
+
+    func syncLoopState() {
+        if shouldAnimate {
             startLoop()
+            needsDisplay = true
         } else {
             stopLoop()
         }
     }
 
-    deinit {
-        animTimer?.invalidate()
-    }
-
     private func startLoop() {
-        guard animTimer == nil else { return }
+        guard animTimer == nil, shouldAnimate else { return }
         lastTick = CACurrentMediaTime()
-        let t = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+        let t = Timer(timeInterval: 1.0 / 24.0, repeats: true) { [weak self] _ in
             guard let self else { return }
+            guard self.shouldAnimate else {
+                self.stopLoop()
+                return
+            }
             let now = CACurrentMediaTime()
             let dt = CGFloat(min(0.08, max(0.001, now - self.lastTick)))
             self.lastTick = now
@@ -73,6 +157,7 @@ private final class StudioCatPreviewNSView: NSView {
             )
             self.needsDisplay = true
         }
+        t.tolerance = 0.008
         RunLoop.main.add(t, forMode: .common)
         animTimer = t
     }
@@ -237,7 +322,11 @@ private struct StudioCatPreviewStage: NSViewRepresentable {
             nsView.swimTriggerTick = swimTriggerTick
             nsView.physics.fishSwim.triggerIdleShowcaseNow(direction: nil, forced: true)
         }
-        nsView.needsDisplay = true
+        nsView.syncLoopState()
+    }
+
+    static func dismantleNSView(_ nsView: StudioCatPreviewNSView, coordinator: ()) {
+        nsView.teardown()
     }
 }
 
