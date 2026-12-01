@@ -1,0 +1,607 @@
+import Foundation
+import AppKit
+
+/// Isolated Dictation Core Session Coordinator (`Sources/TypeZero/DictationCore/`).
+/// Owns the entire live dictation lifecycle:
+/// 1. `beginDictationSession`: 0ms mic launch + KeyDown pre-roll + parallel AX context capture + KV cache prewarm.
+/// 2. `finishDictationSession`: Adaptive tail-capture grace + Non-Destructive Dual-Slot Speculative Polish
+///    (including <=24-char non-fastPath utterances) + zero-SSE-throwaway atomic finalization.
+/// 3. `cancelDictationSession` & `handleUserPressedSubmitEnter`: Clean abort & anti-ghost-paste guards.
+/// 4. `syncASREngineConfig`: Zero-IPC cached credential sync + failover gate reset on backend switch.
+extension AppState {
+    /// Invoked when the user physically hits bare `Return` / `Enter` / `Cmd+Return` to send their message directly:
+    /// - If live inline text is already in the box while still recording: cleanly stops dictation WITHOUT re-pasting!
+    /// - If we're currently inside the 200-400ms DeepSeek polish window: immediately aborts post-polish pasting so no ghost text remains!
+    func handleUserPressedSubmitEnter() {
+        guard !isTypingInsideOwnApp else { return }
+        if isFinalizingSession {
+            userSubmittedViaEnter = true
+            liveInputSession?.abortBecauseUserSubmitted()
+            return
+        }
+        guard isSessionActive,
+              llmConfig.enableLiveInlineTyping,
+              activeMode == .dictate,
+              let emitted = liveInputSession?.currentText,
+              !emitted.isEmpty else {
+            return
+        }
+        let didUseCloudASR = asrEngine.activeSessionUsesCloudSeedASR
+        userSubmittedViaEnter = true
+        isSessionActive = false
+        activeDictationASRToken = 0
+        hotkeyMonitor.syncRecordingState(false)
+        asrEngine.cancel()
+        if didUseCloudASR {
+            handleCloudASRSessionSucceeded()
+        }
+        audioDucker.restoreIfNeeded()
+        AudioLevelBus.shared.reset()
+        liveInputSession?.abortBecauseUserSubmitted()
+        liveInputSession = nil
+        petController.notifyDictationFinished()
+        phase = .idle
+        ContextInjector.appendInjectionTrace("submitEnter app=\(activeContext.bundleID) stoppedLiveSession emitted=\(emitted.count)")
+    }
+
+    public func cancelDictationSession() {
+        guard isSessionActive else { return }
+        isSessionActive = false
+        activeDictationASRToken = 0
+        llmKeepAliveTask?.cancel()
+        llmKeepAliveTask = nil
+        hotkeyMonitor.syncRecordingState(false)
+        asrEngine.cancel()
+        audioDucker.restoreIfNeeded()
+        AudioLevelBus.shared.reset()
+        if isTypingInsideOwnApp {
+            sandboxText = sandboxBaseBeforeSession
+        } else if let emitted = liveInputSession?.currentText, !emitted.isEmpty {
+            ContextInjector.sendCleanBackspaces(count: emitted.count)
+        }
+        liveInputSession = nil
+        petController.notifyDictationFinished()
+        phase = .idle
+        playSubtleCue("Funk", volume: 0.22)
+    }
+
+    public func syncASREngineConfig() {
+        asrEngine.enableWhisperAGC = llmConfig.enableWhisperAGC
+        asrEngine.speechLocale = llmConfig.speechLocale
+        asrEngine.asrProvider = llmConfig.asrProvider
+        asrEngine.volcSpeechAPIKey = KeychainHelper.loadEffectiveDoubaoSpeechCredential(
+            voucherExhaustedOrRevoked: isDoubaoVoucherExhaustedOrRevoked
+        )
+        asrEngine.useCloudTrialRelay = isOfficialCloudTrialActive
+        asrEngine.cloudTrialJWT = KeychainHelper.loadCloudJWT()
+        asrEngine.openAIASRBaseURL = llmConfig.openAIASRBaseURL
+        asrEngine.openAIASRModel = llmConfig.openAIASRModel
+        asrEngine.openAIASRAPIKey = effectiveOpenAIASRKey
+
+        let fingerprint = "\(llmConfig.asrProvider.rawValue)|\(isOfficialCloudTrialActive)|\(asrEngine.volcSpeechAPIKey.count)|\(asrEngine.openAIASRBaseURL)|\(asrEngine.openAIASRModel)"
+        if !lastSyncedASREngineFingerprint.isEmpty && lastSyncedASREngineFingerprint != fingerprint {
+            cloudASRFailoverGate.reset()
+            if isShowingCloudASRFailoverBanner {
+                if statusBanner.hasPrefix("✈️ ") {
+                    statusBanner = ""
+                }
+                isShowingCloudASRFailoverBanner = false
+            }
+        }
+        lastSyncedASREngineFingerprint = fingerprint
+    }
+
+    public func beginDictationSession() {
+        guard !isSessionActive, !isFinalizingSession else {
+            hotkeyMonitor.syncRecordingState(isSessionActive)
+            return
+        }
+
+        if !micAuthorized || !speechAuthorized || !accessibilityGranted {
+            refreshPermissionStatus()
+        }
+
+        if !micAuthorized || !speechAuthorized {
+            hotkeyMonitor.syncRecordingState(false)
+            StreamingASREngine.requestPermissions { [weak self] mic, speech in
+                guard let self else { return }
+                self.micAuthorized = mic
+                self.speechAuthorized = speech
+                if !mic {
+                    self.phase = .error(message: "请在系统设置→麦克风中允许 TypeZero")
+                    self.scheduleIdleReset(after: 2.8)
+                } else if !speech {
+                    self.phase = .error(message: "请在系统设置→语音识别中允许 TypeZero")
+                    self.scheduleIdleReset(after: 2.8)
+                }
+            }
+            return
+        }
+
+        let frontApp = NSWorkspace.shared.frontmostApplication
+        let frontBundle = frontApp?.bundleIdentifier ?? ""
+        let frontName = frontApp?.localizedName ?? ""
+        isTypingInsideOwnApp = (frontBundle == "io.github.typezero.macos")
+        if !isTypingInsideOwnApp && !accessibilityGranted {
+            hotkeyMonitor.syncRecordingState(false)
+            phase = .error(message: "请在系统设置→辅助功能中开启 TypeZero 才能写入外部输入框")
+            scheduleIdleReset(after: 2.6)
+            return
+        }
+
+        // 1. 0.0ms INSTANT visual + audio feedback & immediate mic stream launch (ZERO synchronous IPC or CoreAudio stall on MainActor!)
+        userSubmittedViaEnter = false
+        isSessionActive = true
+        hotkeyMonitor.syncRecordingState(true)
+        lastOwnAppPetTypedText = ""
+        petController.notifyDictationStarted()
+        if isTypingInsideOwnApp {
+            sandboxBaseBeforeSession = sandboxText
+        }
+
+        let fastInitialContext = ActiveScreenContext(
+            appName: frontName,
+            bundleID: frontBundle,
+            windowTitle: "",
+            selectedText: "",
+            precedingText: "",
+            hasFocusedTextInput: frontBundle != "com.apple.finder"
+        )
+        activeContext = fastInitialContext
+        activeMode = .dictate
+        AudioLevelBus.shared.reset()
+        let session: LiveInputSession? = llmConfig.enableLiveInlineTyping ? LiveInputSession(context: fastInitialContext) : nil
+        liveInputSession = session
+        phase = .listening(livePreview: "", mode: .dictate)
+        if llmConfig.enableAutoMuteDuringDictation {
+            audioDucker.muteIfNeeded()
+        } else {
+            playSubtleCue("Tink", volume: 0.30)
+        }
+
+        // 2. Zero-wait parallel mic start!
+        // Launch ASR streaming immediately (~0.5ms using in-memory lexicon + history + clipboard)
+        // so the very first syllable is NEVER clipped while AXUIElement inspects heavy Electron/browser trees.
+        syncASREngineConfig()
+        let localeID = llmConfig.speechLocale
+        let entriesSnapshot = lexiconStore.entries
+        let recentSnippets = Array(history.prefix(2).map(\.polishedText))
+        let ownSandboxSnapshot = isTypingInsideOwnApp ? String(sandboxText.suffix(140)) : ""
+        let rawClip = (NSPasteboard.general.string(forType: .string) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let shortClipboardHint = (rawClip.count >= 2 && rawClip.count <= 42 && !rawClip.contains("\n")) ? rawClip : ""
+
+        let currentBaseURL = llmConfig.baseURL
+        let currentKey = KeychainHelper.loadAPIKey(for: llmConfig.selectedProvider)
+        let useCloudRelayNow = isOfficialCloudTrialActive && (!polishEngine.isCloudRelayTemporarilyDegraded || currentKey.isEmpty)
+        let didDispatchKVPrewarm = polishEngine.prewarmPrefixCacheIfNeeded(
+            config: llmConfig,
+            apiKey: currentKey,
+            isCloudTrialRelay: useCloudRelayNow
+        )
+        if !didDispatchKVPrewarm {
+            let warmURL = useCloudRelayNow ? CloudAuthClient.cloudLLMBaseURL : currentBaseURL
+            let warmKey = useCloudRelayNow ? KeychainHelper.loadCloudJWT() : currentKey
+            polishEngine.prewarmConnection(baseURL: warmURL, apiKey: warmKey)
+        }
+
+        // Mid-recording HTTP/2 TLS keep-alive pulse every 5.5s so gateway idle timeouts never close the warm socket during 10-30s speeches!
+        llmKeepAliveTask?.cancel()
+        if llmConfig.formattingStyle != .verbatimLocal && (!currentKey.isEmpty || useCloudRelayNow) {
+            let keepAliveURL = useCloudRelayNow ? CloudAuthClient.cloudLLMBaseURL : currentBaseURL
+            let keepAliveKey = useCloudRelayNow ? KeychainHelper.loadCloudJWT() : currentKey
+            llmKeepAliveTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 5_500_000_000)
+                    guard !Task.isCancelled else { break }
+                    let stillRecording = await MainActor.run { self?.isSessionActive == true }
+                    guard stillRecording else { break }
+                    self?.polishEngine.prewarmConnection(baseURL: keepAliveURL, apiKey: keepAliveKey)
+                }
+            }
+        }
+
+        // Immediate hotword ranking + dialog_ctx from fast in-memory sources -> instant mic open!
+        let immediateHint = ([frontName, shortClipboardHint, ownSandboxSnapshot] + recentSnippets).joined(separator: " ")
+        var topTerms = PersonalLexiconStore.rankHotwords(from: entriesSnapshot, contextHint: immediateHint, limit: 64)
+        if shortClipboardHint.count >= 2,
+           shortClipboardHint.count <= 14,
+           !shortClipboardHint.contains(" "),
+           !topTerms.contains(where: { $0.caseInsensitiveCompare(shortClipboardHint) == .orderedSame }) {
+            topTerms.insert(shortClipboardHint, at: 0)
+        }
+        var dialogCtxItems: [String] = []
+        let cleanOwnPre = ownSandboxSnapshot.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanOwnPre.isEmpty {
+            dialogCtxItems.append(String(cleanOwnPre.suffix(100)))
+        }
+        for snippet in recentSnippets.prefix(2) {
+            let s = snippet.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !s.isEmpty {
+                dialogCtxItems.append(String(s.suffix(100)))
+            }
+        }
+        activeDictationASRToken = asrEngine.startStreamingAsync(
+            localeIdentifier: localeID,
+            contextualStrings: topTerms,
+            dialogContext: Array(dialogCtxItems.prefix(2))
+        )
+
+        // 3. In parallel, inspect active AX input-box context in background for Pass-2 LLM & rewrite-selection mode.
+        DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+            let fullCtx = ContextInjector.captureCurrentContext()
+            session?.updateContext(fullCtx)
+
+            DispatchQueue.main.async {
+                guard let self, self.isSessionActive else { return }
+                self.activeContext = fullCtx
+                if !fullCtx.selectedText.isEmpty {
+                    self.activeMode = .rewriteSelection
+                    self.phase = .listening(livePreview: "", mode: .rewriteSelection)
+                }
+            }
+        }
+    }
+
+    public func finishDictationSession() async {
+        guard isSessionActive, !isFinalizingSession else { return }
+        isFinalizingSession = true
+        defer {
+            isFinalizingSession = false
+            audioDucker.restoreIfNeeded()
+            petController.notifyDictationFinished()
+        }
+        hotkeyMonitor.syncRecordingState(false)
+        llmKeepAliveTask?.cancel()
+        llmKeepAliveTask = nil
+
+        // Prepare effective LLM config & context snapshots upfront so Speculative Parallel Polish can fire at `t = 0ms`!
+        let snapshotContext = activeContext
+        let snapshotMode = activeMode
+        let recentTexts = history.prefix(3).map(\.polishedText).reversed() as [String]
+        let personalBYOKKey = KeychainHelper.loadAPIKey(for: llmConfig.selectedProvider).trimmingCharacters(in: .whitespacesAndNewlines)
+        let personalFallbackPair: (config: LLMConfig, apiKey: String)? = (!personalBYOKKey.isEmpty && isOfficialCloudTrialActive)
+            ? (llmConfig, personalBYOKKey)
+            : nil
+
+        var effectiveConfig = llmConfig
+        var key = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isOfficialCloudTrialActive && (!polishEngine.isCloudRelayTemporarilyDegraded || personalBYOKKey.isEmpty) {
+            effectiveConfig.selectedProvider = .deepseek
+            effectiveConfig.baseURL = CloudAuthClient.cloudLLMBaseURL
+            effectiveConfig.modelName = "typezero-engine"
+            key = KeychainHelper.loadCloudJWT().trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if key.isEmpty {
+            key = personalBYOKKey
+        }
+        let frozenConfig = effectiveConfig
+        let frozenKey = key
+        let frozenPersonalFallback = personalFallbackPair
+        let templateSpec = DictationTemplateSpec(from: frozenConfig)
+        let localSenseVoiceFlag = asrEngine.isUsingSenseVoice
+        let lexiconRevisionSnapshot = lexiconStore.revision
+
+        func makeSpeculativeTask(for candidateDraft: String) -> DualSlotSpeculativePolisher.LaunchResult {
+            if asrEngine.activeSessionUsesOpenAIASR {
+                return (nil, "", "skip-openai")
+            }
+            let clean = candidateDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else {
+                return (nil, "", "skip-empty")
+            }
+            guard templateSpec.formattingStyle != .verbatimLocal else {
+                return (nil, "", "skip-verbatim")
+            }
+            guard !frozenKey.isEmpty || PolishEngine.isKeylessLocalEndpoint(frozenConfig.baseURL) else {
+                return (nil, "", "skip-nokey")
+            }
+
+            let specRecalled = lexiconStore.recallRelevantTerms(
+                for: clean,
+                activeWindowTitle: snapshotContext.windowTitle,
+                limit: 26
+            )
+            let specIsCloudASR = asrEngine.activeSessionUsesAnyCloudASR
+
+            // Skip network speculative task ONLY when 0ms local fast-bypass will already handle this clean short phrase.
+            // All other utterances (including <=24-char sentences with fillers/edits/custom style) launch at t=0ms in parallel with ASR!
+            if snapshotMode == .dictate && templateSpec.enableFastBypassForShortPhrases {
+                let specLocalFixed = PolishEngine.applyInstantLocalDictionary(
+                    clean,
+                    entries: specRecalled,
+                    context: snapshotContext,
+                    config: frozenConfig,
+                    stripPeriod: false,
+                    revision: lexiconRevisionSnapshot
+                )
+                if PolishEngine.canBypassCloudPolish(
+                    locallyFixed: specLocalFixed,
+                    recalledTerms: specRecalled,
+                    formattingStyle: templateSpec.formattingStyle,
+                    isHighAccuracyLocalASR: localSenseVoiceFlag,
+                    isPunctuatedCloudASR: specIsCloudASR,
+                    hasCustomStyle: !templateSpec.customStylePrompt.isEmpty
+                ) {
+                    return (nil, "", "skip-fastbypass")
+                }
+            }
+
+            let engine = polishEngine
+            let task = Task<DualSlotSpeculativePolisher.Outcome, Never> {
+                let t0 = DispatchTime.now()
+                let (txt, ttft, fast) = await engine.polish(
+                    rawTranscript: clean,
+                    mode: snapshotMode,
+                    screenContext: snapshotContext,
+                    recalledTerms: specRecalled,
+                    recentOutputs: recentTexts,
+                    config: frozenConfig,
+                    apiKey: frozenKey,
+                    isHighAccuracyLocalASR: localSenseVoiceFlag,
+                    isPunctuatedCloudASR: specIsCloudASR,
+                    personalBYOKFallback: frozenPersonalFallback,
+                    onStreamChunk: nil
+                )
+                let tot = Int((DispatchTime.now().uptimeNanoseconds - t0.uptimeNanoseconds) / 1_000_000)
+                return (txt, ttft, tot, fast)
+            }
+            return (task, clean, "launched")
+        }
+
+        // Stage 1 (`t = 0ms`): Launch Slot 1 (primary) speculative full-prompt polish immediately on stop trigger!
+        let stopTriggeredAt = DispatchTime.now()
+        let dualSpec = DualSlotSpeculativePolisher()
+        dualSpec.setPrimary(makeSpeculativeTask(for: asrEngine.currentLiveStreamingDraft))
+
+        // Adaptive tail-capture grace window locked by DictationCoreContract:
+        // Keeps full 110ms protection when stopping mid-syllable while trimming dead air to 15ms/55ms after pauses.
+        let trailingSilence = asrEngine.currentTrailingSilenceSeconds
+        let graceNs = DictationCoreContract.tailCaptureGraceNanoseconds(trailingSilenceSec: trailingSilence)
+        try? await Task.sleep(nanoseconds: graceNs)
+
+        // Stage 2: If a trailing syllable arrived during the grace window while mic was still open, refresh Slot 1 once
+        // right before `finishStreaming()` waits for Seed-ASR two-pass or SenseVoice tail decode.
+        let postGraceDraft = asrEngine.currentLiveStreamingDraft
+        if !postGraceDraft.isEmpty && !PolishEngine.canReuseSpeculativeResult(speculativeDraft: dualSpec.primaryDraft, finalASRTranscript: postGraceDraft) {
+            dualSpec.setPrimary(makeSpeculativeTask(for: postGraceDraft))
+        }
+
+        isSessionActive = false
+        let capturedDictationToken = activeDictationASRToken
+        let asrSourceLabel = asrEngine.activeASRSourceLabel
+        let sessionUsedPunctuatedCloudASR = asrEngine.activeSessionUsesAnyCloudASR
+        if asrEngine.activeSessionUsesOpenAIASR {
+            phase = .polishing(rawText: "云端语音转写中…")
+        }
+        let asrFinishStart = DispatchTime.now()
+        // Release microphone hardware inside `finishStreaming()` first (0s teardown on Bluetooth/USB),
+        // while hedging intermediate tail frames into Slot 2 WITHOUT ever cancelling Slot 1!
+        let (rawText, duration) = await asrEngine.finishStreaming(
+            expectedToken: capturedDictationToken,
+            onIntermediateDraft: { intermediateText in
+                Task { @MainActor in
+                    dualSpec.offerIntermediateTail(draft: intermediateText, builder: makeSpeculativeTask)
+                }
+            }
+        )
+        activeDictationASRToken = 0
+        audioDucker.restoreIfNeeded()
+        let asrFinishMs = Int((DispatchTime.now().uptimeNanoseconds - asrFinishStart.uptimeNanoseconds) / 1_000_000)
+        guard !rawText.isEmpty else {
+            dualSpec.cancelAll()
+            if isTypingInsideOwnApp {
+                sandboxText = sandboxBaseBeforeSession
+            } else {
+                _ = liveInputSession?.updateLiveText("")
+            }
+            liveInputSession = nil
+            if case .error = phase {
+                // Preserve error banner emitted by asrEngine.onTokenizedError
+            } else {
+                phase = .idle
+            }
+            return
+        }
+
+        let tailFixed = PolishEngine.applyInstantLocalDictionary(
+            rawText,
+            entries: lexiconStore.entries,
+            context: activeContext,
+            config: llmConfig,
+            stripPeriod: true,
+            revision: lexiconStore.revision
+        )
+        if isTypingInsideOwnApp && llmConfig.enableLiveInlineTyping && activeMode == .dictate {
+            sandboxText = sandboxBaseBeforeSession + tailFixed
+        }
+
+        let recalled = lexiconStore.recallRelevantTerms(
+            for: rawText,
+            activeWindowTitle: activeContext.windowTitle,
+            limit: 26
+        )
+        if frozenKey.isEmpty
+            && !PolishEngine.isKeylessLocalEndpoint(frozenConfig.baseURL)
+            && frozenConfig.formattingStyle != .verbatimLocal {
+            statusBanner = "⚠️ 当前生效的「\(frozenConfig.selectedProvider.shortName)」尚未填入 API Key，本次仅执行本地词库纠偏"
+        }
+
+        phase = .polishing(rawText: tailFixed)
+
+        var didStreamViaSSE = false
+        let finalText: String
+        let polishMs: Int
+        let llmTotalMs: Int
+        let usedFastPath: Bool
+        var specStatus = dualSpec.skipReason
+        var specLaunchedDraft = dualSpec.latestLaunchedDraft
+
+        // Resolution: Check Non-Destructive Dual-Slot match BEFORE opening a fresh SSE stream so already-finished
+        // speculative results (including <=24-char sentences!) land immediately with 0ms extra network wait!
+        if let matched = dualSpec.selectMatchingSlot(for: rawText) {
+            liveInputSession?.haltPacerForAtomicFinalize()
+            specLaunchedDraft = matched.matchedDraft
+            let specRes = await matched.task.value
+            if !specRes.text.isEmpty {
+                finalText = specRes.text
+                polishMs = specRes.latencyMs
+                llmTotalMs = specRes.totalMs
+                usedFastPath = specRes.usedFastPath
+                specStatus = matched.slotName
+            } else {
+                let fallbackRes = await polishEngine.polish(
+                    rawTranscript: rawText,
+                    mode: activeMode,
+                    screenContext: activeContext,
+                    recalledTerms: recalled,
+                    recentOutputs: recentTexts,
+                    config: frozenConfig,
+                    apiKey: frozenKey,
+                    isHighAccuracyLocalASR: localSenseVoiceFlag,
+                    isPunctuatedCloudASR: sessionUsedPunctuatedCloudASR,
+                    personalBYOKFallback: frozenPersonalFallback,
+                    onStreamChunk: nil
+                )
+                finalText = fallbackRes.text
+                polishMs = fallbackRes.latencyMs
+                llmTotalMs = polishEngine.lastPolishTotalMs
+                usedFastPath = fallbackRes.usedFastPath
+                specStatus = "empty-retry"
+            }
+        } else {
+            let hadActiveSpec = dualSpec.hasAnyActiveTask
+            dualSpec.cancelAll()
+
+            let canStreamSSELive = !isTypingInsideOwnApp
+                && llmConfig.enableLiveInlineTyping
+                && activeMode == .dictate
+                && (liveInputSession?.prepareForSSEPolishStream() == true)
+
+            let freshRes = await polishEngine.polish(
+                rawTranscript: rawText,
+                mode: activeMode,
+                screenContext: activeContext,
+                recalledTerms: recalled,
+                recentOutputs: recentTexts,
+                config: frozenConfig,
+                apiKey: frozenKey,
+                isHighAccuracyLocalASR: localSenseVoiceFlag,
+                isPunctuatedCloudASR: sessionUsedPunctuatedCloudASR,
+                personalBYOKFallback: frozenPersonalFallback,
+                onStreamChunk: { [weak self] chunk, isFirst in
+                    guard let self else { return }
+                    if self.isTypingInsideOwnApp && self.llmConfig.enableLiveInlineTyping {
+                        if isFirst {
+                            self.sandboxText = self.sandboxBaseBeforeSession + chunk
+                        } else {
+                            self.sandboxText += chunk
+                        }
+                        didStreamViaSSE = true
+                    } else if canStreamSSELive {
+                        self.liveInputSession?.consumeSSEChunk(chunk)
+                        didStreamViaSSE = true
+                    }
+                }
+            )
+            finalText = freshRes.text
+            polishMs = freshRes.latencyMs
+            llmTotalMs = polishEngine.lastPolishTotalMs
+            usedFastPath = freshRes.usedFastPath
+            if hadActiveSpec {
+                specStatus = "miss-twopass-fixed"
+            }
+        }
+
+        let e2eMs = Int((DispatchTime.now().uptimeNanoseconds - stopTriggeredAt.uptimeNanoseconds) / 1_000_000)
+        ContextInjector.appendInjectionTrace("timing provider=\(frozenConfig.selectedProvider.rawValue) model=\(frozenConfig.modelName) asr=\(asrSourceLabel) spec=\(specStatus) draft=\(specLaunchedDraft.count) chars=\(rawText.count) asrMs=\(asrFinishMs) ttftMs=\(polishMs) llmTotalMs=\(llmTotalMs) e2ePrePasteMs=\(e2eMs) fastPath=\(usedFastPath)")
+
+        guard !finalText.isEmpty else {
+            liveInputSession = nil
+            phase = .idle
+            return
+        }
+
+        if isOfficialCloudTrialActive {
+            Task { [weak self] in
+                await self?.refreshCloudAccount(triggerGraduationIfEnded: true)
+            }
+        } else if isUsingDoubaoVoucher && llmConfig.asrProvider == .volcSeedASR {
+            Task { [weak self] in
+                await self?.refreshVoucherStatusIfApplicable(notifyUserOnLowOrExhausted: true)
+            }
+        }
+
+        var landedInInput = true
+        if userSubmittedViaEnter {
+            ContextInjector.appendInjectionTrace("finalize app=\(activeContext.bundleID) branch=abortedUserSubmitInAppState final=\(finalText.count)")
+            landedInInput = true
+        } else if isTypingInsideOwnApp {
+            sandboxText = sandboxBaseBeforeSession + finalText
+            if finalText.hasPrefix(lastOwnAppPetTypedText) {
+                let tail = String(finalText.dropFirst(lastOwnAppPetTypedText.count))
+                if !tail.isEmpty {
+                    PetVoiceBridge.shared.enqueueTypedText(tail)
+                }
+            } else if lastOwnAppPetTypedText.isEmpty {
+                PetVoiceBridge.shared.enqueueTypedText(finalText)
+            }
+            lastOwnAppPetTypedText = finalText
+        } else if didStreamViaSSE {
+            liveInputSession?.finishSSEPolishStream(with: finalText)
+            landedInInput = true
+        } else if llmConfig.enableLiveInlineTyping && activeMode == .dictate {
+            landedInInput = liveInputSession?.finalizeAfterKeyRelease(with: finalText) ?? false
+        } else {
+            if ContextInjector.isLikelyEditableFocusNow() || activeContext.hasFocusedTextInput {
+                ContextInjector.injectTextAtCursor(finalText, in: activeContext)
+            } else {
+                ContextInjector.saveToSafetyClipboard(finalText)
+                landedInInput = false
+            }
+        }
+
+        let trulyUsedTerms = recalled.filter { finalText.localizedCaseInsensitiveContains($0.term) }
+        if !trulyUsedTerms.isEmpty {
+            lexiconStore.recordTermHits(trulyUsedTerms)
+        }
+
+        // Voice Teach-in Loop: when user selected wrong text and pressed Fn to fix it, permanently learn the correction!
+        if activeMode == .rewriteSelection && llmConfig.enableAutoLearn {
+            if let taught = lexiconStore.learnFromSelectionRewrite(selectedText: activeContext.selectedText, rewrittenText: finalText) {
+                statusBanner = "✨ 语音纠偏已永久记入词库：「\(taught.wrong)」➔「\(taught.corrected)」"
+            }
+        }
+
+        let record = DictationRecord(
+            rawTranscript: rawText,
+            polishedText: finalText,
+            durationSeconds: duration,
+            polishLatencyMs: polishMs,
+            targetAppName: isTypingInsideOwnApp ? "TypeZero 试音沙盒" : activeContext.appName,
+            mode: activeMode,
+            matchedTerms: recalled.prefix(5).map(\.term)
+        )
+        history.insert(record, at: 0)
+        if history.count > 1000 {
+            history = Array(history.prefix(1000))
+        }
+        saveHistory()
+
+        liveInputSession = nil
+        playSubtleCue("Pop", volume: 0.26)
+
+        if !landedInInput {
+            phase = .savedToClipboard(textPreview: "已暂存剪贴板 · Cmd+V 粘贴")
+            scheduleIdleReset(after: 2.6)
+        } else {
+            phase = .completed(finalText: finalText, latencyMs: polishMs)
+            scheduleIdleReset(after: 0.35)
+            if llmConfig.enableAutoLearn {
+                scheduleAutoLearnObservation(
+                    injectedText: finalText,
+                    expectedBundleID: activeContext.bundleID,
+                    wasInsideSandbox: isTypingInsideOwnApp
+                )
+            }
+        }
+    }
+}

@@ -141,6 +141,10 @@ public final class LiveInputSession: @unchecked Sendable {
         stateLock.unlock()
     }
 
+    public func haltPacerForAtomicFinalize() {
+        stopPacer(drainQueue: false)
+    }
+
     /// Detects when an AX-readable input box (e.g. Antigravity, Cursor, Chrome, Slack) is explicitly empty (`""`)
     /// after we already typed 4+ chars live into it — proving the user already sent/cleared the draft!
     public static func isBoxClearedAfterLiveEmit(
@@ -538,13 +542,13 @@ public final class LiveInputSession: @unchecked Sendable {
         let backlog = targetCount - emittedCount
         let nowNs = DispatchTime.now().uptimeNanoseconds
 
-        // Doubao iOS ProMotion Single-Glyph Curve (11ms–18ms per character, 0ms instant first char):
-        // Eliminates the old 58ms slow-motion brake while preserving crisp 1-by-1 character popping!
+        // Doubao iOS ProMotion Single-Glyph Curve (7ms–15ms per character, 0ms instant first char):
+        // Preserves crisp 1-by-1 character popping at normal pace while smoothly catching up fast bursts!
         let requiredIntervalMs: UInt64 = {
-            if backlog == 1 { return 18 }
-            if backlog == 2 { return 14 }
-            if backlog <= 5 { return 11 }
-            return 8
+            if backlog == 1 { return 15 }
+            if backlog == 2 { return 12 }
+            if backlog <= 5 { return 9 }
+            return 7
         }()
 
         if lastEmitUptimeNs > 0 && (nowNs - lastEmitUptimeNs) < requiredIntervalMs * 1_000_000 {
@@ -552,9 +556,9 @@ public final class LiveInputSession: @unchecked Sendable {
             return
         }
 
-        // Strict single-character emission for CJK so every single character visibly pops out one-by-one!
+        // Strict 1-by-1 CJK popping for 1..6 char queue; smooth 2-char catch-up glide for >=7 char bursts!
         let stepCount: Int = {
-            if backlog > 18 { return 2 }
+            if backlog >= DictationCoreContract.typewriterFastCatchupBacklog { return 2 }
             let nextChar = targetConfirmedText[targetConfirmedText.index(targetConfirmedText.startIndex, offsetBy: emittedCount)]
             if nextChar.isASCII && backlog >= 3 { return 2 }
             return 1

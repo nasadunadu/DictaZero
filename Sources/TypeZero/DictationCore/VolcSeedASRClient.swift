@@ -28,6 +28,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
     private var isActive: Bool = false
     private var hasFailedOver: Bool = false
     private var latestServerText: String = ""
+    private var isLastUtteranceDefinite: Bool = false
     private var didReceiveFinalPacket: Bool = false
     private var receivedServerFrameCount: Int = 0
     private var finalContinuation: CheckedContinuation<String?, Never>?
@@ -47,6 +48,13 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         stateLock.lock()
         defer { stateLock.unlock() }
         return latestServerText
+    }
+
+    /// True when Seed-ASR already finalized the most recent spoken clause (`"definite": true`, two-pass already completed).
+    public var hasDefiniteLatestUtterance: Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return isLastUtteranceDefinite
     }
 
     public init() {
@@ -100,7 +108,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         hotwords: [String],
         dialogContext: [String] = [],
         enableDDC: Bool = true,
-        enableNonstream: Bool = true,
+        enableNonstream: Bool = DictationCoreContract.volcEnableNonstreamTwoPass,
         resourceID: String = VolcSeedASRClient.defaultResourceID,
         customEndpointURL: String? = nil,
         useBearerAuth: Bool = false
@@ -121,6 +129,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         isActive = true
         hasFailedOver = false
         latestServerText = ""
+        isLastUtteranceDefinite = false
         didReceiveFinalPacket = false
         receivedServerFrameCount = 0
         sentAudioChunkCount = 0
@@ -226,7 +235,9 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         }
 
         while true {
-            let packetBytes = (sentAudioChunkCount < 3) ? 1920 : 3200
+            let packetBytes = (sentAudioChunkCount < DictationCoreContract.volcFastStartPacketCount)
+                ? DictationCoreContract.volcFastStartPacketBytes
+                : DictationCoreContract.volcSteadyPacketBytes
             guard pendingPCM16Bytes.count >= packetBytes else { break }
             chunksToSend.append(Data(pendingPCM16Bytes.prefix(packetBytes)))
             pendingPCM16Bytes.removeFirst(packetBytes)
@@ -351,6 +362,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
     public func stopAndReset() {
         stateLock.lock()
         isActive = false
+        isLastUtteranceDefinite = false
         let task = webSocketTask
         webSocketTask = nil
         let waiting = finalContinuation
@@ -523,6 +535,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
             stateLock.lock()
             if !trimmed.isEmpty {
                 latestServerText = trimmed
+                isLastUtteranceDefinite = isDefiniteClause
             }
             if isFinalStreamPacket {
                 didReceiveFinalPacket = true

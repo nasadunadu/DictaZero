@@ -320,7 +320,7 @@ public enum TriggerBehavior: String, CaseIterable, Codable, Identifiable {
     }
 }
 
-public enum FormattingStyle: String, CaseIterable, Codable, Identifiable {
+public enum FormattingStyle: String, CaseIterable, Codable, Identifiable, Sendable {
     case structured = "structured"
     case lightPolish = "lightPolish"
     case verbatimLocal = "verbatimLocal"
