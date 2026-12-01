@@ -1221,6 +1221,31 @@ public enum SelfTestSuite {
             "PolishEngine routes typezero.mykkai.com direct (no VPN proxy) and StreamingASREngine stale-token finishStreaming returns empty cleanly"
         )
 
+        // Test: CloudASRFailoverGate suppresses transient failures and notifies only on consecutive failures
+        var failoverGate = CloudASRFailoverGate(threshold: 3)
+        let f1 = failoverGate.recordFailure(sessionToken: 101)
+        let f1Dup = failoverGate.recordFailure(sessionToken: 101)
+        let f2 = failoverGate.recordFailure(sessionToken: 102)
+        expect(
+            !f1.shouldNotify && f1.count == 1
+                && !f1Dup.shouldNotify && f1Dup.count == 1
+                && !f2.shouldNotify && f2.count == 2,
+            "CloudASRFailoverGate suppresses transient 1-2 failures and deduplicates same sessionToken"
+        )
+        failoverGate.recordSuccess()
+        let fAfterReset = failoverGate.recordFailure(sessionToken: 103)
+        let fStreak2 = failoverGate.recordFailure(sessionToken: 104)
+        let fStreak3 = failoverGate.recordFailure(sessionToken: 105)
+        failoverGate.recordSuccess()
+        let fRecovered = failoverGate.recordFailure(sessionToken: 106)
+        expect(
+            !fAfterReset.shouldNotify && fAfterReset.count == 1
+                && !fStreak2.shouldNotify && fStreak2.count == 2
+                && fStreak3.shouldNotify && fStreak3.count == 3
+                && !fRecovered.shouldNotify && fRecovered.count == 1,
+            "CloudASRFailoverGate resets on cloud recovery and notifies only when consecutive failures reach threshold (3)"
+        )
+
         print("==> Summary: \(passed) passed, \(failed) failed.")
         return failed == 0 ? 0 : 1
     }
