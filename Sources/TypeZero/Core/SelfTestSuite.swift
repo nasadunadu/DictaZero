@@ -1247,14 +1247,14 @@ public enum SelfTestSuite {
             "CloudASRFailoverGate resets on cloud recovery and notifies only when consecutive failures reach threshold (3)"
         )
 
-        // Test: DictationCoreContract golden constants, 18s standby, 160ms cold-start pad & definite-only fast finalize
+        // Test: DictationCoreContract golden constants, 4s standby, 160ms cold-start pad & definite-only fast finalize
         let coldPadded = DictationCoreContract.buildColdStartPreRoll(capturedPreRoll: [], sampleRate: 48_000)
         let warmInput = [Float](repeating: 0.05, count: 15_000)
         let warmInjected = DictationCoreContract.buildColdStartPreRoll(capturedPreRoll: warmInput, sampleRate: 48_000)
         let coldPeak = coldPadded.map { abs($0) }.max() ?? 1.0
         expect(
             DictationCoreContract.auhalDesiredBufferFrames == 512
-                && DictationCoreContract.hotStandbyKeepAliveSeconds == 18.0
+                && DictationCoreContract.hotStandbyKeepAliveSeconds == 4.0
                 && DictationCoreContract.coldStartLeadingSilenceSeconds == 0.16
                 && DictationCoreContract.volcFastStartPacketCount == 3
                 && DictationCoreContract.volcFastStartPacketBytes == 1920
@@ -1269,7 +1269,7 @@ public enum SelfTestSuite {
                 && DictationCoreContract.volcFinalizeTimeoutMs(hasNonEmptyDraft: true, hasDefiniteUtterance: false, trailingSilenceSec: 0.50) == 1050
                 && DictationCoreContract.volcFinalizeTimeoutMs(hasNonEmptyDraft: true, hasDefiniteUtterance: true, trailingSilenceSec: 0.10) == 1050
                 && DictationCoreContract.volcFinalizeTimeoutMs(hasNonEmptyDraft: false, hasDefiniteUtterance: true, trailingSilenceSec: 0.50) == 1050,
-            "DictationCoreContract locks 512-frame AUHAL, 18s standby, 160ms cold-start leading silence pad, 60/100ms Seed-ASR framing & definite-only fast finalize"
+            "DictationCoreContract locks 512-frame AUHAL, 4s standby, 160ms cold-start leading silence pad, 60/100ms Seed-ASR framing & definite-only fast finalize"
         )
 
         // Test: Direct Built-In AUHAL routing unifies ALL open-clamshell Built-In Mic setups (including BuiltIn+BuiltIn) while respecting USB mics & closed clamshell

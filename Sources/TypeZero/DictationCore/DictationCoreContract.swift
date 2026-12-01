@@ -8,8 +8,8 @@ public enum DictationCoreContract {
     public static let auhalDesiredBufferFrames: UInt32 = 512
 
     /// Zero-impact warm Built-In microphone keep-alive (`Output IO = 0`, never touches speakers or Bluetooth A2DP)
-    /// so repeat dictations within 18s start in <2ms with a full 260ms pre-roll ring buffer.
-    public static let hotStandbyKeepAliveSeconds: TimeInterval = 18.0
+    /// so repeat dictations within 4s start in <2ms while the macOS orange mic dot turns off promptly.
+    public static let hotStandbyKeepAliveSeconds: TimeInterval = 4.0
 
     /// Hot-standby rolling pre-roll ring buffer, maximum injected pre-roll, and cold-start leading silence cushion.
     public static let preRollRingSeconds: Double = 0.28
