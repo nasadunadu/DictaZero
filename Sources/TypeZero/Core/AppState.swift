@@ -217,6 +217,9 @@ public final class AppState: ObservableObject {
     private var isSessionActive: Bool = false
     private var isFinalizingSession: Bool = false
     private var activeDictationASRToken: UInt64 = 0
+    private var cloudASRFailoverGate = CloudASRFailoverGate(threshold: 3)
+    private var isShowingCloudASRFailoverBanner: Bool = false
+    private var lastSyncedASREngineFingerprint: String = ""
     private var userSubmittedViaEnter: Bool = false
     private var liveInputSession: LiveInputSession? = nil
     private var sandboxBaseBeforeSession: String = ""
@@ -480,15 +483,24 @@ public final class AppState: ObservableObject {
                 self.asrEngine.reloadSenseVoiceModelAsync()
             }
         }
-        asrEngine.onCloudFailoverNotice = { [weak self] reason in
+        asrEngine.onCloudFailoverNotice = { [weak self] sessionToken, reason in
             guard let self else { return }
-            ContextInjector.appendInjectionTrace("asrFailover reason=\(reason)")
-            self.statusBanner = "✈️ 离线满血热备已接管：\(reason)"
+            let decision = self.cloudASRFailoverGate.recordFailure(sessionToken: sessionToken)
+            ContextInjector.appendInjectionTrace(
+                "asrFailover count=\(decision.count) shown=\(decision.shouldNotify) reason=\(reason)"
+            )
+            if decision.shouldNotify {
+                self.statusBanner = "✈️ 云端语音连续 \(decision.count) 次异常，离线热备已接管：\(reason)"
+                self.isShowingCloudASRFailoverBanner = true
+            }
             if self.isUsingDoubaoVoucher {
                 Task { [weak self] in
                     await self?.refreshVoucherStatusIfApplicable(notifyUserOnLowOrExhausted: true)
                 }
             }
+        }
+        asrEngine.onCloudSessionSucceeded = { [weak self] in
+            self?.handleCloudASRSessionSucceeded()
         }
         asrEngine.onTokenizedError = { [weak self] token, errMsg in
             guard let self, token != 0, token == self.activeDictationASRToken else { return }
@@ -573,11 +585,15 @@ public final class AppState: ObservableObject {
               !emitted.isEmpty else {
             return
         }
+        let didUseCloudASR = asrEngine.activeSessionUsesCloudSeedASR
         userSubmittedViaEnter = true
         isSessionActive = false
         activeDictationASRToken = 0
         hotkeyMonitor.syncRecordingState(false)
         asrEngine.cancel()
+        if didUseCloudASR {
+            handleCloudASRSessionSucceeded()
+        }
         audioDucker.restoreIfNeeded()
         AudioLevelBus.shared.reset()
         liveInputSession?.abortBecauseUserSubmitted()
@@ -721,6 +737,16 @@ public final class AppState: ObservableObject {
         !effectiveOpenAIASRKey.isEmpty || PolishEngine.isKeylessLocalEndpoint(llmConfig.openAIASRBaseURL)
     }
 
+    private func handleCloudASRSessionSucceeded() {
+        cloudASRFailoverGate.recordSuccess()
+        if isShowingCloudASRFailoverBanner {
+            if statusBanner.hasPrefix("✈️ ") {
+                statusBanner = ""
+            }
+            isShowingCloudASRFailoverBanner = false
+        }
+    }
+
     public func syncASREngineConfig() {
         asrEngine.enableWhisperAGC = llmConfig.enableWhisperAGC
         asrEngine.speechLocale = llmConfig.speechLocale
@@ -733,6 +759,18 @@ public final class AppState: ObservableObject {
         asrEngine.openAIASRBaseURL = llmConfig.openAIASRBaseURL
         asrEngine.openAIASRModel = llmConfig.openAIASRModel
         asrEngine.openAIASRAPIKey = effectiveOpenAIASRKey
+
+        let fingerprint = "\(llmConfig.asrProvider.rawValue)|\(isOfficialCloudTrialActive)|\(asrEngine.volcSpeechAPIKey.count)|\(asrEngine.openAIASRBaseURL)|\(asrEngine.openAIASRModel)"
+        if !lastSyncedASREngineFingerprint.isEmpty && lastSyncedASREngineFingerprint != fingerprint {
+            cloudASRFailoverGate.reset()
+            if isShowingCloudASRFailoverBanner {
+                if statusBanner.hasPrefix("✈️ ") {
+                    statusBanner = ""
+                }
+                isShowingCloudASRFailoverBanner = false
+            }
+        }
+        lastSyncedASREngineFingerprint = fingerprint
     }
 
     public func setSpeechLocale(_ locale: String) {

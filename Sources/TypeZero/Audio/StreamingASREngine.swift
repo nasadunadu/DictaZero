@@ -6,6 +6,40 @@ import IOKit
 import Speech
 import CSherpaOnnx
 
+/// Suppresses transient / one-off cloud ASR failover notices (e.g. brief 429 burst or jitter)
+/// and only triggers a user-facing banner when consecutive cloud sessions fail back-to-back.
+public struct CloudASRFailoverGate {
+    public let threshold: Int
+    public private(set) var consecutiveFailures: Int = 0
+    private var lastRecordedSessionToken: UInt64 = 0
+
+    public init(threshold: Int = 3) {
+        self.threshold = max(1, threshold)
+    }
+
+    @discardableResult
+    public mutating func recordFailure(sessionToken: UInt64 = 0) -> (shouldNotify: Bool, count: Int) {
+        if sessionToken != 0 && sessionToken == lastRecordedSessionToken {
+            return (false, consecutiveFailures)
+        }
+        if sessionToken != 0 {
+            lastRecordedSessionToken = sessionToken
+        }
+        consecutiveFailures += 1
+        return (consecutiveFailures >= threshold, consecutiveFailures)
+    }
+
+    public mutating func recordSuccess() {
+        consecutiveFailures = 0
+        lastRecordedSessionToken = 0
+    }
+
+    public mutating func reset() {
+        consecutiveFailures = 0
+        lastRecordedSessionToken = 0
+    }
+}
+
 /// Lock-free CoreAudio AUHAL (`kAudioUnitSubType_HALOutput`) direct microphone capture bound to an explicit
 /// `AudioDeviceID` (such as the MacBook Built-In Microphone while AirPods/Bluetooth headphones remain the system
 /// default input/output). Completely avoids `AVAudioEngine.inputNode`'s 24kHz-vs-48kHz bus format mismatch that
@@ -286,7 +320,8 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     public var onPartialResult: ((_ text: String, _ flushTrailingChar: Bool) -> Void)?
     public var onTokenizedPartialResult: ((_ token: UInt64, _ text: String, _ flushTrailingChar: Bool) -> Void)?
     public var onModelReady: (() -> Void)?
-    public var onCloudFailoverNotice: ((_ reason: String) -> Void)?
+    public var onCloudFailoverNotice: ((_ sessionToken: UInt64, _ reason: String) -> Void)?
+    public var onCloudSessionSucceeded: (() -> Void)?
     public var onError: ((String) -> Void)?
     public var onTokenizedError: ((_ token: UInt64, _ message: String) -> Void)?
     private var didFlushMicroPauseTail: Bool = false
@@ -1192,6 +1227,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             sampleLock.unlock()
             return
         }
+        let failedSessionToken = activeSessionToken
         activeSessionUsesCloudSeedASR = false
         // Restore full utterance captured so far into activeSegmentSamples so local SenseVoice FP32 loses zero syllables!
         if !cloudFailoverBackupSamples.isEmpty {
@@ -1208,7 +1244,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             startContinuousVADStreamingLoop()
         }
         DispatchQueue.main.async { [weak self] in
-            self?.onCloudFailoverNotice?(reason)
+            self?.onCloudFailoverNotice?(failedSessionToken, reason)
         }
     }
 
@@ -1435,6 +1471,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     }
 
     private struct CloudFinishSnapshot {
+        let sessionToken: UInt64
         let wasVolcCloud: Bool
         let wasOpenAICloud: Bool
         let hadSpeech: Bool
@@ -1448,6 +1485,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     private func takeCloudFinishSnapshot() -> CloudFinishSnapshot {
         sampleLock.lock()
         defer { sampleLock.unlock() }
+        let tok = activeSessionToken
         let wasVolc = activeSessionUsesCloudSeedASR
         let wasOpenAI = activeSessionUsesOpenAIASR
         activeSessionUsesCloudSeedASR = false
@@ -1462,6 +1500,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         openAIActiveHotwords = []
         cloudFailoverBackupSamples.removeAll(keepingCapacity: false)
         return CloudFinishSnapshot(
+            sessionToken: tok,
             wasVolcCloud: wasVolc,
             wasOpenAICloud: wasOpenAI,
             hadSpeech: hadAnySpeech,
@@ -1554,6 +1593,9 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                 let trimmed = cloudText.trimmingCharacters(in: .whitespacesAndNewlines)
                 clearSessionBuffers()
                 if !trimmed.isEmpty {
+                    DispatchQueue.main.async { [weak self] in
+                        self?.onCloudSessionSucceeded?()
+                    }
                     return (trimmed, elapsed)
                 }
             } catch {
@@ -1573,8 +1615,9 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                     clearSessionBuffers()
                     if !localFallback.isEmpty {
                         let shortErr = error.localizedDescription
+                        let failToken = snap.sessionToken
                         DispatchQueue.main.async { [weak self] in
-                            self?.onCloudFailoverNotice?("云端语音回包异常（\(shortErr)），已由本机满血 FP32 模型无缝兜底")
+                            self?.onCloudFailoverNotice?(failToken, "云端语音回包异常（\(shortErr)），已由本机满血 FP32 模型无缝兜底")
                         }
                         return (localFallback, elapsed)
                     }
@@ -1606,6 +1649,9 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             ),
                !cloudFinal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 clearSessionBuffers()
+                DispatchQueue.main.async { [weak self] in
+                    self?.onCloudSessionSucceeded?()
+                }
                 DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .milliseconds(120)) { [weak self] in
                     self?.prewarmCloudSocketIfReady()
                 }
@@ -1628,14 +1674,20 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                 }
                 clearSessionBuffers()
                 if !localFallback.isEmpty {
+                    let failToken = snap.sessionToken
                     DispatchQueue.main.async { [weak self] in
-                        self?.onCloudFailoverNotice?("云端回包超时，已由本机满血 FP32 模型无缝兜底")
+                        self?.onCloudFailoverNotice?(failToken, "云端回包超时，已由本机满血 FP32 模型无缝兜底")
                     }
                     return (localFallback, elapsed)
                 }
             }
             let partialCached = getLatestTranscript().trimmingCharacters(in: .whitespacesAndNewlines)
             clearSessionBuffers()
+            if !partialCached.isEmpty {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onCloudSessionSucceeded?()
+                }
+            }
             return (partialCached, elapsed)
         }
 
