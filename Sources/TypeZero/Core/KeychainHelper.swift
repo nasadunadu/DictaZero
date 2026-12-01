@@ -8,6 +8,15 @@ public enum KeychainHelper {
     private static let doubaoVoucherAccount = "doubao_asr_voucher_code"
     private static let openAIASRAccount = "openai_asr_api_key"
     private static let cloudJWTAccount = "typezero_cloud_jwt"
+    private static let cacheLock = NSLock()
+    /// In-memory write-through cache eliminating repeated synchronous `SecItemCopyMatching` IPC on dictation hot paths.
+    private static var slotCache: [String: String?] = [:]
+
+    public static func clearMemoryCacheForTesting() {
+        cacheLock.lock()
+        slotCache.removeAll(keepingCapacity: true)
+        cacheLock.unlock()
+    }
 
     public static func saveCloudJWT(_ token: String) {
         saveAPIKeyInSlot(token, slot: cloudJWTAccount)
@@ -30,6 +39,7 @@ public enum KeychainHelper {
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
         ]
         SecItemAdd(query as CFDictionary, nil)
+        setCachedSlot(volcSpeechAccount, value: cleaned)
     }
 
     public static func loadVolcSpeechAPIKey() -> String {
@@ -50,6 +60,7 @@ public enum KeychainHelper {
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
         ]
         SecItemAdd(query as CFDictionary, nil)
+        setCachedSlot(doubaoVoucherAccount, value: cleaned)
     }
 
     public static func loadDoubaoVoucherCode() -> String {
@@ -166,13 +177,27 @@ public enum KeychainHelper {
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
         ]
         SecItemAdd(query as CFDictionary, nil)
+        setCachedSlot(slot, value: cleaned)
     }
 
     public static func loadAPIKey(for baseURL: String = "https://api.deepseek.com/v1") -> String {
         return loadAPIKey(for: LLMProviderOption.infer(from: baseURL))
     }
 
+    private static func setCachedSlot(_ account: String, value: String?) {
+        cacheLock.lock()
+        slotCache[account] = value
+        cacheLock.unlock()
+    }
+
     private static func readSlot(_ account: String) -> String? {
+        cacheLock.lock()
+        if let cached = slotCache[account] {
+            cacheLock.unlock()
+            return cached
+        }
+        cacheLock.unlock()
+
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -182,12 +207,16 @@ public enum KeychainHelper {
         ]
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess,
-              let data = result as? Data,
-              let str = String(data: data, encoding: .utf8) else {
-            return nil
+        let resolved: String?
+        if status == errSecSuccess,
+           let data = result as? Data,
+           let str = String(data: data, encoding: .utf8) {
+            resolved = str
+        } else {
+            resolved = nil
         }
-        return str
+        setCachedSlot(account, value: resolved)
+        return resolved
     }
 
     private static func deleteSlot(_ account: String) {
@@ -197,5 +226,6 @@ public enum KeychainHelper {
             kSecAttrAccount as String: account
         ]
         SecItemDelete(query as CFDictionary)
+        setCachedSlot(account, value: nil)
     }
 }

@@ -400,26 +400,11 @@ public final class PolishEngine {
         entries: [LexiconEntry],
         context: ActiveScreenContext,
         config: LLMConfig,
-        stripPeriod: Bool = false
+        stripPeriod: Bool = false,
+        revision: UInt64 = 0
     ) -> String {
         guard !raw.isEmpty else { return "" }
-        var fixed = raw
-            .replacingOccurrences(of: "另起一行", with: "\n")
-            .replacingOccurrences(of: "新起一段", with: "\n\n")
-        for item in entries.prefix(200) {
-            // Sort longer aliases first (e.g. "s Su" before "Su") so multi-token glides replace cleanly as one unit
-            let sortedAliases = item.aliases.filter { $0.count >= 2 }.sorted { $0.count > $1.count }
-            for alias in sortedAliases {
-                let isShortPureASCII = alias.count <= 5 && alias.allSatisfy({ $0.isASCII && ($0.isLetter || $0 == " ") })
-                if !isShortPureASCII {
-                    fixed = fixed.replacingOccurrences(of: alias, with: item.term, options: .caseInsensitive)
-                } else if !commonShortEnglishWords.contains(alias.lowercased()) {
-                    // Word-boundary-safe replacement: fixes standalone "Su" / "s Su" -> "SEO" without ever touching "Summary" or "Supabase"!
-                    let escaped = NSRegularExpression.escapedPattern(for: alias)
-                    fixed = replaceRegex(in: fixed, pattern: "(?i)(?<![A-Za-z])\(escaped)(?![A-Za-z])", template: item.term)
-                }
-            }
-        }
+        var fixed = CompiledLexiconMatcher.shared.apply(to: raw, entries: entries, revision: revision)
         if stripPeriod {
             fixed = applyPostFormattingRules(fixed, context: context, config: config)
         }

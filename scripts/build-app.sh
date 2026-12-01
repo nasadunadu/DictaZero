@@ -4,6 +4,19 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
+INSTALL_TO_APPLICATIONS=0
+for arg in "$@"; do
+    case "$arg" in
+        --install)
+            INSTALL_TO_APPLICATIONS=1
+            ;;
+        *)
+            echo "Unknown option: $arg (expected optional --install)" >&2
+            exit 1
+            ;;
+    esac
+done
+
 APP_NAME="TypeZero"
 VERSION="0.6.10"
 # Use .noindex suffix so macOS Spotlight / Apps Launcher never indexes local build artifacts as duplicate apps
@@ -110,4 +123,26 @@ else
     codesign --force --sign - "$FRAMEWORKS_DIR/libsherpa-onnx-c-api.dylib"
     codesign --force --entitlements "$ENTITLEMENTS_FILE" --sign - "$APP_BUNDLE"
     echo "==> Signed ${APP_NAME}.app with ad-hoc signature"
+fi
+
+if [ "$INSTALL_TO_APPLICATIONS" -eq 1 ]; then
+    TARGET_APP="/Applications/${APP_NAME}.app"
+    echo "==> Installing ${APP_NAME} v${VERSION} to ${TARGET_APP}..."
+    osascript -e 'tell application id "io.github.typezero.macos" to quit' >/dev/null 2>&1 || true
+    for _ in 1 2 3 4 5 6; do
+        pgrep -x "$APP_NAME" >/dev/null 2>&1 || break
+        sleep 0.25
+    done
+    pkill -x "$APP_NAME" >/dev/null 2>&1 || true
+    sleep 0.3
+
+    if [ -d "$TARGET_APP" ]; then
+        BACKUP_TRASH="$HOME/.Trash/${APP_NAME}-backup-$(date +%s).app"
+        mv "$TARGET_APP" "$BACKUP_TRASH"
+        echo "==> Moved previous ${TARGET_APP} to Trash (${BACKUP_TRASH})"
+    fi
+
+    ditto "$APP_BUNDLE" "$TARGET_APP"
+    echo "==> Installed ${TARGET_APP}"
+    open "$TARGET_APP"
 fi

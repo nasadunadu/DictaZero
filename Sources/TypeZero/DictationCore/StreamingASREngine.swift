@@ -47,6 +47,7 @@ public struct CloudASRFailoverGate {
 final class DirectAUHALMicCapture {
     let deviceID: AudioDeviceID
     let sampleRate: Double
+    private(set) var configuredBufferFrameSize: UInt32 = DictationCoreContract.auhalDesiredBufferFrames
     private var audioUnit: AudioComponentInstance?
     private var scratchBuffer: [Float]
     private var onSamples: ((UnsafePointer<Float>, Int) -> Void)?
@@ -110,6 +111,24 @@ final class DirectAUHALMicCapture {
         st = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &clientFmt, UInt32(MemoryLayout<AudioStreamBasicDescription>.size))
         guard st == noErr else { throw fail(st, "设置 AUHAL 单声道格式失败") }
 
+        var desiredFrames: UInt32 = DictationCoreContract.auhalDesiredBufferFrames
+        for scope in [kAudioDevicePropertyScopeInput, kAudioObjectPropertyScopeGlobal] {
+            var frameAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyBufferFrameSize,
+                mScope: scope,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            if AudioObjectSetPropertyData(deviceID, &frameAddr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &desiredFrames) == noErr {
+                var actualFrames: UInt32 = desiredFrames
+                var actualSize = UInt32(MemoryLayout<UInt32>.size)
+                if AudioObjectGetPropertyData(deviceID, &frameAddr, 0, nil, &actualSize, &actualFrames) == noErr, actualFrames > 0 {
+                    self.configuredBufferFrameSize = actualFrames
+                } else {
+                    self.configuredBufferFrameSize = desiredFrames
+                }
+                break
+            }
+        }
 
         var maxFrames: UInt32 = 0
         var maxFramesSize = UInt32(MemoryLayout<UInt32>.size)
@@ -285,7 +304,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         return localSnap.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Current trailing silence duration in seconds (`<1µs` lock read), used by optional Web AI idle guard.
+    /// Current trailing silence duration in seconds (`<1µs` lock read), used by adaptive stop tail-grace & definite-utterance fast finalization.
     public var currentTrailingSilenceSeconds: Double {
         sampleLock.lock()
         defer { sampleLock.unlock() }
@@ -336,7 +355,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     private var activeMaxBackupSamples: Int = 48_000 * 90
     private var idleHardwareShutdownWorkItem: DispatchWorkItem?
     /// Short warm-standby window used ONLY when both input & output are Built-In Mac hardware (never Bluetooth/USB headsets).
-    private let builtInHotMicKeepAliveSeconds: Double = 4.0
+    private let builtInHotMicKeepAliveSeconds: Double = DictationCoreContract.hotStandbyKeepAliveSeconds
     private let modelInitLock = NSLock()
 
     private var isHardwareCaptureRunning: Bool {
@@ -697,6 +716,39 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     }
 
 
+    /// Pure direct Built-In AUHAL capture policy (`Output IO = 0`, 512-frame slice):
+    /// - Routes ALL open-clamshell MacBook Built-In Mic sessions (whether paired with Built-In speakers,
+    ///   DisplayPort/HDMI monitors, or Bluetooth output) AND Bluetooth headset input bypasses directly through
+    ///   `DirectAUHALMicCapture` (`10.6ms` HAL slice, zero `AVAudioEngine` 100ms tap quantum, zero Output IO).
+    /// - Leaves explicit USB studio mics and closed-clamshell / Mac mini setups untouched (`nil`).
+    public static func shouldUseDirectBuiltInCapture(
+        defaultInputTransport: UInt32,
+        defaultOutputTransport: UInt32,
+        builtInInputDeviceID: AudioDeviceID?,
+        isClamshellClosed: Bool
+    ) -> AudioDeviceID? {
+        guard !isClamshellClosed,
+              let builtInID = builtInInputDeviceID,
+              builtInID != kAudioObjectUnknown else {
+            return nil
+        }
+        if defaultInputTransport == kAudioDeviceTransportTypeBuiltIn
+            || defaultInputTransport == kAudioDeviceTransportTypeBluetooth
+            || defaultInputTransport == kAudioDeviceTransportTypeBluetoothLE {
+            return builtInID
+        }
+        return nil
+    }
+
+    private static func preferredDirectBuiltInInputDeviceID() -> AudioDeviceID? {
+        return shouldUseDirectBuiltInCapture(
+            defaultInputTransport: defaultDeviceTransportType(isInput: true),
+            defaultOutputTransport: defaultDeviceTransportType(isInput: false),
+            builtInInputDeviceID: findLiveBuiltInInputDeviceID(),
+            isClamshellClosed: isMacBookClamshellClosed()
+        )
+    }
+
     private static var currentAudioRouteAllowsHotStandby: Bool {
         shouldAllowHotMicStandby(
             inputTransport: defaultDeviceTransportType(isInput: true),
@@ -720,7 +772,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     }
 
     private static var currentRouteSupportsZeroImpactStandby: Bool {
-        currentAudioRouteAllowsHotStandby || preferredBuiltInInputOverrideForBluetooth() != nil
+        currentAudioRouteAllowsHotStandby || preferredDirectBuiltInInputDeviceID() != nil
     }
 
     public func warmUp(localeIdentifier: String = "auto") {
@@ -814,7 +866,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         //    a dedicated CoreAudio AUHAL directly to the Built-In Mic.
         //    This avoids BOTH (a) Bluetooth dropping from 48kHz stereo A2DP into 16kHz mono HFP AND
         //    (b) AVAudioEngine's 24kHz-vs-48kHz inputNode bus mismatch that silently produced 0 tap callbacks!
-        if allowBuiltInBluetoothBypass, let builtInID = Self.preferredBuiltInInputOverrideForBluetooth() {
+        if allowBuiltInBluetoothBypass, let builtInID = Self.preferredDirectBuiltInInputDeviceID() {
             if let existingDirect = self.directMicCapture, existingDirect.deviceID == builtInID {
                 if !existingDirect.isRunning {
                     try existingDirect.start()
@@ -905,7 +957,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         let capturing = self.isCaptureActive
         if !capturing {
             // Hot-standby mode: silently maintain a rolling ~280ms pre-roll ring buffer (zero network/CPU/UI work)
-            let maxPreRoll = max(2400, Int(Double(self.currentSampleRate) * 0.28))
+            let maxPreRoll = max(2400, Int(Double(self.currentSampleRate) * DictationCoreContract.preRollRingSeconds))
             self.preRollSamples.append(contentsOf: UnsafeBufferPointer(start: channel0, count: count))
             if self.preRollSamples.count > maxPreRoll {
                 self.preRollSamples.removeFirst(self.preRollSamples.count - maxPreRoll)
@@ -1060,12 +1112,13 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                 openAIASRClient.prewarmConnection(baseURL: openAIASRBaseURL, apiKey: cleanOpenAIKey)
             }
 
-            // Seamlessly prepend up to 260ms of hot-standby pre-roll audio so the opening 1–2 characters are 100% preserved!
-            let maxInjectSamples = max(1600, Int(Double(hwRate) * 0.26))
+            // Seamlessly prepend up to 260ms of hot-standby pre-roll audio (or 160ms -90dBFS thermal baseline on cold start)
+            // so the opening 1–2 characters are 100% preserved and streaming VAD never clips syllable #1!
             sampleLock.lock()
-            let preRollToInject: [Float] = preRollSamples.count > maxInjectSamples
-                ? Array(preRollSamples.suffix(maxInjectSamples))
-                : preRollSamples
+            let preRollToInject = DictationCoreContract.buildColdStartPreRoll(
+                capturedPreRoll: preRollSamples,
+                sampleRate: hwRate
+            )
             preRollSamples.removeAll(keepingCapacity: true)
 
             activeMaxBackupSamples = maxBackupSamples
@@ -1475,6 +1528,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         let wasVolcCloud: Bool
         let wasOpenAICloud: Bool
         let hadSpeech: Bool
+        let trailingSilenceSec: Double
         let backup: [Float]
         let sr: Int32
         let hotwords: [String]
@@ -1492,6 +1546,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         activeSessionUsesOpenAIASR = false
         activeSessionToken = 0
         let hadAnySpeech = hasDetectedSpeechOverall
+        let silenceSec = hadAnySpeech ? (Double(consecutiveSilentSamples) / Double(max(1, Int(currentSampleRate)))) : 0.0
         let backupSamples = cloudFailoverBackupSamples
         let backupSR = currentSampleRate
         let hw = openAIActiveHotwords
@@ -1504,6 +1559,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             wasVolcCloud: wasVolc,
             wasOpenAICloud: wasOpenAI,
             hadSpeech: hadAnySpeech,
+            trailingSilenceSec: silenceSec,
             backup: backupSamples,
             sr: backupSR,
             hotwords: hw,
@@ -1643,8 +1699,15 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                 return ("", elapsed)
             }
 
+            let existingServerDraft = seedASRClient.currentServerTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+            let waitBudgetMs = DictationCoreContract.volcFinalizeTimeoutMs(
+                hasNonEmptyDraft: !existingServerDraft.isEmpty,
+                hasDefiniteUtterance: seedASRClient.hasDefiniteLatestUtterance,
+                trailingSilenceSec: snap.trailingSilenceSec
+            )
+
             if let cloudFinal = await seedASRClient.finishAndAwaitFinalTranscript(
-                timeoutMs: 1200,
+                timeoutMs: waitBudgetMs,
                 onIntermediateTranscript: onIntermediateDraft
             ),
                !cloudFinal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

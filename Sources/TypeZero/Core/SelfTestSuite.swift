@@ -1188,13 +1188,14 @@ public enum SelfTestSuite {
                 try cap.start()
                 Thread.sleep(forTimeInterval: 0.28)
                 let sr = cap.sampleRate
+                let bufFrames = cap.configuredBufferFrameSize
                 cap.stopAndDispose()
                 countLock.lock()
                 let finalCB = cbCount
                 let finalFrames = totalFrames
                 countLock.unlock()
-                directAUHALPassed = (sr >= 16_000 && finalCB > 0 && finalFrames > 0)
-                directAUHALDetail = "sr=\(Int(sr))Hz cbs=\(finalCB) frames=\(finalFrames)"
+                directAUHALPassed = (sr >= 16_000 && finalCB > 0 && finalFrames > 0 && bufFrames <= DictationCoreContract.auhalDesiredBufferFrames)
+                directAUHALDetail = "sr=\(Int(sr))Hz buf=\(bufFrames) cbs=\(finalCB) frames=\(finalFrames)"
             } catch {
                 directAUHALPassed = false
                 directAUHALDetail = "error=\(error.localizedDescription)"
@@ -1244,6 +1245,136 @@ public enum SelfTestSuite {
                 && fStreak3.shouldNotify && fStreak3.count == 3
                 && !fRecovered.shouldNotify && fRecovered.count == 1,
             "CloudASRFailoverGate resets on cloud recovery and notifies only when consecutive failures reach threshold (3)"
+        )
+
+        // Test: DictationCoreContract golden constants, 18s standby, 160ms cold-start pad & definite-only fast finalize
+        let coldPadded = DictationCoreContract.buildColdStartPreRoll(capturedPreRoll: [], sampleRate: 48_000)
+        let warmInput = [Float](repeating: 0.05, count: 15_000)
+        let warmInjected = DictationCoreContract.buildColdStartPreRoll(capturedPreRoll: warmInput, sampleRate: 48_000)
+        let coldPeak = coldPadded.map { abs($0) }.max() ?? 1.0
+        expect(
+            DictationCoreContract.auhalDesiredBufferFrames == 512
+                && DictationCoreContract.hotStandbyKeepAliveSeconds == 18.0
+                && DictationCoreContract.coldStartLeadingSilenceSeconds == 0.16
+                && DictationCoreContract.volcFastStartPacketCount == 3
+                && DictationCoreContract.volcFastStartPacketBytes == 1920
+                && DictationCoreContract.volcSteadyPacketBytes == 3200
+                && DictationCoreContract.volcEnableNonstreamTwoPass == true
+                && DictationCoreContract.typewriterFastCatchupBacklog == 7
+                && coldPadded.count == 7_680
+                && coldPeak > 0.0 && coldPeak < 0.0001
+                && warmInjected.count == 12_480
+                && warmInjected.first == 0.05
+                && DictationCoreContract.volcFinalizeTimeoutMs(hasNonEmptyDraft: true, hasDefiniteUtterance: true, trailingSilenceSec: 0.30) == 240
+                && DictationCoreContract.volcFinalizeTimeoutMs(hasNonEmptyDraft: true, hasDefiniteUtterance: false, trailingSilenceSec: 0.50) == 1050
+                && DictationCoreContract.volcFinalizeTimeoutMs(hasNonEmptyDraft: true, hasDefiniteUtterance: true, trailingSilenceSec: 0.10) == 1050
+                && DictationCoreContract.volcFinalizeTimeoutMs(hasNonEmptyDraft: false, hasDefiniteUtterance: true, trailingSilenceSec: 0.50) == 1050,
+            "DictationCoreContract locks 512-frame AUHAL, 18s standby, 160ms cold-start leading silence pad, 60/100ms Seed-ASR framing & definite-only fast finalize"
+        )
+
+        // Test: Direct Built-In AUHAL routing unifies ALL open-clamshell Built-In Mic setups (including BuiltIn+BuiltIn) while respecting USB mics & closed clamshell
+        let mockBuiltInID: AudioDeviceID = 42
+        expect(
+            StreamingASREngine.shouldUseDirectBuiltInCapture(
+                defaultInputTransport: kAudioDeviceTransportTypeBuiltIn,
+                defaultOutputTransport: kAudioDeviceTransportTypeBuiltIn,
+                builtInInputDeviceID: mockBuiltInID,
+                isClamshellClosed: false
+            ) == mockBuiltInID
+                && StreamingASREngine.shouldUseDirectBuiltInCapture(
+                    defaultInputTransport: kAudioDeviceTransportTypeBuiltIn,
+                    defaultOutputTransport: kAudioDeviceTransportTypeDisplayPort,
+                    builtInInputDeviceID: mockBuiltInID,
+                    isClamshellClosed: false
+                ) == mockBuiltInID
+                && StreamingASREngine.shouldUseDirectBuiltInCapture(
+                    defaultInputTransport: kAudioDeviceTransportTypeBuiltIn,
+                    defaultOutputTransport: kAudioDeviceTransportTypeHDMI,
+                    builtInInputDeviceID: mockBuiltInID,
+                    isClamshellClosed: false
+                ) == mockBuiltInID
+                && StreamingASREngine.shouldUseDirectBuiltInCapture(
+                    defaultInputTransport: kAudioDeviceTransportTypeBluetooth,
+                    defaultOutputTransport: kAudioDeviceTransportTypeBluetooth,
+                    builtInInputDeviceID: mockBuiltInID,
+                    isClamshellClosed: false
+                ) == mockBuiltInID
+                && StreamingASREngine.shouldUseDirectBuiltInCapture(
+                    defaultInputTransport: kAudioDeviceTransportTypeUSB,
+                    defaultOutputTransport: kAudioDeviceTransportTypeUSB,
+                    builtInInputDeviceID: mockBuiltInID,
+                    isClamshellClosed: false
+                ) == nil
+                && StreamingASREngine.shouldUseDirectBuiltInCapture(
+                    defaultInputTransport: kAudioDeviceTransportTypeBuiltIn,
+                    defaultOutputTransport: kAudioDeviceTransportTypeDisplayPort,
+                    builtInInputDeviceID: mockBuiltInID,
+                    isClamshellClosed: true
+                ) == nil,
+            "StreamingASREngine routes all open-clamshell BuiltIn Mic and Bluetooth-bypass sessions through DirectAUHALMicCapture while leaving USB mics and closed-clamshell untouched"
+        )
+
+        // Test: CompiledLexiconMatcher precompilation cache reuses compiled regexes on unchanged revision & preserves ASCII word boundaries
+        let matcher = CompiledLexiconMatcher()
+        let matcherEntries = [
+            LexiconEntry(term: "SEO", aliases: ["Su", "s Su"], category: .project),
+            LexiconEntry(term: "TypeZero", aliases: ["太普零"], category: .project)
+        ]
+        let m1 = matcher.apply(to: "Summary里用Su优化太普零", entries: matcherEntries, revision: 77)
+        let c1 = matcher.compileCount
+        let m2 = matcher.apply(to: "再测一次 Su 和 Summary", entries: matcherEntries, revision: 77)
+        let c2 = matcher.compileCount
+        let m3 = matcher.apply(to: "太普零", entries: matcherEntries, revision: 78)
+        let c3 = matcher.compileCount
+        expect(
+            m1 == "Summary里用SEO优化TypeZero"
+                && m2 == "再测一次 SEO 和 Summary"
+                && m3 == "TypeZero"
+                && c1 == 1 && c2 == 1 && c3 == 2,
+            "CompiledLexiconMatcher enforces ASCII word boundaries and hits precompiled cache with 0 regex rebuilds on unchanged revision"
+        )
+
+        // Test: DualSlotSpeculativePolisher keeps Slot 1 alive during tail hedge & resolves primary or hedge cleanly
+        let dualSlotPassed: Bool = MainActor.assumeIsolated {
+            let polisherA = DualSlotSpeculativePolisher()
+            let tPrimaryA = Task<DualSlotSpeculativePolisher.Outcome, Never> { ("短句结果", 120, 200, false) }
+            polisherA.setPrimary((tPrimaryA, "那个稍微测一下", "launched"))
+            polisherA.offerIntermediateTail(draft: "那个稍微测一下吧") { d in
+                let tHedge = Task<DualSlotSpeculativePolisher.Outcome, Never> { ("短句结果吧", 130, 210, false) }
+                return (tHedge, d, "launched")
+            }
+            let primarySurvived = !tPrimaryA.isCancelled && polisherA.tailHedgeTask != nil
+            let hitPrimary = polisherA.selectMatchingSlot(for: "那个稍微测一下。")
+            let primarySelected = (hitPrimary?.slotName == "hit" && hitPrimary?.matchedDraft == "那个稍微测一下")
+            polisherA.cancelAll()
+
+            let polisherB = DualSlotSpeculativePolisher()
+            let tPrimaryB = Task<DualSlotSpeculativePolisher.Outcome, Never> { ("旧版", 120, 200, false) }
+            polisherB.setPrimary((tPrimaryB, "测试一下语音输入", "launched"))
+            polisherB.offerIntermediateTail(draft: "测试一下语音输入速度") { d in
+                let tHedge = Task<DualSlotSpeculativePolisher.Outcome, Never> { ("新版", 130, 210, false) }
+                return (tHedge, d, "launched")
+            }
+            let hitHedge = polisherB.selectMatchingSlot(for: "测试一下语音输入速度。")
+            let hedgeSelected = (hitHedge?.slotName == "hit-hedge" && tPrimaryB.isCancelled)
+            polisherB.cancelAll()
+            return primarySurvived && primarySelected && hedgeSelected
+        }
+        expect(
+            dualSlotPassed,
+            "DualSlotSpeculativePolisher never cancels Slot 1 on intermediate tail frames and resolves primary or hedge slot cleanly"
+        )
+
+        // Test: KeychainHelper write-through memory cache coherence & TemplateSpec unidirectional bridge
+        KeychainHelper.clearMemoryCacheForTesting()
+        let templateFromDefault = DictationTemplateSpec(from: LLMConfig.default)
+        let nonExistentCustomFirst = KeychainHelper.loadAPIKey(for: .custom)
+        let nonExistentCustomSecond = KeychainHelper.loadAPIKey(for: .custom)
+        expect(
+            nonExistentCustomFirst == nonExistentCustomSecond
+                && templateFromDefault.formattingStyle == LLMConfig.default.formattingStyle
+                && templateFromDefault.enableFastBypassForShortPhrases == LLMConfig.default.enableFastBypassForShortPhrases,
+            "KeychainHelper memory cache returns coherent results and DictationTemplateSpec mirrors LLMConfig cleanly"
         )
 
         print("==> Summary: \(passed) passed, \(failed) failed.")

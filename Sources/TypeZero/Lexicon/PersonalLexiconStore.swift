@@ -70,7 +70,12 @@ public enum PhoneticIndexer {
 }
 
 public final class PersonalLexiconStore: ObservableObject {
-    @Published public private(set) var entries: [LexiconEntry] = []
+    public private(set) var revision: UInt64 = 1
+    @Published public private(set) var entries: [LexiconEntry] = [] {
+        didSet {
+            revision &+= 1
+        }
+    }
 
     private let storageURL: URL
 
