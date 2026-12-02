@@ -353,7 +353,8 @@ struct HomeView: View {
                 placeholder: "按快捷键说一段话试试，例如：「今天做三件事，第一优化界面，第二测速接口，第三发版……」",
                 fontSize: 13.5,
                 lineSpacing: 3,
-                textInset: NSSize(width: 7, height: 9)
+                textInset: NSSize(width: 7, height: 9),
+                role: .homeSandbox
             )
             .frame(height: 92)
             .background(TZTheme.recessedWell)

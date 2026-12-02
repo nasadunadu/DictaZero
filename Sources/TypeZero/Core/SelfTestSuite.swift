@@ -1445,6 +1445,66 @@ public enum SelfTestSuite {
             "TZMultilineTextEditor protects CJK IME marked composition, keeps mid-text caret position, applies external updates, and clamps length safely"
         )
 
+        // Test: Personalized style priority override, blank-line preservation, and AppKit in-place voice session replacement
+        let blankStyle = "同一块说同一件事，一旦换话题必须用空行分成不同块"
+        var blankCfg = LLMConfig.default
+        blankCfg.customStylePrompt = blankStyle
+        blankCfg.enablePanguSpacing = true
+        let imCtx = ActiveScreenContext(appName: "Feishu", bundleID: "com.electron.lark", windowTitle: "", selectedText: "", precedingText: "", hasFocusedTextInput: true)
+        let defaultCollapsed = PolishEngine.applyPostFormattingRules("第一块说明。\n\n第二块安排。", context: imCtx, config: .default)
+        let customBlankPreserved = PolishEngine.applyPostFormattingRules("第一块说明。\n\n\n  \n第二块安排。", context: imCtx, config: blankCfg)
+        let blankSysPrompt = PolishEngine.composeDictateSystemPrompt(formattingStyle: .structured, userStyle: blankStyle)
+        let customUserMsg = PolishEngine.buildDictateUserContent(scene: "即时聊天", recentContext: "无", precedingText: "无", lexicon: "无", userStyle: blankStyle, rawSpeech: "测试")
+        let blankPolicyOK = PolishEngine.userStyleAllowsBlankLines(blankStyle)
+            && PolishEngine.userStyleAllowsBlankLines("Keep a blank line between blocks")
+            && !PolishEngine.userStyleAllowsBlankLines("说话直接干练")
+            && defaultCollapsed == "第一块说明。\n第二块安排。"
+            && customBlankPreserved == "第一块说明。\n\n第二块安排。"
+            && blankSysPrompt.contains("【最高优先级覆盖指令】")
+            && blankSysPrompt.contains("必须严格按语义分块输出双换行")
+            && blankSysPrompt.hasSuffix("</user_style>")
+            && customUserMsg.contains("与默认排版冲突时以个人风格为准")
+        expect(
+            blankPolicyOK,
+            "Personalized blank-line rules override default newline collapsing and inject highest-priority directive into static tail prompt"
+        )
+
+        let voiceReplacePassed: Bool = MainActor.assumeIsolated {
+            _ = NSApplication.shared
+            let previewTV = TZIMESafeTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 82))
+            previewTV.editorRole = .stylePreviewRawInput
+            let sandboxTV = TZIMESafeTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 92))
+            sandboxTV.editorRole = .homeSandbox
+            let styleTV = TZIMESafeTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 156))
+            styleTV.editorRole = .standard
+
+            var syncedStyleText = "开头结尾"
+            styleTV.string = syncedStyleText
+            let styleCoord = TZMultilineTextEditor.Coordinator(
+                initialText: syncedStyleText,
+                maxLength: 5000,
+                onTextChange: { syncedStyleText = $0 }
+            )
+            styleTV.delegate = styleCoord
+
+            let origin = 2
+            var len = styleTV.replaceSessionRange(originUTF16: origin, currentLengthUTF16: 0, with: "中间")
+            let afterPartial = (syncedStyleText == "开头中间结尾" && len == 2)
+            len = styleTV.replaceSessionRange(originUTF16: origin, currentLengthUTF16: len, with: "最终测试")
+            let afterFinal = (syncedStyleText == "开头最终测试结尾" && len == 4 && styleTV.selectedRange().location == 6)
+            _ = styleTV.replaceSessionRange(originUTF16: origin, currentLengthUTF16: len, with: "")
+            let afterRevert = (syncedStyleText == "开头结尾" && styleTV.selectedRange().location == 2)
+
+            return previewTV.editorRole == .stylePreviewRawInput
+                && sandboxTV.editorRole == .homeSandbox
+                && styleTV.editorRole == .standard
+                && afterPartial && afterFinal && afterRevert
+        }
+        expect(
+            voiceReplacePassed,
+            "TZEditorRole distinguishes own-app editors and replaceSessionRange streams, finalizes, and reverts in-place without losing caret"
+        )
+
         print("==> Summary: \(passed) passed, \(failed) failed.")
         return failed == 0 ? 0 : 1
     }

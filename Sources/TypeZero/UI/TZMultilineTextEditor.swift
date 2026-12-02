@@ -3,6 +3,50 @@ import AppKit
 
 // MARK: - AppKit IME-Safe Multiline Editor (Zero Marked-Text Interruption, Zero Caret Jumps)
 
+enum TZEditorRole: Equatable, Sendable {
+    case standard
+    case homeSandbox
+    case stylePreviewRawInput
+}
+
+@MainActor
+extension NSTextView {
+    /// Safely replaces the active dictation range `[originUTF16, originUTF16 + currentLengthUTF16)`
+    /// inside any editable AppKit `NSTextView` (including `TZIMESafeTextView` and SwiftUI `TextField` field editors),
+    /// clamping bounds in UTF-16 code units, firing `didChangeText()` so `@Binding` stays synced, and preserving Undo.
+    @discardableResult
+    func replaceSessionRange(
+        originUTF16: Int,
+        currentLengthUTF16: Int,
+        with replacement: String
+    ) -> Int {
+        if hasMarkedText() {
+            unmarkText()
+        }
+        let totalUTF16 = (string as NSString).length
+        let safeOrigin = max(0, min(originUTF16, totalUTF16))
+        let maxAvail = max(0, totalUTF16 - safeOrigin)
+        let safeCurrentLen = max(0, min(currentLengthUTF16, maxAvail))
+        let targetRange = NSRange(location: safeOrigin, length: safeCurrentLen)
+
+        if shouldChangeText(in: targetRange, replacementString: replacement) {
+            replaceCharacters(in: targetRange, with: replacement)
+            didChangeText()
+        } else {
+            textStorage?.replaceCharacters(in: targetRange, with: replacement)
+            didChangeText()
+        }
+
+        let nextTotal = (string as NSString).length
+        let newLen = (replacement as NSString).length
+        let nextCaret = min(safeOrigin + newLen, nextTotal)
+        setSelectedRange(NSRange(location: nextCaret, length: 0))
+        scrollRangeToVisible(NSRange(location: nextCaret, length: 0))
+        needsDisplay = true
+        return newLen
+    }
+}
+
 /// Scroll view wrapper that forwards wheel events to the enclosing SwiftUI ScrollView
 /// whenever the editor content does not overflow its viewport.
 final class TZEditorScrollView: NSScrollView {
@@ -10,11 +54,16 @@ final class TZEditorScrollView: NSScrollView {
         super.layout()
         if let textView = documentView as? NSTextView {
             let minH = max(0, contentSize.height)
+            let w = contentSize.width
             if abs(textView.minSize.height - minH) > 0.5 {
                 textView.minSize = NSSize(width: 0, height: minH)
-                if textView.frame.height < minH {
-                    textView.setFrameSize(NSSize(width: contentSize.width, height: minH))
-                }
+            }
+            let needHeightUpdate = textView.frame.height < minH
+            let needWidthUpdate = w > 1 && abs(textView.frame.width - w) > 0.5
+            if needHeightUpdate || needWidthUpdate {
+                let targetW = w > 1 ? w : textView.frame.width
+                let targetH = max(minH, textView.frame.height)
+                textView.setFrameSize(NSSize(width: targetW, height: targetH))
             }
         }
     }
@@ -36,6 +85,7 @@ final class TZEditorScrollView: NSScrollView {
 /// NSTextView subclass that draws placeholder text purely in AppKit while strictly
 /// suppressing placeholder display and attribute re-application during CJK IME composition (`hasMarkedText()`).
 final class TZIMESafeTextView: NSTextView {
+    var editorRole: TZEditorRole = .standard
     var placeholderStringText: String = "" {
         didSet {
             if oldValue != placeholderStringText {
@@ -155,6 +205,7 @@ struct TZMultilineTextEditor: NSViewRepresentable {
     var lineSpacing: CGFloat = 3.5
     var maxLength: Int? = nil
     var textInset: NSSize = NSSize(width: 6, height: 8)
+    var role: TZEditorRole = .standard
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -202,6 +253,7 @@ struct TZMultilineTextEditor: NSViewRepresentable {
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
 
+        textView.editorRole = role
         textView.placeholderStringText = placeholder
         textView.placeholderTextColor = TZTheme.inkMutedNS
         textView.string = text
@@ -232,6 +284,9 @@ struct TZMultilineTextEditor: NSViewRepresentable {
 
         guard let textView = scrollView.documentView as? TZIMESafeTextView else { return }
 
+        if textView.editorRole != role {
+            textView.editorRole = role
+        }
         if textView.placeholderStringText != placeholder {
             textView.placeholderStringText = placeholder
         }
@@ -334,6 +389,14 @@ struct TZMultilineTextEditor: NSViewRepresentable {
             }
             textView.string = externalText
             lastSyncedText = externalText
+            if let tzTV = textView as? TZIMESafeTextView {
+                tzTV.applyEditorTypography(
+                    fontSize: tzTV.editorFontSize,
+                    lineSpacing: tzTV.editorLineSpacing,
+                    textColor: tzTV.editorTextColor,
+                    insertionColor: tzTV.insertionPointColor
+                )
+            }
             let utf16Len = (externalText as NSString).length
             textView.setSelectedRange(NSRange(location: utf16Len, length: 0))
             textView.needsDisplay = true

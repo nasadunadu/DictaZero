@@ -55,10 +55,11 @@ extension AppState {
         audioDucker.restoreIfNeeded()
         AudioLevelBus.shared.reset()
         if isTypingInsideOwnApp {
-            sandboxText = sandboxBaseBeforeSession
+            revertOwnAppSessionText()
         } else if let emitted = liveInputSession?.currentText, !emitted.isEmpty {
             ContextInjector.sendCleanBackspaces(count: emitted.count)
         }
+        isRecordingStylePreviewVoice = false
         liveInputSession = nil
         petController.notifyDictationFinished()
         phase = .idle
@@ -102,6 +103,7 @@ extension AppState {
         }
 
         if !micAuthorized || !speechAuthorized {
+            pendingStylePreviewVoiceCapture = false
             hotkeyMonitor.syncRecordingState(false)
             StreamingASREngine.requestPermissions { [weak self] mic, speech in
                 guard let self else { return }
@@ -121,7 +123,9 @@ extension AppState {
         let frontApp = NSWorkspace.shared.frontmostApplication
         let frontBundle = frontApp?.bundleIdentifier ?? ""
         let frontName = frontApp?.localizedName ?? ""
-        isTypingInsideOwnApp = (frontBundle == "io.github.typezero.macos")
+        let wantStylePreviewReplace = pendingStylePreviewVoiceCapture
+        pendingStylePreviewVoiceCapture = false
+        isTypingInsideOwnApp = (frontBundle == "io.github.typezero.macos") || wantStylePreviewReplace
         if !isTypingInsideOwnApp && !accessibilityGranted {
             hotkeyMonitor.syncRecordingState(false)
             phase = .error(message: "请在系统设置→辅助功能中开启 TypeZero 才能写入外部输入框")
@@ -136,7 +140,11 @@ extension AppState {
         lastOwnAppPetTypedText = ""
         petController.notifyDictationStarted()
         if isTypingInsideOwnApp {
-            sandboxBaseBeforeSession = sandboxText
+            ownAppRoute = resolveOwnAppDictationRoute(forceStylePreviewReplace: wantStylePreviewReplace)
+            isRecordingStylePreviewVoice = isStylePreviewCaptureActive
+        } else {
+            ownAppRoute = .homeSandbox
+            isRecordingStylePreviewVoice = false
         }
 
         let fastInitialContext = ActiveScreenContext(
@@ -166,7 +174,15 @@ extension AppState {
         let localeID = llmConfig.speechLocale
         let entriesSnapshot = lexiconStore.entries
         let recentSnippets = Array(history.prefix(2).map(\.polishedText))
-        let ownSandboxSnapshot = isTypingInsideOwnApp ? String(sandboxText.suffix(140)) : ""
+        let ownSandboxSnapshot: String = {
+            guard isTypingInsideOwnApp else { return "" }
+            if isStylePreviewCaptureActive { return "" }
+            if isHomeSandboxRouteActive { return String(sandboxText.suffix(140)) }
+            if let tv = (NSApp.keyWindow?.firstResponder ?? NSApp.mainWindow?.firstResponder) as? NSTextView {
+                return String(tv.string.suffix(140))
+            }
+            return ""
+        }()
         let rawClip = (NSPasteboard.general.string(forType: .string) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let shortClipboardHint = (rawClip.count >= 2 && rawClip.count <= 42 && !rawClip.contains("\n")) ? rawClip : ""
 
@@ -234,7 +250,7 @@ extension AppState {
             DispatchQueue.main.async {
                 guard let self, self.isSessionActive else { return }
                 self.activeContext = fullCtx
-                if !fullCtx.selectedText.isEmpty {
+                if !fullCtx.selectedText.isEmpty && !self.isStylePreviewCaptureActive {
                     self.activeMode = .rewriteSelection
                     self.phase = .listening(livePreview: "", mode: .rewriteSelection)
                 }
@@ -280,7 +296,13 @@ extension AppState {
         let localSenseVoiceFlag = asrEngine.isUsingSenseVoice
         let lexiconRevisionSnapshot = lexiconStore.revision
 
+        let isStylePreviewRoute = isStylePreviewCaptureActive
+        let isHomeSandboxRoute = isHomeSandboxRouteActive
+
         func makeSpeculativeTask(for candidateDraft: String) -> DualSlotSpeculativePolisher.LaunchResult {
+            if isStylePreviewRoute {
+                return (nil, "", "skip-style-preview-raw")
+            }
             if asrEngine.activeSessionUsesOpenAIASR {
                 return (nil, "", "skip-openai")
             }
@@ -388,8 +410,9 @@ extension AppState {
         let asrFinishMs = Int((DispatchTime.now().uptimeNanoseconds - asrFinishStart.uptimeNanoseconds) / 1_000_000)
         guard !rawText.isEmpty else {
             dualSpec.cancelAll()
+            AudioLevelBus.shared.reset()
             if isTypingInsideOwnApp {
-                sandboxText = sandboxBaseBeforeSession
+                revertOwnAppSessionText()
             } else {
                 _ = liveInputSession?.updateLiveText("")
             }
@@ -402,6 +425,17 @@ extension AppState {
             return
         }
 
+        if isStylePreviewRoute {
+            dualSpec.cancelAll()
+            AudioLevelBus.shared.reset()
+            let cleanSampleRaw = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+            applyOwnAppLiveText(cleanSampleRaw, isFinal: true)
+            liveInputSession = nil
+            playSubtleCue("Pop", volume: 0.24)
+            phase = .idle
+            return
+        }
+
         let tailFixed = PolishEngine.applyInstantLocalDictionary(
             rawText,
             entries: lexiconStore.entries,
@@ -411,7 +445,7 @@ extension AppState {
             revision: lexiconStore.revision
         )
         if isTypingInsideOwnApp && llmConfig.enableLiveInlineTyping && activeMode == .dictate {
-            sandboxText = sandboxBaseBeforeSession + tailFixed
+            applyOwnAppLiveText(tailFixed, isFinal: false)
         }
 
         let recalled = lexiconStore.recallRelevantTerms(
@@ -475,6 +509,7 @@ extension AppState {
                 && llmConfig.enableLiveInlineTyping
                 && activeMode == .dictate
                 && (liveInputSession?.prepareForSSEPolishStream() == true)
+            var streamedOwnAppBuffer = ""
 
             let freshRes = await polishEngine.polish(
                 rawTranscript: rawText,
@@ -491,10 +526,11 @@ extension AppState {
                     guard let self else { return }
                     if self.isTypingInsideOwnApp && self.llmConfig.enableLiveInlineTyping {
                         if isFirst {
-                            self.sandboxText = self.sandboxBaseBeforeSession + chunk
+                            streamedOwnAppBuffer = chunk
                         } else {
-                            self.sandboxText += chunk
+                            streamedOwnAppBuffer += chunk
                         }
+                        self.applyOwnAppLiveText(streamedOwnAppBuffer, isFinal: false)
                         didStreamViaSSE = true
                     } else if canStreamSSELive {
                         self.liveInputSession?.consumeSSEChunk(chunk)
@@ -535,7 +571,7 @@ extension AppState {
             ContextInjector.appendInjectionTrace("finalize app=\(activeContext.bundleID) branch=abortedUserSubmitInAppState final=\(finalText.count)")
             landedInInput = true
         } else if isTypingInsideOwnApp {
-            sandboxText = sandboxBaseBeforeSession + finalText
+            applyOwnAppLiveText(finalText, isFinal: true)
             if finalText.hasPrefix(lastOwnAppPetTypedText) {
                 let tail = String(finalText.dropFirst(lastOwnAppPetTypedText.count))
                 if !tail.isEmpty {
@@ -576,7 +612,7 @@ extension AppState {
             polishedText: finalText,
             durationSeconds: duration,
             polishLatencyMs: polishMs,
-            targetAppName: isTypingInsideOwnApp ? "TypeZero 试音沙盒" : activeContext.appName,
+            targetAppName: isTypingInsideOwnApp ? (isHomeSandboxRoute ? "TypeZero 试音沙盒" : "TypeZero 编辑框") : activeContext.appName,
             mode: activeMode,
             matchedTerms: recalled.prefix(5).map(\.term)
         )
@@ -599,7 +635,7 @@ extension AppState {
                 scheduleAutoLearnObservation(
                     injectedText: finalText,
                     expectedBundleID: activeContext.bundleID,
-                    wasInsideSandbox: isTypingInsideOwnApp
+                    wasInsideSandbox: isHomeSandboxRoute
                 )
             }
         }

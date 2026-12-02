@@ -69,6 +69,9 @@ public final class AppState: ObservableObject {
     @Published public var senseVoiceFullFP32: Bool = false
     @Published public var statusBanner: String = ""
     @Published public var sandboxText: String = ""
+    @Published public var stylePreviewInput: String = "嗯那个帮我同步一下两件事第一周三下午两点开会不对周三我不在改周四下午三点吧顺便把会议室订好第二新版的风格页今天晚上前测完就能发"
+    @Published public var stylePreviewAutoRunTick: Int = 0
+    @Published public var isRecordingStylePreviewVoice: Bool = false
     @Published public var isBenchmarkingLLM: Bool = false
     @Published public var lastBenchmarkSummary: String = ""
     @Published public var isProbingSeedASR: Bool = false
@@ -215,10 +218,28 @@ public final class AppState: ObservableObject {
     var isShowingCloudASRFailoverBanner: Bool = false
     var lastSyncedASREngineFingerprint: String = ""
     var userSubmittedViaEnter: Bool = false
+    final class WeakTextViewBox {
+        weak var textView: NSTextView?
+        init(_ textView: NSTextView) {
+            self.textView = textView
+        }
+    }
+
+    enum OwnAppDictationRoute {
+        case homeSandbox
+        case focusedTextView(weakRef: WeakTextViewBox)
+        case stylePreviewRaw(replaceAll: Bool, weakRef: WeakTextViewBox?)
+    }
+
     var liveInputSession: LiveInputSession? = nil
     var sandboxBaseBeforeSession: String = ""
+    var stylePreviewBaseBeforeSession: String = ""
     var lastOwnAppPetTypedText: String = ""
     var isTypingInsideOwnApp: Bool = false
+    var pendingStylePreviewVoiceCapture: Bool = false
+    var ownAppRoute: OwnAppDictationRoute = .homeSandbox
+    var ownAppInsertOriginUTF16: Int = 0
+    var ownAppInjectedLenUTF16: Int = 0
     private var permissionPollTimer: Timer? = nil
     private var workspaceActivateObserver: NSObjectProtocol? = nil
     var llmKeepAliveTask: Task<Void, Never>? = nil
@@ -524,7 +545,7 @@ public final class AppState: ObservableObject {
             // NOTE: Intentionally do NOT mutate `self.phase` here — avoids triggering full-app SwiftUI view hierarchy diffs on every syllable!
             if self.llmConfig.enableLiveInlineTyping && self.activeMode == .dictate {
                 if self.isTypingInsideOwnApp {
-                    self.sandboxText = self.sandboxBaseBeforeSession + instantFixed
+                    self.applyOwnAppLiveText(instantFixed, isFinal: false)
                     if instantFixed.hasPrefix(self.lastOwnAppPetTypedText) {
                         let newTail = String(instantFixed.dropFirst(self.lastOwnAppPetTypedText.count))
                         if !newTail.isEmpty {
@@ -1576,14 +1597,19 @@ public final class AppState: ObservableObject {
 
     public func runStylePreview(
         sampleText: String,
-        toneProfile: AppToneProfile
+        toneProfile: AppToneProfile,
+        ignoreCustomStyle: Bool = false
     ) async throws -> (output: String, ttftMs: Int, totalMs: Int, usedLocalOnly: Bool) {
-        let personalBYOKKey = KeychainHelper.loadAPIKey(for: llmConfig.selectedProvider).trimmingCharacters(in: .whitespacesAndNewlines)
+        var baseConfig = llmConfig
+        if ignoreCustomStyle {
+            baseConfig.customStylePrompt = ""
+        }
+        let personalBYOKKey = KeychainHelper.loadAPIKey(for: baseConfig.selectedProvider).trimmingCharacters(in: .whitespacesAndNewlines)
         let personalFallbackPair: (config: LLMConfig, apiKey: String)? = (!personalBYOKKey.isEmpty && isOfficialCloudTrialActive)
-            ? (llmConfig, personalBYOKKey)
+            ? (baseConfig, personalBYOKKey)
             : nil
 
-        var effectiveConfig = llmConfig
+        var effectiveConfig = baseConfig
         var key = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
         if isOfficialCloudTrialActive && (!polishEngine.isCloudRelayTemporarilyDegraded || personalBYOKKey.isEmpty) {
             effectiveConfig.selectedProvider = .deepseek
@@ -1616,6 +1642,142 @@ public final class AppState: ObservableObject {
             apiKey: key,
             personalBYOKFallback: personalFallbackPair
         )
+    }
+
+    var isStylePreviewCaptureActive: Bool {
+        if case .stylePreviewRaw = ownAppRoute { return true }
+        return false
+    }
+
+    var isHomeSandboxRouteActive: Bool {
+        if case .homeSandbox = ownAppRoute { return true }
+        return false
+    }
+
+    public func toggleStylePreviewVoiceCapture() {
+        if isSessionActive {
+            Task { await finishDictationSession() }
+        } else {
+            pendingStylePreviewVoiceCapture = true
+            beginDictationSession()
+        }
+    }
+
+    func resolveOwnAppDictationRoute(forceStylePreviewReplace: Bool) -> OwnAppDictationRoute {
+        let responder = NSApp.keyWindow?.firstResponder ?? NSApp.mainWindow?.firstResponder
+        if forceStylePreviewReplace {
+            let previewBox: WeakTextViewBox? = {
+                if let tv = responder as? TZIMESafeTextView, tv.editorRole == .stylePreviewRawInput {
+                    return WeakTextViewBox(tv)
+                }
+                return nil
+            }()
+            stylePreviewBaseBeforeSession = stylePreviewInput
+            ownAppInsertOriginUTF16 = 0
+            ownAppInjectedLenUTF16 = (stylePreviewInput as NSString).length
+            return .stylePreviewRaw(replaceAll: true, weakRef: previewBox)
+        }
+
+        if let tzTV = responder as? TZIMESafeTextView {
+            switch tzTV.editorRole {
+            case .homeSandbox:
+                sandboxBaseBeforeSession = sandboxText
+                ownAppInsertOriginUTF16 = (sandboxText as NSString).length
+                ownAppInjectedLenUTF16 = 0
+                return .homeSandbox
+            case .stylePreviewRawInput:
+                let sel = tzTV.selectedRange()
+                stylePreviewBaseBeforeSession = tzTV.string
+                ownAppInsertOriginUTF16 = sel.location
+                ownAppInjectedLenUTF16 = sel.length
+                return .stylePreviewRaw(replaceAll: false, weakRef: WeakTextViewBox(tzTV))
+            case .standard:
+                let sel = tzTV.selectedRange()
+                ownAppInsertOriginUTF16 = sel.location
+                ownAppInjectedLenUTF16 = sel.length
+                return .focusedTextView(weakRef: WeakTextViewBox(tzTV))
+            }
+        }
+
+        if let editableTV = responder as? NSTextView, editableTV.isEditable {
+            let sel = editableTV.selectedRange()
+            ownAppInsertOriginUTF16 = sel.location
+            ownAppInjectedLenUTF16 = sel.length
+            return .focusedTextView(weakRef: WeakTextViewBox(editableTV))
+        }
+
+        sandboxBaseBeforeSession = sandboxText
+        ownAppInsertOriginUTF16 = (sandboxText as NSString).length
+        ownAppInjectedLenUTF16 = 0
+        return .homeSandbox
+    }
+
+    func applyOwnAppLiveText(_ text: String, isFinal: Bool) {
+        switch ownAppRoute {
+        case .homeSandbox:
+            sandboxText = sandboxBaseBeforeSession + text
+        case .focusedTextView(let box):
+            if let tv = box.textView, tv.window != nil {
+                ownAppInjectedLenUTF16 = tv.replaceSessionRange(
+                    originUTF16: ownAppInsertOriginUTF16,
+                    currentLengthUTF16: ownAppInjectedLenUTF16,
+                    with: text
+                )
+            }
+        case .stylePreviewRaw(let replaceAll, let box):
+            if replaceAll {
+                stylePreviewInput = text
+                if let tv = box?.textView, tv.window != nil, tv.string != text {
+                    ownAppInjectedLenUTF16 = tv.replaceSessionRange(
+                        originUTF16: 0,
+                        currentLengthUTF16: (tv.string as NSString).length,
+                        with: text
+                    )
+                }
+            } else if let tv = box?.textView, tv.window != nil {
+                ownAppInjectedLenUTF16 = tv.replaceSessionRange(
+                    originUTF16: ownAppInsertOriginUTF16,
+                    currentLengthUTF16: ownAppInjectedLenUTF16,
+                    with: text
+                )
+            } else {
+                stylePreviewInput = stylePreviewBaseBeforeSession + text
+            }
+            if isFinal {
+                isRecordingStylePreviewVoice = false
+                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    stylePreviewAutoRunTick += 1
+                }
+            }
+        }
+    }
+
+    func revertOwnAppSessionText() {
+        switch ownAppRoute {
+        case .homeSandbox:
+            sandboxText = sandboxBaseBeforeSession
+        case .focusedTextView(let box):
+            if let tv = box.textView, tv.window != nil {
+                ownAppInjectedLenUTF16 = tv.replaceSessionRange(
+                    originUTF16: ownAppInsertOriginUTF16,
+                    currentLengthUTF16: ownAppInjectedLenUTF16,
+                    with: ""
+                )
+            }
+        case .stylePreviewRaw(let replaceAll, let box):
+            isRecordingStylePreviewVoice = false
+            if replaceAll {
+                stylePreviewInput = stylePreviewBaseBeforeSession
+            } else if let tv = box?.textView, tv.window != nil {
+                ownAppInjectedLenUTF16 = tv.replaceSessionRange(
+                    originUTF16: ownAppInsertOriginUTF16,
+                    currentLengthUTF16: ownAppInjectedLenUTF16,
+                    with: ""
+                )
+            } else {
+                stylePreviewInput = stylePreviewBaseBeforeSession
+            }
+        }
     }
 
     // Core dictation lifecycle (`beginDictationSession`, `finishDictationSession`, `cancelDictationSession`,
