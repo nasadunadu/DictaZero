@@ -1788,6 +1788,76 @@ public enum SelfTestSuite {
         return 0
     }
 
+    @MainActor
+    public static func dumpStyleQASnapshots(outDir: String) -> Int32 {
+        _ = NSApplication.shared
+        let dirURL = URL(fileURLWithPath: outDir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+
+        let state = AppState()
+        state.selectedTab = .style
+        state.statusBanner = ""
+        state.showOnboardingSheet = false
+        state.showTrialExhaustedSheet = false
+        state.availableUpdate = nil
+
+        func renderWindow(_ view: some View, width: CGFloat, height: CGFloat, name: String) {
+            let root = view
+                .frame(width: width, height: height)
+                .environment(\.colorScheme, .light)
+            let hosting = NSHostingView(rootView: root)
+            hosting.frame = NSRect(x: 0, y: 0, width: width, height: height)
+            let win = NSWindow(
+                contentRect: NSRect(x: -4000, y: -4000, width: width, height: height),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false,
+                screen: NSScreen.main
+            )
+            win.appearance = NSAppearance(named: .aqua)
+            win.contentView = hosting
+            win.displayIfNeeded()
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
+            win.displayIfNeeded()
+            hosting.layoutSubtreeIfNeeded()
+            guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { return }
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            if let png = rep.representation(using: .png, properties: [:]) {
+                try? png.write(to: dirURL.appendingPathComponent("\(name).png"))
+            }
+            win.orderOut(nil)
+        }
+
+        renderWindow(MainDashboardView(appState: state), width: 980, height: 680, name: "style_new_overview")
+
+        let sampleDefault = """
+        同步两件事：
+        1. 周三不在，会议改至周四下午 3 点，麻烦把会议室订好；
+        2. 新版风格页今晚测完即可发布。
+        """
+        let samplePersonal = """
+        同步 2 件事：
+
+        会议改期
+        - 周四下午 3 点开会（周三不在）
+        - 顺便把会议室订好
+
+        新版风格页
+        - 今晚测完即可发布
+        """
+
+        let compareShell = StyleCompareQAHostView(
+            appState: state,
+            defaultOutput: sampleDefault,
+            personalOutput: samplePersonal
+        )
+        renderWindow(compareShell, width: 980, height: 860, name: "style_new_compare")
+
+        print("Dumped style QA PNGs to \(outDir)/style_new_overview.png and \(outDir)/style_new_compare.png")
+        return 0
+    }
+
     private static func renderCustomCatVerificationSheet(skins: [SkinSpec], to outPath: String) {
         let cols = 3
         let rows = 4 // top 2 rows: KuroCat Sticker + Name Bubble; bottom 2 rows: Clack-Clack Original + Handover
@@ -2170,5 +2240,94 @@ public enum SelfTestSuite {
                 }
             }
         }
+    }
+}
+
+@MainActor
+private struct StyleCompareQAHostView: View {
+    @ObservedObject var appState: AppState
+    let defaultOutput: String
+    let personalOutput: String
+
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 11) {
+                    TZBrandEmblemView(size: 40)
+                    Text("TypeZero")
+                        .font(TZFont.brand(19))
+                        .tracking(-0.3)
+                        .foregroundStyle(TZTheme.inkPrimary)
+                    Spacer()
+                }
+                .padding(.horizontal, 6)
+                .padding(.top, 44)
+                .padding(.bottom, 20)
+
+                ForEach(SidebarTab.allCases) { tab in
+                    let isSelected = (tab == .style)
+                    HStack(spacing: 10) {
+                        Image(systemName: isSelected ? tab.activeIcon : tab.icon)
+                            .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkSecondary)
+                            .frame(width: 19)
+                        Text(tab.rawValue)
+                            .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? TZTheme.inkPrimary : TZTheme.inkSecondary)
+                        Spacer()
+                    }
+                    .padding(.leading, 14)
+                    .padding(.trailing, 11)
+                    .padding(.vertical, 9.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(isSelected ? Color.white.opacity(0.92) : Color.clear)
+                    )
+                    .overlay(alignment: .leading) {
+                        if isSelected {
+                            Capsule()
+                                .fill(TZTheme.accent)
+                                .frame(width: 3.2, height: 18)
+                                .padding(.leading, 4.5)
+                        }
+                    }
+                }
+
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .frame(width: 204)
+            .background(
+                LinearGradient(
+                    colors: [TZTheme.sidebarTop, TZTheme.sidebarBottom],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+
+            ZStack(alignment: .trailing) {
+                Rectangle()
+                    .fill(TZTheme.cardBorder)
+                    .frame(width: 1)
+                Rectangle()
+                    .fill(Color.white.opacity(0.65))
+                    .frame(width: 1)
+                    .offset(x: 1)
+            }
+            .frame(width: 1)
+
+            ScrollView {
+                StyleView(
+                    appState: appState,
+                    initialPreviewOutput: personalOutput,
+                    initialDefaultBaselineOutput: defaultOutput,
+                    initialCompareMode: true
+                )
+                .padding(.horizontal, 28)
+                .padding(.top, 28)
+                .padding(.bottom, 32)
+            }
+        }
+        .background(TZCanvasBackdrop())
     }
 }

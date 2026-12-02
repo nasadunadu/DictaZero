@@ -16,6 +16,9 @@ enum TypeZeroMain {
         if let idx = CommandLine.arguments.firstIndex(of: "--dump-onboarding-qa"), idx + 1 < CommandLine.arguments.count {
             exit(SelfTestSuite.dumpOnboardingQASnapshots(outDir: CommandLine.arguments[idx + 1]))
         }
+        if let idx = CommandLine.arguments.firstIndex(of: "--dump-style-qa"), idx + 1 < CommandLine.arguments.count {
+            exit(SelfTestSuite.dumpStyleQASnapshots(outDir: CommandLine.arguments[idx + 1]))
+        }
         AppLaunchGuard.enforceSingleInstanceBeforeAppLaunch()
         TypeZeroApp.main()
     }
