@@ -515,7 +515,7 @@ struct HomeView: View {
             quickJumpTile(
                 icon: "waveform",
                 tint: TZTheme.cyan,
-                title: "语音与引擎",
+                title: "语音/文字引擎",
                 subtitle: appState.isOfficialCloudTrialActive ? "自研云端双引擎" : "自定义引擎与额度"
             ) {
                 withAnimation(.easeOut(duration: 0.14)) { appState.selectedTab = .engines }

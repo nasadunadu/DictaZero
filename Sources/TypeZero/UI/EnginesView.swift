@@ -267,7 +267,7 @@ struct EnginesView: View {
 
         return HStack(alignment: .firstTextBaseline, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("语音与引擎")
+                Text("语音/文字引擎")
                     .font(TZFont.title(24))
                     .foregroundStyle(TZTheme.inkPrimary)
                 Text("统一配置语音识别（ASR）与文字整理（LLM）双引擎，支持自研云端、个人 API Key 与本机离线")
