@@ -35,6 +35,7 @@ public final class AppState: ObservableObject {
     }
     @Published public var selectedTab: SidebarTab = .home
     @Published public var selectedSettingsTab: SettingsSectionTab = .general
+    @Published public var enginePanelTargetMode: EnginePanelMode? = nil
     @Published public var triggerKey: TriggerKeyOption = .fnKey {
         didSet {
             hotkeyMonitor.triggerOption = triggerKey
@@ -813,14 +814,15 @@ public final class AppState: ObservableObject {
         showOnboardingSheet = false
         llmConfig.useOfficialCloudTrial = false
         syncASREngineConfig()
-        selectedSettingsTab = .engines
-        selectedTab = .settings
+        enginePanelTargetMode = .custom
+        selectedTab = .engines
     }
 
     public func switchToLocalOfflineEngine() {
         showTrialExhaustedSheet = false
         showOnboardingSheet = false
         llmConfig.useOfficialCloudTrial = false
+        enginePanelTargetMode = .custom
         llmConfig.selectASRProvider(.localSenseVoice)
         syncASREngineConfig()
         if !senseVoiceFullFP32 && !isDownloadingOfflineModel {

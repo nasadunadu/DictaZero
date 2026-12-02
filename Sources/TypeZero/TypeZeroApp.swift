@@ -285,7 +285,7 @@ private struct TypeZeroMenuBarPopover: View {
                     tint: TZTheme.cyan,
                     tintSoft: TZTheme.cyanSoft,
                     title: "偏好设置",
-                    subtitle: "引擎 · 外观"
+                    subtitle: "快捷键 · 外观"
                 ) {
                     presentMainWindow(tab: .settings)
                 }

@@ -119,6 +119,7 @@ public struct MainDashboardView: View {
                 Text(tab.rawValue)
                     .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(isSelected ? TZTheme.inkPrimary : TZTheme.inkSecondary)
+                    .lineLimit(1)
 
                 Spacer()
 
@@ -138,6 +139,8 @@ public struct MainDashboardView: View {
                         .padding(.vertical, 2)
                         .background(isSelected ? TZTheme.accentSoft : TZTheme.recessedWell.opacity(0.8))
                         .clipShape(Capsule())
+                } else if tab == .engines {
+                    sidebarEnginesTabPill(isSelected: isSelected)
                 } else if tab == .pet && petController.isEnabled {
                     Text("陪打中")
                         .font(.system(size: 9.5, weight: .semibold))
@@ -234,8 +237,9 @@ public struct MainDashboardView: View {
                     if appState.cloudUser == nil && !appState.hasPersonalBYOKASRReady && !(appState.llmConfig.asrProvider == .localSenseVoice && appState.senseVoiceLoaded) {
                         appState.showOnboardingSheet = true
                     } else {
-                        appState.selectedSettingsTab = .engines
-                        appState.selectedTab = .settings
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            appState.selectedTab = .engines
+                        }
                     }
                 } label: {
                     Text(sidebarEngineBadge.text)
@@ -327,6 +331,8 @@ public struct MainDashboardView: View {
                     DictionaryView(appState: appState, lexiconStore: lexiconStore)
                 case .style:
                     StyleView(appState: appState)
+                case .engines:
+                    EnginesView(appState: appState)
                 case .pet:
                     PetCompanionView(appState: appState, pet: petController)
                 case .settings:
@@ -403,6 +409,30 @@ public struct MainDashboardView: View {
 
     private var effectiveScheme: ColorScheme {
         appState.llmConfig.appearance.colorScheme ?? systemScheme
+    }
+
+    private func sidebarEnginesTabPill(isSelected: Bool) -> some View {
+        let info: (text: String, fg: Color, bg: Color) = {
+            if appState.isOfficialCloudTrialActive {
+                return ("云端", TZTheme.accent, TZTheme.accentSoft)
+            }
+            if appState.llmConfig.asrProvider == .localSenseVoice && appState.senseVoiceLoaded {
+                return ("离线", TZTheme.emerald, TZTheme.emeraldSoft)
+            }
+            if appState.hasPersonalBYOKASRReady {
+                return ("自有", isSelected ? TZTheme.accent : TZTheme.inkSecondary, isSelected ? TZTheme.accentSoft : TZTheme.recessedWell.opacity(0.8))
+            }
+            return ("待配置", TZTheme.amber, TZTheme.amberSoft)
+        }()
+
+        return Text(info.text)
+            .font(.system(size: 9.5, weight: .semibold))
+            .foregroundStyle(info.fg)
+            .padding(.horizontal, 5.5)
+            .padding(.vertical, 2)
+            .background(info.bg)
+            .clipShape(Capsule())
+            .fixedSize(horizontal: true, vertical: false)
     }
 
     private var sidebarEngineBadge: (text: String, fg: Color, bg: Color, tooltip: String) {
