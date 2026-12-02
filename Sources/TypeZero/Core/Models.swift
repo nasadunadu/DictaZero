@@ -5,6 +5,7 @@ public enum SidebarTab: String, CaseIterable, Identifiable, Sendable {
     case history = "历史"
     case dictionary = "词库"
     case style = "风格"
+    case engines = "语音与引擎"
     case pet = "桌面搭子"
     case settings = "设置"
 
@@ -16,6 +17,7 @@ public enum SidebarTab: String, CaseIterable, Identifiable, Sendable {
         case .history: return "clock"
         case .dictionary: return "book.closed"
         case .style: return "paintbrush"
+        case .engines: return "waveform"
         case .pet: return "cat"
         case .settings: return "gearshape"
         }
@@ -27,6 +29,7 @@ public enum SidebarTab: String, CaseIterable, Identifiable, Sendable {
         case .history: return "clock.fill"
         case .dictionary: return "book.closed.fill"
         case .style: return "paintbrush.fill"
+        case .engines: return "waveform"
         case .pet: return "cat.fill"
         case .settings: return "gearshape.fill"
         }
@@ -35,7 +38,6 @@ public enum SidebarTab: String, CaseIterable, Identifiable, Sendable {
 
 public enum SettingsSectionTab: String, CaseIterable, Identifiable, Sendable {
     case general = "通用与快捷键"
-    case engines = "语音与引擎"
     case account = "账户与关于"
 
     public var id: String { rawValue }
@@ -43,10 +45,14 @@ public enum SettingsSectionTab: String, CaseIterable, Identifiable, Sendable {
     public var icon: String {
         switch self {
         case .general: return "command"
-        case .engines: return "waveform"
         case .account: return "person.crop.circle"
         }
     }
+}
+
+public enum EnginePanelMode: String, Sendable {
+    case official
+    case custom
 }
 
 public enum AppAppearanceOption: String, CaseIterable, Codable, Identifiable, Sendable {

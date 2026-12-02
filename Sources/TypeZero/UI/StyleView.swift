@@ -547,8 +547,10 @@ struct StyleView: View {
                         TZInlineFeedbackBanner(message: "❌ \(previewError)")
                         if previewError.contains("API Key") {
                             Button("去配置") {
-                                appState.selectedSettingsTab = .engines
-                                appState.selectedTab = .settings
+                                appState.enginePanelTargetMode = .custom
+                                withAnimation(.easeOut(duration: 0.14)) {
+                                    appState.selectedTab = .engines
+                                }
                             }
                             .buttonStyle(TZSecondaryButtonStyle(compact: true))
                         }
