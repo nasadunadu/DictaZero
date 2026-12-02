@@ -684,9 +684,23 @@ struct EnginesView: View {
 
                     Spacer(minLength: 4)
 
-                    Circle()
-                        .fill(isActive ? TZTheme.emerald : (isReady ? TZTheme.emerald.opacity(0.68) : TZTheme.inkMuted.opacity(0.35)))
-                        .frame(width: 7, height: 7)
+                    let brightGreen = Color(red: 0.07, green: 0.80, blue: 0.44)
+                    ZStack {
+                        if isActive || isReady {
+                            Circle()
+                                .fill(brightGreen.opacity(isActive ? 0.28 : 0.22))
+                                .frame(width: 16, height: 16)
+                            Circle()
+                                .fill(brightGreen)
+                                .frame(width: 9, height: 9)
+                                .shadow(color: brightGreen.opacity(isActive ? 0.65 : 0.48), radius: 4)
+                        } else {
+                            Circle()
+                                .fill(TZTheme.inkMuted.opacity(0.30))
+                                .frame(width: 7.5, height: 7.5)
+                        }
+                    }
+                    .frame(width: 16, height: 16)
                 }
 
                 HStack(spacing: 4) {
