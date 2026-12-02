@@ -33,7 +33,7 @@ public struct MainDashboardView: View {
             .ignoresSafeArea(.all, edges: .top)
             mainContent
         }
-        .frame(minWidth: 940, minHeight: 650)
+        .frame(minWidth: 960, minHeight: 660)
         .background(TZCanvasBackdrop())
         .ignoresSafeArea(.all, edges: .top)
         .preferredColorScheme(appState.llmConfig.appearance.colorScheme)

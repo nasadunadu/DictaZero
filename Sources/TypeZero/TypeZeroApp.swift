@@ -19,6 +19,9 @@ enum TypeZeroMain {
         if let idx = CommandLine.arguments.firstIndex(of: "--dump-style-qa"), idx + 1 < CommandLine.arguments.count {
             exit(SelfTestSuite.dumpStyleQASnapshots(outDir: CommandLine.arguments[idx + 1]))
         }
+        if let idx = CommandLine.arguments.firstIndex(of: "--dump-engines-qa"), idx + 1 < CommandLine.arguments.count {
+            exit(SelfTestSuite.dumpEnginesQASnapshots(outDir: CommandLine.arguments[idx + 1]))
+        }
         AppLaunchGuard.enforceSingleInstanceBeforeAppLaunch()
         TypeZeroApp.main()
     }
@@ -67,7 +70,8 @@ struct TypeZeroApp: App {
             MainWindowHost(appState: appState)
         }
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 980, height: 680)
+        .defaultSize(width: 1120, height: 760)
+        .defaultPosition(.center)
 
         MenuBarExtra("TypeZero", systemImage: "infinity") {
             TypeZeroMenuBarPopover(appState: appState)
@@ -85,14 +89,8 @@ private struct MainWindowHost: View {
             .background(TZWindowChromeConfigurator())
             .onAppear {
                 TypeZeroAppDelegate.openMainWindowAction = {
-                    openWindow(id: "main")
-                    DispatchQueue.main.async {
-                        NSApp.activate(ignoringOtherApps: true)
-                        for window in NSApp.windows where window.identifier?.rawValue == "main" || window.title == "TypeZero" {
-                            window.deminiaturize(nil)
-                            window.makeKeyAndOrderFront(nil)
-                            window.orderFrontRegardless()
-                        }
+                    TZWindowPlacement.bringMainWindowToFront {
+                        openWindow(id: "main")
                     }
                 }
             }
@@ -514,14 +512,8 @@ private struct TypeZeroMenuBarPopover: View {
         if let tab { appState.selectedTab = tab }
         if let settingsTab { appState.selectedSettingsTab = settingsTab }
         dismiss()
-        openWindow(id: "main")
-        DispatchQueue.main.async {
-            NSApp.activate(ignoringOtherApps: true)
-            for window in NSApp.windows where window.identifier?.rawValue == "main" || window.title == "TypeZero" {
-                window.deminiaturize(nil)
-                window.makeKeyAndOrderFront(nil)
-                window.orderFrontRegardless()
-            }
+        TZWindowPlacement.bringMainWindowToFront {
+            openWindow(id: "main")
         }
     }
 }

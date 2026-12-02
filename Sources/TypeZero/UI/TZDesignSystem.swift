@@ -13,31 +13,118 @@ extension AppAppearanceOption {
     }
 }
 
-// MARK: - Native Full-Bleed macOS Window Chrome Configurator
+// MARK: - Native Full-Bleed macOS Window Chrome Configurator & Active-Screen Centering
+
+enum TZWindowPlacement {
+    static let defaultMainWindowSize = CGSize(width: 1120, height: 760)
+
+    static func centeredFrame(
+        defaultSize: CGSize = defaultMainWindowSize,
+        visibleFrame: NSRect
+    ) -> NSRect {
+        let width: CGFloat
+        if visibleFrame.width < 848 {
+            width = min(defaultSize.width, max(640, visibleFrame.width - 32))
+        } else {
+            width = min(defaultSize.width, max(800, visibleFrame.width - 48))
+        }
+        let height: CGFloat
+        if visibleFrame.height < 648 {
+            height = min(defaultSize.height, max(500, visibleFrame.height - 32))
+        } else {
+            height = min(defaultSize.height, max(600, visibleFrame.height - 48))
+        }
+        let originX = round(visibleFrame.minX + (visibleFrame.width - width) / 2.0)
+        let originY = round(visibleFrame.minY + (visibleFrame.height - height) / 2.0)
+        return NSRect(x: originX, y: originY, width: width, height: height)
+    }
+
+    @MainActor
+    static func centerOnActiveScreen(_ window: NSWindow, enforceDefaultSize: Bool) {
+        let mouseLocation = NSEvent.mouseLocation
+        let activeScreen = NSScreen.screens.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) })
+            ?? window.screen
+            ?? NSScreen.main
+        guard let visibleFrame = activeScreen?.visibleFrame else { return }
+
+        let targetSize: CGSize = enforceDefaultSize
+            ? defaultMainWindowSize
+            : CGSize(
+                width: max(window.frame.width, defaultMainWindowSize.width),
+                height: max(window.frame.height, defaultMainWindowSize.height)
+            )
+        window.setFrame(centeredFrame(defaultSize: targetSize, visibleFrame: visibleFrame), display: true)
+    }
+
+    @MainActor
+    static func isMainDashboardWindow(_ window: NSWindow) -> Bool {
+        window.identifier?.rawValue == "main" || window.title == "TypeZero"
+    }
+
+    @MainActor
+    static func bringMainWindowToFront(openWindow: () -> Void) {
+        let existing = NSApp.windows.first(where: { isMainDashboardWindow($0) })
+        let wasHidden = !(existing?.isVisible ?? false)
+        openWindow()
+        DispatchQueue.main.async {
+            NSApp.activate(ignoringOtherApps: true)
+            for window in NSApp.windows where isMainDashboardWindow(window) {
+                window.deminiaturize(nil)
+                if wasHidden {
+                    centerOnActiveScreen(
+                        window,
+                        enforceDefaultSize: window.frame.width < 1040 || window.frame.height < 700
+                    )
+                }
+                window.makeKeyAndOrderFront(nil)
+                window.orderFrontRegardless()
+            }
+        }
+    }
+}
 
 struct TZWindowChromeConfigurator: NSViewRepresentable {
+    final class Coordinator {
+        var centeredWindowNumbers: Set<Int> = []
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         DispatchQueue.main.async {
-            if let window = view.window { configure(window) }
+            if let window = view.window {
+                configure(window, coordinator: context.coordinator)
+            }
         }
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
         DispatchQueue.main.async {
-            if let window = nsView.window { configure(window) }
+            if let window = nsView.window {
+                configure(window, coordinator: context.coordinator)
+            }
         }
     }
 
-    private func configure(_ window: NSWindow) {
+    @MainActor
+    private func configure(_ window: NSWindow, coordinator: Coordinator) {
         if !window.styleMask.contains(.fullSizeContentView) {
             window.styleMask.insert(.fullSizeContentView)
         }
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
+        window.isReleasedWhenClosed = false
         window.toolbar = nil
+
+        if window.windowNumber > 0 && !coordinator.centeredWindowNumbers.contains(window.windowNumber) {
+            coordinator.centeredWindowNumbers.insert(window.windowNumber)
+            TZWindowPlacement.centerOnActiveScreen(window, enforceDefaultSize: true)
+        }
     }
 }
 

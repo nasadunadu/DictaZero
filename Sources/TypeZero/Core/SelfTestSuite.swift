@@ -1519,6 +1519,24 @@ public enum SelfTestSuite {
             "Custom style card defaults expanded iff saved non-empty and gates confirm button strictly on pending draft edits"
         )
 
+        let stdFrame = TZWindowPlacement.centeredFrame(visibleFrame: NSRect(x: 0, y: 25, width: 1512, height: 900))
+        let smallFrame = TZWindowPlacement.centeredFrame(visibleFrame: NSRect(x: 0, y: 0, width: 1280, height: 720))
+        let windowAndEnginesOK = stdFrame.width == 1120 && stdFrame.height == 760
+            && stdFrame.minX == 196 && stdFrame.minY == 95
+            && smallFrame.width == 1120 && smallFrame.height == 672
+            && !EnginesView.hasPendingSelection(activeOfficial: true, activeASR: .volcSeedASR, activeLLM: .deepseek, draftOfficial: true, draftASR: .openAIWhisper, draftLLM: .openai)
+            && EnginesView.hasPendingSelection(activeOfficial: true, activeASR: .volcSeedASR, activeLLM: .deepseek, draftOfficial: false, draftASR: .volcSeedASR, draftLLM: .deepseek)
+            && !EnginesView.hasPendingSelection(activeOfficial: false, activeASR: .volcSeedASR, activeLLM: .deepseek, draftOfficial: false, draftASR: .volcSeedASR, draftLLM: .deepseek)
+            && EnginesView.hasPendingSelection(activeOfficial: false, activeASR: .volcSeedASR, activeLLM: .deepseek, draftOfficial: false, draftASR: .localSenseVoice, draftLLM: .deepseek)
+            && EnginesView.hasPendingSelection(activeOfficial: false, activeASR: .volcSeedASR, activeLLM: .deepseek, draftOfficial: false, draftASR: .volcSeedASR, draftLLM: .openai)
+            && !EnginesView.shouldShowRecommendationGuide(hasPersonalASR: true, hasPersonalLLM: true, dismissed: false)
+            && EnginesView.shouldShowRecommendationGuide(hasPersonalASR: true, hasPersonalLLM: false, dismissed: false)
+            && !EnginesView.shouldShowRecommendationGuide(hasPersonalASR: false, hasPersonalLLM: false, dismissed: true)
+        expect(
+            windowAndEnginesOK,
+            "TZWindowPlacement centers 1120x760 cleanly on active screens, EnginesView confirms symmetrically, and hides guide once configured"
+        )
+
         print("==> Summary: \(passed) passed, \(failed) failed.")
         return failed == 0 ? 0 : 1
     }
@@ -1852,6 +1870,80 @@ public enum SelfTestSuite {
         renderWindow(collapsedShell, width: 980, height: 680, name: "style_v5_collapsed")
 
         print("Dumped style QA PNGs to \(outDir)/style_v5_default_existing.png and \(outDir)/style_v5_collapsed.png (stylePreviewInputEmpty=\(state.stylePreviewInput.isEmpty))")
+        return 0
+    }
+
+    @MainActor
+    public static func dumpEnginesQASnapshots(outDir: String) -> Int32 {
+        _ = NSApplication.shared
+        let dirURL = URL(fileURLWithPath: outDir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+
+        let state = AppState()
+        state.selectedTab = .engines
+        state.statusBanner = ""
+        state.showOnboardingSheet = false
+        state.showTrialExhaustedSheet = false
+        state.availableUpdate = nil
+
+        let width: CGFloat = 1120
+        let height: CGFloat = 760
+        let root = MainDashboardView(appState: state)
+            .frame(width: width, height: height)
+            .environment(\.colorScheme, .light)
+        let hosting = NSHostingView(rootView: root)
+        hosting.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        let win = NSWindow(
+            contentRect: NSRect(x: -4000, y: -4000, width: width, height: height),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false,
+            screen: NSScreen.main
+        )
+        win.appearance = NSAppearance(named: .aqua)
+        win.contentView = hosting
+        win.displayIfNeeded()
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
+        win.displayIfNeeded()
+        hosting.layoutSubtreeIfNeeded()
+        if let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            if let png = rep.representation(using: .png, properties: [:]) {
+                try? png.write(to: dirURL.appendingPathComponent("engines_v2_main.png"))
+            }
+        }
+        win.orderOut(nil)
+
+        state.enginePanelTargetMode = .custom
+        let customRoot = MainDashboardView(appState: state)
+            .frame(width: width, height: height)
+            .environment(\.colorScheme, .light)
+        let customHosting = NSHostingView(rootView: customRoot)
+        customHosting.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        let customWin = NSWindow(
+            contentRect: NSRect(x: -4000, y: -4000, width: width, height: height),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false,
+            screen: NSScreen.main
+        )
+        customWin.appearance = NSAppearance(named: .aqua)
+        customWin.contentView = customHosting
+        customWin.displayIfNeeded()
+        customHosting.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
+        customWin.displayIfNeeded()
+        customHosting.layoutSubtreeIfNeeded()
+        if let rep2 = customHosting.bitmapImageRepForCachingDisplay(in: customHosting.bounds) {
+            customHosting.cacheDisplay(in: customHosting.bounds, to: rep2)
+            if let png2 = rep2.representation(using: .png, properties: [:]) {
+                try? png2.write(to: dirURL.appendingPathComponent("engines_v2_custom.png"))
+            }
+        }
+        customWin.orderOut(nil)
+
+        print("Dumped engines QA PNGs to \(outDir)/engines_v2_main.png and engines_v2_custom.png")
         return 0
     }
 
