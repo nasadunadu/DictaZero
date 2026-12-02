@@ -1506,6 +1506,19 @@ public enum SelfTestSuite {
             "TZEditorRole distinguishes own-app editors and replaceSessionRange streams, finalizes, and reverts in-place without losing caret"
         )
 
+        let customStyleStateOK = !StyleView.shouldDefaultExpandCustomStyle("")
+            && !StyleView.shouldDefaultExpandCustomStyle("   \n ")
+            && StyleView.shouldDefaultExpandCustomStyle("极简干练")
+            && !StyleView.hasPendingCustomStyleChanges(draft: "abc", saved: "abc")
+            && StyleView.hasPendingCustomStyleChanges(draft: "abc！", saved: "abc")
+            && !StyleView.hasPendingCustomStyleChanges(draft: "", saved: "")
+            && !StyleView.hasPendingCustomStyleChanges(draft: "   ", saved: "")
+            && StyleView.hasPendingCustomStyleChanges(draft: "", saved: "abc")
+        expect(
+            customStyleStateOK,
+            "Custom style card defaults expanded iff saved non-empty and gates confirm button strictly on pending draft edits"
+        )
+
         print("==> Summary: \(passed) passed, \(failed) failed.")
         return failed == 0 ? 0 : 1
     }
@@ -1830,15 +1843,15 @@ public enum SelfTestSuite {
             win.orderOut(nil)
         }
 
-        renderWindow(MainDashboardView(appState: state), width: 980, height: 680, name: "style_v4_collapsed")
+        renderWindow(MainDashboardView(appState: state), width: 980, height: 740, name: "style_v5_default_existing")
 
-        let expandedShell = StyleCompareQAHostView(
+        let collapsedShell = StyleCompareQAHostView(
             appState: state,
-            expandedCustomStyle: true
+            expandedCustomStyle: false
         )
-        renderWindow(expandedShell, width: 980, height: 740, name: "style_v4_expanded")
+        renderWindow(collapsedShell, width: 980, height: 680, name: "style_v5_collapsed")
 
-        print("Dumped style QA PNGs to \(outDir)/style_v4_collapsed.png and \(outDir)/style_v4_expanded.png (stylePreviewInputEmpty=\(state.stylePreviewInput.isEmpty))")
+        print("Dumped style QA PNGs to \(outDir)/style_v5_default_existing.png and \(outDir)/style_v5_collapsed.png (stylePreviewInputEmpty=\(state.stylePreviewInput.isEmpty))")
         return 0
     }
 
