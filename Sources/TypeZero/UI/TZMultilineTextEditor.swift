@@ -1,0 +1,342 @@
+import SwiftUI
+import AppKit
+
+// MARK: - AppKit IME-Safe Multiline Editor (Zero Marked-Text Interruption, Zero Caret Jumps)
+
+/// Scroll view wrapper that forwards wheel events to the enclosing SwiftUI ScrollView
+/// whenever the editor content does not overflow its viewport.
+final class TZEditorScrollView: NSScrollView {
+    override func layout() {
+        super.layout()
+        if let textView = documentView as? NSTextView {
+            let minH = max(0, contentSize.height)
+            if abs(textView.minSize.height - minH) > 0.5 {
+                textView.minSize = NSSize(width: 0, height: minH)
+                if textView.frame.height < minH {
+                    textView.setFrameSize(NSSize(width: contentSize.width, height: minH))
+                }
+            }
+        }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard let documentView = documentView else {
+            super.scrollWheel(with: event)
+            return
+        }
+        let needsVerticalScroll = documentView.bounds.height > contentView.bounds.height + 1.0
+        if needsVerticalScroll {
+            super.scrollWheel(with: event)
+        } else {
+            nextResponder?.scrollWheel(with: event)
+        }
+    }
+}
+
+/// NSTextView subclass that draws placeholder text purely in AppKit while strictly
+/// suppressing placeholder display and attribute re-application during CJK IME composition (`hasMarkedText()`).
+final class TZIMESafeTextView: NSTextView {
+    var placeholderStringText: String = "" {
+        didSet {
+            if oldValue != placeholderStringText {
+                needsDisplay = true
+            }
+        }
+    }
+    var placeholderTextColor: NSColor = TZTheme.inkMutedNS {
+        didSet {
+            needsDisplay = true
+        }
+    }
+    var editorFontSize: CGFloat = 13
+    var editorLineSpacing: CGFloat = 3.5
+    var editorTextColor: NSColor = TZTheme.inkPrimaryNS
+
+    func applyEditorTypography(
+        fontSize: CGFloat,
+        lineSpacing: CGFloat,
+        textColor: NSColor,
+        insertionColor: NSColor
+    ) {
+        editorFontSize = fontSize
+        editorLineSpacing = lineSpacing
+        editorTextColor = textColor
+
+        let font = NSFont.systemFont(ofSize: fontSize)
+        let para = NSMutableParagraphStyle()
+        para.lineSpacing = lineSpacing
+
+        self.font = font
+        self.textColor = textColor
+        self.insertionPointColor = insertionColor
+        self.defaultParagraphStyle = para
+        self.typingAttributes = [
+            .font: font,
+            .foregroundColor: textColor,
+            .paragraphStyle: para
+        ]
+
+        // Refresh attributes for existing committed text only when IME composition is inactive,
+        // preserving the user's exact selection/caret range.
+        if !hasMarkedText(), let storage = textStorage, storage.length > 0 {
+            let savedRange = selectedRange()
+            let fullRange = NSRange(location: 0, length: storage.length)
+            storage.beginEditing()
+            storage.addAttributes([
+                .font: font,
+                .foregroundColor: textColor,
+                .paragraphStyle: para
+            ], range: fullRange)
+            storage.endEditing()
+            let safeLoc = min(savedRange.location, storage.length)
+            let safeLen = min(savedRange.length, max(0, storage.length - safeLoc))
+            let clamped = NSRange(location: safeLoc, length: safeLen)
+            if selectedRange() != clamped {
+                setSelectedRange(clamped)
+            }
+        }
+        needsDisplay = true
+    }
+
+    override func setMarkedText(
+        _ string: Any,
+        selectedRange: NSRange,
+        replacementRange: NSRange
+    ) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        needsDisplay = true
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard string.isEmpty,
+              !hasMarkedText(),
+              !placeholderStringText.isEmpty,
+              let container = textContainer else {
+            return
+        }
+
+        let font = self.font ?? NSFont.systemFont(ofSize: editorFontSize)
+        let para = (defaultParagraphStyle?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+        para.lineSpacing = editorLineSpacing
+
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: placeholderTextColor,
+            .paragraphStyle: para
+        ]
+        let origin = textContainerOrigin
+        let padding = container.lineFragmentPadding
+        let availableWidth = max(40, bounds.width - (origin.x + padding) * 2)
+        let availableHeight = max(20, bounds.height - origin.y * 2)
+        let drawRect = NSRect(
+            x: origin.x + padding,
+            y: origin.y,
+            width: availableWidth,
+            height: availableHeight
+        )
+        (placeholderStringText as NSString).draw(
+            with: drawRect,
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: attrs
+        )
+    }
+}
+
+struct TZMultilineTextEditor: NSViewRepresentable {
+    @Binding var text: String
+    var placeholder: String = ""
+    var fontSize: CGFloat = 13
+    var lineSpacing: CGFloat = 3.5
+    var maxLength: Int? = nil
+    var textInset: NSSize = NSSize(width: 6, height: 8)
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(
+            initialText: text,
+            maxLength: maxLength,
+            onTextChange: { nextValue in
+                if text != nextValue {
+                    text = nextValue
+                }
+            }
+        )
+    }
+
+    func makeNSView(context: Context) -> TZEditorScrollView {
+        let scrollView = TZEditorScrollView()
+        scrollView.drawsBackground = false
+        scrollView.backgroundColor = .clear
+        scrollView.borderType = .noBorder
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
+
+        let textView = TZIMESafeTextView()
+        textView.delegate = context.coordinator
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.isRichText = false
+        textView.importsGraphics = false
+        textView.allowsUndo = true
+        textView.usesFindPanel = true
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.drawsBackground = false
+        textView.backgroundColor = .clear
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainerInset = textInset
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
+
+        textView.placeholderStringText = placeholder
+        textView.placeholderTextColor = TZTheme.inkMutedNS
+        textView.string = text
+        textView.applyEditorTypography(
+            fontSize: fontSize,
+            lineSpacing: lineSpacing,
+            textColor: TZTheme.inkPrimaryNS,
+            insertionColor: TZTheme.accentNS
+        )
+
+        context.coordinator.lastSyncedText = text
+        context.coordinator.lastColorScheme = colorScheme
+        context.coordinator.lastFontSize = fontSize
+        context.coordinator.lastLineSpacing = lineSpacing
+
+        scrollView.documentView = textView
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: TZEditorScrollView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.maxLength = maxLength
+        coordinator.onTextChange = { nextValue in
+            if self.text != nextValue {
+                self.text = nextValue
+            }
+        }
+
+        guard let textView = scrollView.documentView as? TZIMESafeTextView else { return }
+
+        if textView.placeholderStringText != placeholder {
+            textView.placeholderStringText = placeholder
+        }
+        if textView.textContainerInset != textInset {
+            textView.textContainerInset = textInset
+        }
+
+        let appearanceChanged = (coordinator.lastColorScheme != colorScheme)
+        let typographyChanged = (coordinator.lastFontSize != fontSize || coordinator.lastLineSpacing != lineSpacing)
+        if appearanceChanged {
+            scrollView.appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
+            coordinator.lastColorScheme = colorScheme
+        }
+
+        if (appearanceChanged || typographyChanged) && !textView.hasMarkedText() {
+            coordinator.lastFontSize = fontSize
+            coordinator.lastLineSpacing = lineSpacing
+            textView.placeholderTextColor = TZTheme.inkMutedNS
+            textView.applyEditorTypography(
+                fontSize: fontSize,
+                lineSpacing: lineSpacing,
+                textColor: TZTheme.inkPrimaryNS,
+                insertionColor: TZTheme.accentNS
+            )
+        }
+
+        coordinator.syncExternalTextIfNeeded(text, on: textView)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var onTextChange: (String) -> Void
+        var maxLength: Int?
+        var lastSyncedText: String
+        var isApplyingUserEdit: Bool = false
+        var lastColorScheme: ColorScheme?
+        var lastFontSize: CGFloat = 0
+        var lastLineSpacing: CGFloat = 0
+
+        init(
+            initialText: String,
+            maxLength: Int?,
+            onTextChange: @escaping (String) -> Void
+        ) {
+            self.lastSyncedText = initialText
+            self.maxLength = maxLength
+            self.onTextChange = onTextChange
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard let textView = notification.object as? NSTextView else { return }
+            handleTextDidChange(textView)
+        }
+
+        func handleTextDidChange(_ textView: NSTextView) {
+            // 1. Protect active CJK / dead-key IME composition:
+            // never sync back to SwiftUI or overwrite textView.string while marked text is active.
+            if textView.hasMarkedText() {
+                textView.needsDisplay = true
+                return
+            }
+
+            let current = textView.string
+            if let maxLength, current.count > maxLength {
+                let prevRange = textView.selectedRange()
+                let clamped = String(current.prefix(maxLength))
+                isApplyingUserEdit = true
+                defer { isApplyingUserEdit = false }
+
+                textView.string = clamped
+                let utf16Len = (clamped as NSString).length
+                let safeLoc = min(prevRange.location, utf16Len)
+                textView.setSelectedRange(NSRange(location: safeLoc, length: 0))
+                lastSyncedText = clamped
+                onTextChange(clamped)
+                textView.needsDisplay = true
+                return
+            }
+
+            // 2. Normal committed edit: keep AppKit's string & caret intact; never write back to textView.string.
+            isApplyingUserEdit = true
+            defer { isApplyingUserEdit = false }
+            lastSyncedText = current
+            onTextChange(current)
+            textView.needsDisplay = true
+        }
+
+        func syncExternalTextIfNeeded(_ externalText: String, on textView: NSTextView) {
+            guard !isApplyingUserEdit else { return }
+            // Sibling UI state changes (e.g. char counters, banners) redraw SwiftUI with identical model text:
+            // ignore completely so neither marked IME composition nor mid-text caret position is ever disturbed.
+            guard externalText != lastSyncedText else { return }
+            guard externalText != textView.string else {
+                lastSyncedText = externalText
+                return
+            }
+
+            if textView.hasMarkedText() {
+                textView.unmarkText()
+            }
+            textView.string = externalText
+            lastSyncedText = externalText
+            let utf16Len = (externalText as NSString).length
+            textView.setSelectedRange(NSRange(location: utf16Len, length: 0))
+            textView.needsDisplay = true
+        }
+    }
+}

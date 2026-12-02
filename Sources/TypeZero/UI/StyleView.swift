@@ -362,34 +362,15 @@ struct StyleView: View {
                     }
                 }
 
-                ZStack(alignment: .topLeading) {
-                    if appState.llmConfig.customStylePrompt.isEmpty {
-                        Text("这里默认留空，可按需填写你个人的说话风格、措辞习惯或排版偏好（最高支持 5,000 字）。例如：\n• 说话直接干练，去掉客套废话，优先使用短句\n• 保持聊天松弛感，少用感叹号，保留“好的/没问题”等自然回应\n• 多条事项优先用简短清单呈现，英文术语保持原样")
-                            .font(.system(size: 12.5))
-                            .lineSpacing(3.5)
-                            .foregroundStyle(TZTheme.inkMuted)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 10)
-                            .allowsHitTesting(false)
-                    }
-
-                    TextEditor(text: Binding(
-                        get: { appState.llmConfig.customStylePrompt },
-                        set: { next in
-                            if next.count > maxChars {
-                                appState.llmConfig.customStylePrompt = String(next.prefix(maxChars))
-                            } else {
-                                appState.llmConfig.customStylePrompt = next
-                            }
-                        }
-                    ))
-                    .font(.system(size: 13))
-                    .lineSpacing(3.5)
-                    .foregroundStyle(TZTheme.inkPrimary)
-                    .scrollContentBackground(.hidden)
-                    .padding(6)
-                    .frame(minHeight: 136, maxHeight: 280)
-                }
+                TZMultilineTextEditor(
+                    text: $appState.llmConfig.customStylePrompt,
+                    placeholder: "这里默认留空，可按需填写你个人的说话风格、措辞习惯或排版偏好（最高支持 5,000 字）。例如：\n• 说话直接干练，去掉客套废话，优先使用短句\n• 保持聊天松弛感，少用感叹号，保留“好的/没问题”等自然回应\n• 多条事项优先用简短清单呈现，英文术语保持原样",
+                    fontSize: 13,
+                    lineSpacing: 3.5,
+                    maxLength: LLMConfig.maxCustomStylePromptLength,
+                    textInset: NSSize(width: 6, height: 10)
+                )
+                .frame(height: 156)
                 .background(TZTheme.recessedWell)
                 .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .overlay(
@@ -475,23 +456,14 @@ struct StyleView: View {
                     }
                 }
 
-                ZStack(alignment: .topLeading) {
-                    if sampleInput.isEmpty {
-                        Text("输入或粘贴任意一段口语原文，点击下方按钮即可预览最终上屏效果…")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(TZTheme.inkMuted)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 9)
-                            .allowsHitTesting(false)
-                    }
-                    TextEditor(text: $sampleInput)
-                        .font(.system(size: 12.5))
-                        .lineSpacing(3)
-                        .foregroundStyle(TZTheme.inkPrimary)
-                        .scrollContentBackground(.hidden)
-                        .padding(5)
-                        .frame(height: 68)
-                }
+                TZMultilineTextEditor(
+                    text: $sampleInput,
+                    placeholder: "输入或粘贴任意一段口语原文，点击下方按钮即可预览最终上屏效果…",
+                    fontSize: 12.5,
+                    lineSpacing: 3,
+                    textInset: NSSize(width: 6, height: 8)
+                )
+                .frame(height: 76)
                 .background(TZTheme.recessedWell)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(

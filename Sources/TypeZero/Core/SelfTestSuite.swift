@@ -1379,6 +1379,72 @@ public enum SelfTestSuite {
             "KeychainHelper memory cache returns coherent results and DictationTemplateSpec mirrors LLMConfig cleanly"
         )
 
+        // Test: AppKit IME-Safe Multiline Editor preserves CJK marked composition & mid-text caret without jumping to end
+        let imeEditorPassed: Bool = MainActor.assumeIsolated {
+            _ = NSApplication.shared
+            let textView = TZIMESafeTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 140))
+            let initialText = "第一行内容\n第二行测试\n第三行结尾"
+            var boundText = initialText
+            textView.string = initialText
+            textView.setSelectedRange(NSRange(location: 9, length: 0))
+
+            let coordinator = TZMultilineTextEditor.Coordinator(
+                initialText: boundText,
+                maxLength: 32,
+                onTextChange: { boundText = $0 }
+            )
+            textView.delegate = coordinator
+
+            // 1. Mid-text Pinyin marked composition + SwiftUI sibling redraw must preserve marked state & mid-text caret
+            textView.setMarkedText(
+                "zhongwen",
+                selectedRange: NSRange(location: 8, length: 0),
+                replacementRange: NSRange(location: NSNotFound, length: 0)
+            )
+            coordinator.handleTextDidChange(textView)
+            coordinator.syncExternalTextIfNeeded(boundText, on: textView)
+            let markedPreserved = textView.hasMarkedText()
+                && boundText == initialText
+                && textView.selectedRange().location == 17
+
+            // 2. Committing candidate "中文" inserts cleanly at line 2 middle without jumping to line 3 end
+            textView.insertText("中文", replacementRange: NSRange(location: NSNotFound, length: 0))
+            coordinator.handleTextDidChange(textView)
+            coordinator.syncExternalTextIfNeeded(boundText, on: textView)
+            let committedCorrectly = !textView.hasMarkedText()
+                && boundText == "第一行内容\n第二行中文测试\n第三行结尾"
+                && textView.string == "第一行内容\n第二行中文测试\n第三行结尾"
+                && textView.selectedRange().location == 11
+
+            // 3. External preset update pushes cleanly to textView
+            boundText = "极简干练"
+            coordinator.syncExternalTextIfNeeded(boundText, on: textView)
+            let externalPresetApplied = (textView.string == "极简干练")
+                && (textView.selectedRange().location == 4)
+
+            // 4. Max-length paste clamp preserves safe mid-text caret & prevents out-of-bounds
+            let overlong40 = String(repeating: "a", count: 40)
+            textView.string = overlong40
+            textView.setSelectedRange(NSRange(location: 15, length: 0))
+            coordinator.handleTextDidChange(textView)
+            coordinator.syncExternalTextIfNeeded(boundText, on: textView)
+            let clampMidCaretOK = (boundText.count == 32)
+                && (textView.string.count == 32)
+                && (textView.selectedRange().location == 15)
+
+            textView.string = overlong40
+            textView.setSelectedRange(NSRange(location: 40, length: 0))
+            coordinator.handleTextDidChange(textView)
+            let clampEndCaretOK = (boundText.count == 32)
+                && (textView.selectedRange().location == 32)
+
+            return markedPreserved && committedCorrectly && externalPresetApplied && clampMidCaretOK && clampEndCaretOK
+        }
+        expect(
+            imeEditorPassed,
+            "TZMultilineTextEditor protects CJK IME marked composition, keeps mid-text caret position, applies external updates, and clamps length safely"
+        )
+
         print("==> Summary: \(passed) passed, \(failed) failed.")
         return failed == 0 ? 0 : 1
     }

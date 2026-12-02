@@ -45,9 +45,13 @@ struct TZWindowChromeConfigurator: NSViewRepresentable {
 
 enum TZTheme {
     private static func dynamic(light: NSColor, dark: NSColor) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
+        Color(nsColor: dynamicNS(light: light, dark: dark))
+    }
+
+    private static func dynamicNS(light: NSColor, dark: NSColor) -> NSColor {
+        NSColor(name: nil) { appearance in
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
-        })
+        }
     }
 
     private static func rgba(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1.0) -> NSColor {
@@ -111,6 +115,10 @@ enum TZTheme {
         light: rgba(0.072, 0.078, 0.120),
         dark:  rgba(0.965, 0.972, 0.995)
     )
+    static let inkPrimaryNS = dynamicNS(
+        light: rgba(0.072, 0.078, 0.120),
+        dark:  rgba(0.965, 0.972, 0.995)
+    )
     static let inkSecondary = dynamic(
         light: rgba(0.315, 0.332, 0.415),
         dark:  rgba(0.665, 0.688, 0.770)
@@ -119,9 +127,17 @@ enum TZTheme {
         light: rgba(0.500, 0.520, 0.615),
         dark:  rgba(0.455, 0.478, 0.568)
     )
+    static let inkMutedNS = dynamicNS(
+        light: rgba(0.500, 0.520, 0.615),
+        dark:  rgba(0.455, 0.478, 0.568)
+    )
 
     // Brand & Semantic Accents
     static let accent = dynamic(
+        light: rgba(0.385, 0.315, 0.955),
+        dark:  rgba(0.530, 0.495, 1.000)
+    )
+    static let accentNS = dynamicNS(
         light: rgba(0.385, 0.315, 0.955),
         dark:  rgba(0.530, 0.495, 1.000)
     )
