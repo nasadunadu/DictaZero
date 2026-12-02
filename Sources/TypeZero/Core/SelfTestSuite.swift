@@ -875,7 +875,8 @@ public enum SelfTestSuite {
         expect(
             SidebarTab.allCases == [.home, .history, .dictionary, .style, .engines, .pet, .settings]
                 && SettingsSectionTab.allCases == [.general, .account]
-                && SidebarTab.engines.rawValue == "语音与引擎"
+                && SidebarTab.style.rawValue == "整理深度"
+                && SidebarTab.engines.rawValue == "语音/文字引擎"
                 && LLMConfig.maxCustomStylePromptLength == 5000
                 && LLMConfig.customStyleSoftWarningLength == 800
                 && LLMConfig.default.customStylePrompt.isEmpty
@@ -1829,32 +1830,17 @@ public enum SelfTestSuite {
             win.orderOut(nil)
         }
 
-        renderWindow(MainDashboardView(appState: state), width: 980, height: 680, name: "style_new_overview")
+        renderWindow(MainDashboardView(appState: state), width: 980, height: 680, name: "style_v3_collapsed")
 
-        let sampleDefault = """
-        同步两件事：
-        1. 周三不在，会议改至周四下午 3 点，麻烦把会议室订好；
-        2. 新版风格页今晚测完即可发布。
-        """
-        let samplePersonal = """
-        同步 2 件事：
-
-        会议改期
-        - 周四下午 3 点开会（周三不在）
-        - 顺便把会议室订好
-
-        新版风格页
-        - 今晚测完即可发布
-        """
-
-        let compareShell = StyleCompareQAHostView(
+        let expandedShell = StyleCompareQAHostView(
             appState: state,
-            defaultOutput: sampleDefault,
-            personalOutput: samplePersonal
+            expandedCustomStyle: true,
+            defaultOutput: "",
+            personalOutput: ""
         )
-        renderWindow(compareShell, width: 980, height: 860, name: "style_new_compare")
+        renderWindow(expandedShell, width: 980, height: 740, name: "style_v3_expanded")
 
-        print("Dumped style QA PNGs to \(outDir)/style_new_overview.png and \(outDir)/style_new_compare.png")
+        print("Dumped style QA PNGs to \(outDir)/style_v3_collapsed.png and \(outDir)/style_v3_expanded.png")
         return 0
     }
 
@@ -2246,11 +2232,13 @@ public enum SelfTestSuite {
 @MainActor
 private struct StyleCompareQAHostView: View {
     @ObservedObject var appState: AppState
+    let expandedCustomStyle: Bool
     let defaultOutput: String
     let personalOutput: String
 
     var body: some View {
-        HStack(spacing: 0) {
+        let hasCompare = !personalOutput.isEmpty && !defaultOutput.isEmpty
+        return HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 11) {
                     TZBrandEmblemView(size: 40)
@@ -2266,7 +2254,7 @@ private struct StyleCompareQAHostView: View {
 
                 ForEach(SidebarTab.allCases) { tab in
                     let isSelected = (tab == .style)
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         Image(systemName: isSelected ? tab.activeIcon : tab.icon)
                             .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
                             .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkSecondary)
@@ -2274,10 +2262,28 @@ private struct StyleCompareQAHostView: View {
                         Text(tab.rawValue)
                             .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
                             .foregroundStyle(isSelected ? TZTheme.inkPrimary : TZTheme.inkSecondary)
-                        Spacer()
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if tab == .style && !appState.llmConfig.normalizedCustomStylePrompt.isEmpty {
+                            Text("已自定义")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkMuted)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 2)
+                                .background(isSelected ? TZTheme.accentSoft : TZTheme.recessedWell.opacity(0.8))
+                                .clipShape(Capsule())
+                        } else if tab == .engines {
+                            Text("云端")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(TZTheme.accent)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 2)
+                                .background(TZTheme.accentSoft)
+                                .clipShape(Capsule())
+                        }
                     }
-                    .padding(.leading, 14)
-                    .padding(.trailing, 11)
+                    .padding(.leading, 12)
+                    .padding(.trailing, 9)
                     .padding(.vertical, 9.5)
                     .background(
                         RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -2296,7 +2302,7 @@ private struct StyleCompareQAHostView: View {
                 Spacer()
             }
             .padding(.horizontal, 12)
-            .frame(width: 204)
+            .frame(width: 232)
             .background(
                 LinearGradient(
                     colors: [TZTheme.sidebarTop, TZTheme.sidebarBottom],
@@ -2319,9 +2325,10 @@ private struct StyleCompareQAHostView: View {
             ScrollView {
                 StyleView(
                     appState: appState,
+                    initialExpandedCustomStyle: expandedCustomStyle,
                     initialPreviewOutput: personalOutput,
                     initialDefaultBaselineOutput: defaultOutput,
-                    initialCompareMode: true
+                    initialCompareMode: hasCompare
                 )
                 .padding(.horizontal, 28)
                 .padding(.top, 28)

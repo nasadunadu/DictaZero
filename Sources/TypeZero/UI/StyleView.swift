@@ -1,12 +1,14 @@
 import SwiftUI
 import AppKit
 
-// MARK: - Minimalist Personal Style Workbench (Tier -> Personal Style -> Bottom Live Test)
+// MARK: - Minimalist Organizing Depth & Optional Confirmable Personal Style Workbench
 
 struct StyleView: View {
     @ObservedObject var appState: AppState
     @Environment(\.colorScheme) private var scheme
 
+    @State private var isEditingCustomStyle: Bool
+    @State private var draftStylePrompt: String
     @State private var showBuiltInRules: Bool = false
     @State private var previewScene: AppToneProfile = .instantMessaging
     @State private var isTestingStyle: Bool = false
@@ -19,11 +21,14 @@ struct StyleView: View {
 
     init(
         appState: AppState,
+        initialExpandedCustomStyle: Bool = false,
         initialPreviewOutput: String = "",
         initialDefaultBaselineOutput: String = "",
         initialCompareMode: Bool = false
     ) {
         self.appState = appState
+        self._isEditingCustomStyle = State(initialValue: initialExpandedCustomStyle)
+        self._draftStylePrompt = State(initialValue: appState.llmConfig.customStylePrompt)
         self._previewOutput = State(initialValue: initialPreviewOutput)
         self._defaultBaselineOutput = State(initialValue: initialDefaultBaselineOutput)
         self._isCompareMode = State(initialValue: initialCompareMode)
@@ -94,14 +99,18 @@ struct StyleView: View {
         !activeStyleText.isEmpty
     }
 
+    private var hasUnsavedDraftChanges: Bool {
+        draftStylePrompt != appState.llmConfig.customStylePrompt
+    }
+
     private var testPipelineText: String {
         switch appState.llmConfig.formattingStyle {
         case .verbatimLocal:
             return "不整理"
         case .lightPolish:
-            return hasCustomStyle ? "轻度整理 + 个人风格" : "轻度整理"
+            return hasCustomStyle ? "轻微整理 + 我的风格" : "轻微整理"
         case .structured:
-            return hasCustomStyle ? "深度整理 + 个人风格" : "深度整理"
+            return hasCustomStyle ? "深度整理 + 我的风格" : "深度整理"
         }
     }
 
@@ -109,12 +118,17 @@ struct StyleView: View {
         VStack(alignment: .leading, spacing: 14) {
             headerSection
             tierSection
-            personalStyleSection
+            customStyleSection
             effectTestSection
         }
         .sheet(isPresented: $showBuiltInRules) {
             builtInRulesSheet
                 .preferredColorScheme(appState.llmConfig.appearance.colorScheme)
+        }
+        .onChange(of: appState.llmConfig.customStylePrompt) { _, newValue in
+            if !isEditingCustomStyle {
+                draftStylePrompt = newValue
+            }
         }
         .onChange(of: appState.stylePreviewAutoRunTick) { _, _ in
             let trimmed = appState.stylePreviewInput.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -127,7 +141,7 @@ struct StyleView: View {
 
     private var headerSection: some View {
         HStack(alignment: .center, spacing: 12) {
-            Text("个人风格")
+            Text("整理深度")
                 .font(TZFont.title(24))
                 .foregroundStyle(TZTheme.inkPrimary)
 
@@ -147,23 +161,18 @@ struct StyleView: View {
         }
     }
 
-    // MARK: - Block 1: 整理方式
+    // MARK: - Block 1: 整理深度（只展示选项名称，无繁琐说明）
 
     private var tierSection: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text("整理方式")
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(TZTheme.inkSecondary)
-                .padding(.horizontal, 4)
-
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                tierCard(tier: .verbatimLocal, title: "不整理", subtitle: "原话直出")
-                tierCard(tier: .lightPolish, title: "轻度整理", subtitle: "去口癖、改错字")
-                tierCard(tier: .structured, title: "深度整理", subtitle: "自动分段与列点")
+                tierCard(tier: .verbatimLocal, title: "不整理")
+                tierCard(tier: .lightPolish, title: "轻微整理")
+                tierCard(tier: .structured, title: "深度整理")
             }
 
             if appState.llmConfig.formattingStyle == .verbatimLocal && hasCustomStyle {
-                Text("当前为「不整理」，下方个人风格暂不生效")
+                Text("当前为「不整理」，个性化整理风格暂不生效")
                     .font(.system(size: 11.5))
                     .foregroundStyle(TZTheme.amber)
                     .padding(.horizontal, 4)
@@ -171,39 +180,32 @@ struct StyleView: View {
         }
     }
 
-    private func tierCard(tier: FormattingStyle, title: String, subtitle: String) -> some View {
+    private func tierCard(tier: FormattingStyle, title: String) -> some View {
         let selected = (appState.llmConfig.formattingStyle == tier)
         let isDark = (scheme == .dark)
 
         return Button {
             appState.llmConfig.formattingStyle = tier
         } label: {
-            VStack(alignment: .leading, spacing: 3.5) {
-                HStack(spacing: 6) {
-                    Text(title)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(selected ? TZTheme.inkPrimary : TZTheme.inkPrimary.opacity(0.88))
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(selected ? TZTheme.inkPrimary : TZTheme.inkPrimary.opacity(0.86))
 
-                    Spacer()
+                Spacer()
 
-                    if selected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(TZTheme.accent)
-                    } else {
-                        Circle()
-                            .strokeBorder(TZTheme.cardBorder, lineWidth: 1.2)
-                            .frame(width: 14, height: 14)
-                    }
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(TZTheme.accent)
+                } else {
+                    Circle()
+                        .strokeBorder(TZTheme.cardBorder, lineWidth: 1.2)
+                        .frame(width: 14.5, height: 14.5)
                 }
-
-                Text(subtitle)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(TZTheme.inkMuted)
-                    .lineLimit(1)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
+            .padding(.horizontal, 15)
+            .padding(.vertical, 13)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 ZStack {
@@ -244,22 +246,121 @@ struct StyleView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - Block 2: 个人风格
+    // MARK: - Block 2: 增加我的整理风格（默认收起 + 显式取消/确认）
 
-    private var personalStyleSection: some View {
-        let charCount = appState.llmConfig.customStylePrompt.count
+    @ViewBuilder
+    private var customStyleSection: some View {
+        if isEditingCustomStyle {
+            expandedCustomStyleSection
+        } else {
+            collapsedCustomStyleCard
+        }
+    }
+
+    private var collapsedCustomStyleCard: some View {
+        let isDark = (scheme == .dark)
+
+        return Button {
+            draftStylePrompt = appState.llmConfig.customStylePrompt
+            withAnimation(.easeOut(duration: 0.16)) {
+                isEditingCustomStyle = true
+            }
+        } label: {
+            HStack(spacing: 10) {
+                if hasCustomStyle {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(TZTheme.accent)
+
+                    Text("增加我的整理风格")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(TZTheme.inkPrimary)
+
+                    Text("已生效 · \(activeStyleText.count) 字")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(TZTheme.accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2.5)
+                        .background(TZTheme.accentSoft)
+                        .clipShape(Capsule())
+
+                    Spacer()
+
+                    Text("编辑")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(TZTheme.inkSecondary)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(TZTheme.inkMuted)
+                } else {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(TZTheme.accent)
+
+                    Text("增加我的整理风格")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(TZTheme.inkPrimary)
+
+                    Spacer()
+
+                    Text("添加")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(TZTheme.accent)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(TZTheme.inkMuted)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.ultraThinMaterial)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(
+                        LinearGradient(
+                            colors: isDark
+                                ? [Color(red: 0.13, green: 0.14, blue: 0.20).opacity(0.84), Color(red: 0.09, green: 0.10, blue: 0.14).opacity(0.88)]
+                                : [Color.white.opacity(0.86), Color(red: 0.975, green: 0.978, blue: 1.000).opacity(0.76)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                }
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(TZTheme.cardBorder, lineWidth: 0.9)
+            )
+            .shadow(
+                color: Color(red: 0.28, green: 0.26, blue: 0.56).opacity(isDark ? 0.22 : 0.075),
+                radius: 12,
+                x: 0,
+                y: 4
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var expandedCustomStyleSection: some View {
+        let charCount = draftStylePrompt.count
+        let displayCharCount = draftStylePrompt.trimmingCharacters(in: .whitespacesAndNewlines).count
         let softWarnChars = LLMConfig.customStyleSoftWarningLength
         let isLongStyle = charCount >= softWarnChars
 
-        return TZGroupedSection(title: "个人风格") {
-            if !appState.llmConfig.customStylePrompt.isEmpty {
+        return TZGroupedSection(title: "增加我的整理风格") {
+            if displayCharCount > 0 {
                 HStack(spacing: 8) {
-                    Text("\(charCount) 字")
+                    Text("\(displayCharCount) 字")
                         .font(.system(size: 11.5))
                         .foregroundStyle(isLongStyle ? TZTheme.amber : TZTheme.inkMuted)
 
                     Button("清空") {
-                        appState.llmConfig.customStylePrompt = ""
+                        draftStylePrompt = ""
                     }
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(TZTheme.inkSecondary)
@@ -270,9 +371,9 @@ struct StyleView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
                     ForEach(Self.quickPresets) { preset in
-                        let isMatched = appState.llmConfig.customStylePrompt.trimmingCharacters(in: .whitespacesAndNewlines) == preset.prompt
+                        let isMatched = draftStylePrompt.trimmingCharacters(in: .whitespacesAndNewlines) == preset.prompt
                         Button {
-                            appState.llmConfig.customStylePrompt = preset.prompt
+                            draftStylePrompt = preset.prompt
                         } label: {
                             Text(preset.title)
                                 .font(.system(size: 11.5, weight: isMatched ? .semibold : .medium))
@@ -292,15 +393,15 @@ struct StyleView: View {
                 }
 
                 TZMultilineTextEditor(
-                    text: $appState.llmConfig.customStylePrompt,
-                    placeholder: "用大白话写下你的表达习惯，例如短句为主、分点表达、空行分段，支持直接语音口述…",
+                    text: $draftStylePrompt,
+                    placeholder: "写下你的整理风格要求，点击下方「确认」生效…",
                     fontSize: 13,
                     lineSpacing: 4,
                     maxLength: LLMConfig.maxCustomStylePromptLength,
                     textInset: NSSize(width: 6, height: 9),
                     role: .standard
                 )
-                .frame(height: 136)
+                .frame(height: 142)
                 .background(TZTheme.recessedWell)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(
@@ -309,9 +410,37 @@ struct StyleView: View {
                 )
 
                 if isLongStyle {
-                    Text("内容较长（\(charCount) 字），建议精简至 \(softWarnChars) 字内以保持极速上屏")
+                    Text("内容较长（\(charCount) 字），建议精简至 \(softWarnChars) 字内")
                         .font(.system(size: 11.5))
                         .foregroundStyle(TZTheme.amber)
+                }
+
+                HStack(spacing: 8) {
+                    if hasUnsavedDraftChanges {
+                        Text("修改尚未确认")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(TZTheme.amber)
+                    }
+
+                    Spacer()
+
+                    Button("取消") {
+                        draftStylePrompt = appState.llmConfig.customStylePrompt
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            isEditingCustomStyle = false
+                        }
+                    }
+                    .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
+
+                    Button("确认") {
+                        let normalizedEmpty = draftStylePrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        appState.llmConfig.customStylePrompt = draftStylePrompt
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            isEditingCustomStyle = false
+                        }
+                        appState.statusBanner = normalizedEmpty ? "已关闭我的整理风格" : "已保存我的整理风格"
+                    }
+                    .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
                 }
             }
             .padding(13)
@@ -330,6 +459,12 @@ struct StyleView: View {
                 .foregroundStyle(TZTheme.inkMuted)
         } content: {
             VStack(alignment: .leading, spacing: 10) {
+                if isEditingCustomStyle && hasUnsavedDraftChanges {
+                    Text("上方修改点击「确认」后才会在测试与日常听写中生效")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(TZTheme.amber)
+                }
+
                 TZMultilineTextEditor(
                     text: $appState.stylePreviewInput,
                     placeholder: "输入或点下方「开口说」，测试当前最终效果…",
@@ -491,7 +626,7 @@ struct StyleView: View {
                             }
 
                             previewResultCard(
-                                title: "个人风格",
+                                title: "我的风格",
                                 text: previewOutput,
                                 highlighted: true,
                                 copied: copiedPreview
@@ -607,7 +742,7 @@ struct StyleView: View {
                     TZHairline()
                     builtInSheetRow("联动个人词库", detail: "自动结合词库中的人名、项目名与术语直接纠正同音词")
                     TZHairline()
-                    builtInSheetRow("个人风格优先", detail: "在不违背底线的前提下，个人习惯优先于系统默认排版")
+                    builtInSheetRow("我的风格优先", detail: "在不违背底线的前提下，个人整理风格优先于系统默认排版")
                 }
                 .padding(14)
                 .tzElevatedCard(cornerRadius: 12)

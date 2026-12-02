@@ -76,7 +76,7 @@ public struct MainDashboardView: View {
                 .padding(.bottom, 14)
         }
         .padding(.horizontal, 12)
-        .frame(width: 204)
+        .frame(width: 232)
         .background(
             GeometryReader { geo in
                 ZStack {
@@ -110,7 +110,7 @@ public struct MainDashboardView: View {
                 appState.selectedTab = tab
             }
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Image(systemName: isSelected ? tab.activeIcon : tab.icon)
                     .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkSecondary)
@@ -121,7 +121,7 @@ public struct MainDashboardView: View {
                     .foregroundStyle(isSelected ? TZTheme.inkPrimary : TZTheme.inkSecondary)
                     .lineLimit(1)
 
-                Spacer()
+                Spacer(minLength: 4)
 
                 if tab == .dictionary && !lexiconStore.entries.isEmpty {
                     Text("\(lexiconStore.entries.count)")
@@ -151,8 +151,8 @@ public struct MainDashboardView: View {
                         .clipShape(Capsule())
                 }
             }
-            .padding(.leading, 14)
-            .padding(.trailing, 11)
+            .padding(.leading, 12)
+            .padding(.trailing, 9)
             .padding(.vertical, 9.5)
             .background(
                 ZStack {

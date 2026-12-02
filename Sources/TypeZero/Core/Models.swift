@@ -4,8 +4,8 @@ public enum SidebarTab: String, CaseIterable, Identifiable, Sendable {
     case home = "主页"
     case history = "历史"
     case dictionary = "词库"
-    case style = "风格"
-    case engines = "语音与引擎"
+    case style = "整理深度"
+    case engines = "语音/文字引擎"
     case pet = "桌面搭子"
     case settings = "设置"
 

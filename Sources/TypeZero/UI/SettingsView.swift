@@ -510,7 +510,7 @@ struct SettingsView: View {
                         TZHairline()
 
                         HStack(spacing: 8) {
-                            Button("管理语音与引擎") {
+                            Button("管理语音/文字引擎") {
                                 withAnimation(.easeOut(duration: 0.14)) {
                                     appState.selectedTab = .engines
                                 }
