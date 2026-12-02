@@ -1830,17 +1830,15 @@ public enum SelfTestSuite {
             win.orderOut(nil)
         }
 
-        renderWindow(MainDashboardView(appState: state), width: 980, height: 680, name: "style_v3_collapsed")
+        renderWindow(MainDashboardView(appState: state), width: 980, height: 680, name: "style_v4_collapsed")
 
         let expandedShell = StyleCompareQAHostView(
             appState: state,
-            expandedCustomStyle: true,
-            defaultOutput: "",
-            personalOutput: ""
+            expandedCustomStyle: true
         )
-        renderWindow(expandedShell, width: 980, height: 740, name: "style_v3_expanded")
+        renderWindow(expandedShell, width: 980, height: 740, name: "style_v4_expanded")
 
-        print("Dumped style QA PNGs to \(outDir)/style_v3_collapsed.png and \(outDir)/style_v3_expanded.png")
+        print("Dumped style QA PNGs to \(outDir)/style_v4_collapsed.png and \(outDir)/style_v4_expanded.png (stylePreviewInputEmpty=\(state.stylePreviewInput.isEmpty))")
         return 0
     }
 
@@ -2233,12 +2231,9 @@ public enum SelfTestSuite {
 private struct StyleCompareQAHostView: View {
     @ObservedObject var appState: AppState
     let expandedCustomStyle: Bool
-    let defaultOutput: String
-    let personalOutput: String
 
     var body: some View {
-        let hasCompare = !personalOutput.isEmpty && !defaultOutput.isEmpty
-        return HStack(spacing: 0) {
+        HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 11) {
                     TZBrandEmblemView(size: 40)
@@ -2325,10 +2320,7 @@ private struct StyleCompareQAHostView: View {
             ScrollView {
                 StyleView(
                     appState: appState,
-                    initialExpandedCustomStyle: expandedCustomStyle,
-                    initialPreviewOutput: personalOutput,
-                    initialDefaultBaselineOutput: defaultOutput,
-                    initialCompareMode: hasCompare
+                    initialExpandedCustomStyle: expandedCustomStyle
                 )
                 .padding(.horizontal, 28)
                 .padding(.top, 28)
