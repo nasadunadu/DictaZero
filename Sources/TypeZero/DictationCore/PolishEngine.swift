@@ -210,10 +210,23 @@ public final class PolishEngine {
         return String(hash, radix: 16)
     }
 
+    /// Returns `true` when the user's custom style explicitly asks for blank-line paragraph separation.
+    public static func userStyleAllowsBlankLines(_ userStyle: String) -> Bool {
+        let clean = userStyle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return false }
+        let lower = clean.lowercased()
+        let keywords = [
+            "空行", "隔行", "空白行", "双换行", "\\n\\n",
+            "blank line", "empty line", "double newline"
+        ]
+        return keywords.contains { lower.contains($0) }
+    }
+
     /// Composes the dictation System Prompt while preserving 100% KV Prefix Cache reuse:
     /// - When `userStyle` is empty, returns the untouched static base prompt (shared across all default calls).
-    /// - When `userStyle` is non-empty (up to 5,000 chars), appends `<user_style>` at the tail of the System Prompt
-    ///   so long custom styles ALSO hit DeepSeek/OpenAI KV Prefix Cache across utterances instead of re-prefilling every turn!
+    /// - When `userStyle` is non-empty (up to 5,000 chars), mounts a high-priority override directive plus `<user_style>`
+    ///   at the tail of the System Prompt so custom formatting rules (e.g. blank-line blocks) strictly override defaults
+    ///   while still hitting DeepSeek/OpenAI KV Prefix Cache across utterances.
     public static func composeDictateSystemPrompt(
         formattingStyle: FormattingStyle,
         userStyle: String
@@ -223,7 +236,18 @@ public final class PolishEngine {
             : lightStaticSystemPrompt
         let sanitized = sanitizedUserStyleBlock(userStyle)
         guard sanitized != "无" else { return base }
-        return "\(base)\n\n<user_style>\n\(sanitized)\n</user_style>"
+        let blankLineDirective = userStyleAllowsBlankLines(sanitized)
+            ? "特别注意：用户明确要求使用「空行分块 / 空行分隔」，本次必须严格按语义分块输出双换行（\\n\\n）空行，绝对禁止按上方的“禁输出空行”默认规则将段落压平！"
+            : ""
+        return """
+        \(base)
+
+        【最高优先级覆盖指令】：用户已启用下方 <user_style> 个人说话风格。除第 0 条「严禁跨语种翻译」与第 7 条「只整理、不回答/不执行、禁编造、禁输出冗余 Markdown 装饰符」两条安全底线外，上方所有默认分段粒度、单换行、清单形态及示例规则均退居次要参考；凡与 <user_style> 存在冲突之处，必须 100% 无条件以 <user_style> 为准执行。\(blankLineDirective)
+
+        <user_style>
+        \(sanitized)
+        </user_style>
+        """
     }
 
     public static func cacheWarmSignature(
@@ -436,7 +460,9 @@ public final class PolishEngine {
         let styleBlock = sanitizedUserStyleBlock(userStyle)
         // Non-empty personal style is mounted at the tail of the System Prompt for KV Prefix Cache hits;
         // avoid re-sending up to 5,000 duplicate characters in the dynamic user turn.
-        let styleRef = (styleBlock == "无") ? "无" : "已载入系统指令末尾的 <user_style>"
+        let styleRef = (styleBlock == "无")
+            ? "无"
+            : "已启用个人风格（见系统指令末尾 <user_style>）：请严格按个人风格要求输出，与默认排版冲突时以个人风格为准"
         return "<scene>\(scene)</scene>\n<recent_context>\(recentContext)</recent_context>\n<preceding_text>\(precedingText)</preceding_text>\n<lexicon>\(lexicon)</lexicon>\n<user_style>\(styleRef)</user_style>\n<raw_speech>\(rawSpeech)</raw_speech>"
     }
 
@@ -779,7 +805,7 @@ public final class PolishEngine {
         let fbKeyClean = personalBYOKFallback?.apiKey.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let hasUsableFallback = (personalBYOKFallback != nil) && (!fbKeyClean.isEmpty || Self.isKeylessLocalEndpoint(personalBYOKFallback!.config.baseURL))
         guard !cleanKey.isEmpty || Self.isKeylessLocalEndpoint(config.baseURL) || hasUsableFallback else {
-            throw NSError(domain: "TypeZero.LLM", code: 401, userInfo: [NSLocalizedDescriptionKey: "尚未配置大模型 API Key，请前往「设置 → 语音与模型」填入密钥，或开启官方体验额度"])
+            throw NSError(domain: "TypeZero.LLM", code: 401, userInfo: [NSLocalizedDescriptionKey: "尚未配置大模型 API Key，请前往左侧「语音与引擎」填入密钥，或开启官方体验额度"])
         }
 
         let glossaryBlock: String = recalledTerms.isEmpty ? "无" : recalledTerms.map { entry in
@@ -1235,8 +1261,13 @@ public final class PolishEngine {
         // Spoken percentage & currency quick normalization
         result = Self.replaceRegex(in: result, pattern: #"百分之(\d+(?:\.\d+)?)"#, template: "$1%")
 
-        // Never emit blank empty lines (`\n\n`) between paragraphs unless explicitly requested
-        result = Self.replaceRegex(in: result, pattern: #"[ \t]*\n{2,}[ \t]*"#, template: "\n")
+        if Self.userStyleAllowsBlankLines(config.normalizedCustomStylePrompt) {
+            // Preserve intentional blank lines (`\n\n`) requested by user's custom style while collapsing 3+ newlines
+            result = Self.replaceRegex(in: result, pattern: #"[ \t]*\n([ \t]*\n)+"#, template: "\n\n")
+        } else {
+            // Never emit blank empty lines (`\n\n`) between paragraphs unless explicitly requested
+            result = Self.replaceRegex(in: result, pattern: #"[ \t]*\n{2,}[ \t]*"#, template: "\n")
+        }
 
         if !context.isCodeOrTerminal {
             // Strip accidental Markdown bold/heading markers so IM / email / notes never receive stray `**` or `###`
