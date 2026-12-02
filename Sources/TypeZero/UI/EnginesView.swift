@@ -50,7 +50,7 @@ struct EnginesView: View {
 
             // Master Mode Selector: TypeZero Self-Developed Cloud Engine vs Custom BYOK / Offline
             TZGroupedSection(title: "运行模式") {
-                Text(appState.isOfficialCloudTrialActive ? "当前：超级 VIP（自研大模型）" : "当前：自定义引擎")
+                Text(appState.isOfficialCloudTrialActive ? "当前：超级 VIP（语音和文字整理自研大模型）" : "当前：自定义引擎（语音识别/文字整理）")
                     .font(TZFont.mono(11))
                     .foregroundStyle(TZTheme.inkMuted)
             } content: {
@@ -58,15 +58,15 @@ struct EnginesView: View {
                     HStack(spacing: 10) {
                         engineModeCard(
                             mode: .official,
-                            title: "超级 VIP · 自研大模型",
-                            subtitle: "注册免费送 1 个月 · 语音识别 + 文字整理一体化",
+                            title: "超级 VIP · 语音和文字整理自研大模型",
+                            subtitle: "注册免费送 1 个月 · 免配置开箱即用",
                             icon: "crown.fill",
                             isActive: appState.isOfficialCloudTrialActive,
                             gradient: [Color(red: 0.44, green: 0.36, blue: 1.0), Color(red: 0.06, green: 0.72, blue: 0.64)]
                         )
                         engineModeCard(
                             mode: .custom,
-                            title: "自定义引擎（BYOK / 离线）",
+                            title: "自定义引擎（语音识别/文字整理）",
                             subtitle: "自选语音与文字引擎 · 绑定个人 Key 或纯离线",
                             icon: "key.fill",
                             isActive: !appState.isOfficialCloudTrialActive,
@@ -361,6 +361,8 @@ struct EnginesView: View {
                     Text(title)
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(TZTheme.inkPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.88)
                     Text(subtitle)
                         .font(.system(size: 11.5))
                         .foregroundStyle(TZTheme.inkMuted)
