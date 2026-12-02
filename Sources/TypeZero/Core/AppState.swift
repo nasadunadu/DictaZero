@@ -69,7 +69,7 @@ public final class AppState: ObservableObject {
     @Published public var senseVoiceFullFP32: Bool = false
     @Published public var statusBanner: String = ""
     @Published public var sandboxText: String = ""
-    @Published public var stylePreviewInput: String = "嗯那个帮我同步一下两件事第一周三下午两点开会不对周三我不在改周四下午三点吧顺便把会议室订好第二新版的风格页今天晚上前测完就能发"
+    @Published public var stylePreviewInput: String = ""
     @Published public var stylePreviewAutoRunTick: Int = 0
     @Published public var isRecordingStylePreviewVoice: Bool = false
     @Published public var isBenchmarkingLLM: Bool = false

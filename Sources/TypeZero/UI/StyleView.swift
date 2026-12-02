@@ -10,62 +10,22 @@ struct StyleView: View {
     @State private var isEditingCustomStyle: Bool
     @State private var draftStylePrompt: String
     @State private var showBuiltInRules: Bool = false
-    @State private var previewScene: AppToneProfile = .instantMessaging
-    @State private var isTestingStyle: Bool = false
-    @State private var previewOutput: String
-    @State private var defaultBaselineOutput: String
-    @State private var isCompareMode: Bool
-    @State private var previewError: String = ""
     @State private var copiedPreview: Bool = false
-    @State private var copiedDefault: Bool = false
+    @State private var isTestBoxFocused: Bool = false
 
     init(
         appState: AppState,
-        initialExpandedCustomStyle: Bool = false,
-        initialPreviewOutput: String = "",
-        initialDefaultBaselineOutput: String = "",
-        initialCompareMode: Bool = false
+        initialExpandedCustomStyle: Bool = false
     ) {
         self.appState = appState
         self._isEditingCustomStyle = State(initialValue: initialExpandedCustomStyle)
         self._draftStylePrompt = State(initialValue: appState.llmConfig.customStylePrompt)
-        self._previewOutput = State(initialValue: initialPreviewOutput)
-        self._defaultBaselineOutput = State(initialValue: initialDefaultBaselineOutput)
-        self._isCompareMode = State(initialValue: initialCompareMode)
     }
 
     private struct StyleQuickPreset: Identifiable {
         let id: String
         let title: String
         let prompt: String
-    }
-
-    private struct StyleSamplePreset: Identifiable {
-        let id: String
-        let title: String
-        let scene: AppToneProfile
-        let rawSpeech: String
-
-        static let meeting = StyleSamplePreset(
-            id: "meeting",
-            title: "会议改期",
-            scene: .instantMessaging,
-            rawSpeech: "嗯那个帮我同步一下两件事第一周三下午两点开会不对周三我不在改周四下午三点吧顺便把会议室订好第二新版的风格页今天晚上前测完就能发"
-        )
-        static let casual = StyleSamplePreset(
-            id: "casual",
-            title: "日常吐槽",
-            scene: .instantMessaging,
-            rawSpeech: "我觉得现在这个流程其实有点绕就是说每次改完设置还要切去别的软件试一下才能知道效果不太直观能不能就在页面里直接点一下看结果呀"
-        )
-        static let techMixed = StyleSamplePreset(
-            id: "techMixed",
-            title: "中英技术",
-            scene: .aiPromptAndNotes,
-            rawSpeech: "我们把 DeepSeek 的 system prompt 保持静态这样可以命中 KV cache 然后用户的 custom style 放到 user message 里面延迟基本不增加"
-        )
-
-        static let all: [StyleSamplePreset] = [meeting, casual, techMixed]
     }
 
     private static let quickPresets: [StyleQuickPreset] = [
@@ -129,11 +89,6 @@ struct StyleView: View {
             if !isEditingCustomStyle {
                 draftStylePrompt = newValue
             }
-        }
-        .onChange(of: appState.stylePreviewAutoRunTick) { _, _ in
-            let trimmed = appState.stylePreviewInput.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return }
-            runPreview(compareWithDefault: hasCustomStyle && appState.llmConfig.formattingStyle != .verbatimLocal)
         }
     }
 
@@ -447,16 +402,43 @@ struct StyleView: View {
         }
     }
 
-    // MARK: - Block 3: 效果测试 (At Very Bottom)
+    // MARK: - Block 3: 效果测试 (Empty Live Dictation Box at Bottom)
 
     private var effectTestSection: some View {
-        let trimmedInput = appState.stylePreviewInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isRecordingPreview = appState.isRecordingStylePreviewVoice
+        let isDictationActive: Bool = {
+            switch appState.phase {
+            case .listening, .polishing:
+                return true
+            default:
+                return false
+            }
+        }()
 
         return TZGroupedSection(title: "效果测试") {
-            Text(testPipelineText)
-                .font(.system(size: 11.5))
-                .foregroundStyle(TZTheme.inkMuted)
+            HStack(spacing: 10) {
+                Text(testPipelineText)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(TZTheme.inkMuted)
+
+                if !appState.stylePreviewInput.isEmpty {
+                    Button {
+                        copyText(appState.stylePreviewInput, flag: $copiedPreview)
+                    } label: {
+                        Text(copiedPreview ? "已复制" : "复制")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(copiedPreview ? TZTheme.emerald : TZTheme.inkSecondary)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button("清空") {
+                        appState.stylePreviewInput = ""
+                        copiedPreview = false
+                    }
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(TZTheme.inkMuted)
+                    .buttonStyle(.plain)
+                }
+            }
         } content: {
             VStack(alignment: .leading, spacing: 10) {
                 if isEditingCustomStyle && hasUnsavedDraftChanges {
@@ -467,234 +449,28 @@ struct StyleView: View {
 
                 TZMultilineTextEditor(
                     text: $appState.stylePreviewInput,
-                    placeholder: "输入或点下方「开口说」，测试当前最终效果…",
-                    fontSize: 12.5,
-                    lineSpacing: 3.5,
-                    textInset: NSSize(width: 6, height: 8),
-                    role: .stylePreviewRawInput
+                    placeholder: "点击此处，按 \(appState.activeTriggerCompactLabel) 说话即可测试当前整理效果…",
+                    fontSize: 13,
+                    lineSpacing: 4,
+                    textInset: NSSize(width: 7, height: 9),
+                    role: .standard,
+                    onFocusChange: { isTestBoxFocused = $0 }
                 )
-                .frame(height: 62)
+                .frame(height: 128)
                 .background(TZTheme.recessedWell)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(isRecordingPreview ? TZTheme.crimson.opacity(0.65) : TZTheme.hairline, lineWidth: isRecordingPreview ? 1.4 : 1)
+                        .strokeBorder(
+                            isTestBoxFocused
+                                ? TZTheme.accent.opacity(isDictationActive ? 0.75 : 0.42)
+                                : TZTheme.hairline,
+                            lineWidth: isTestBoxFocused ? (isDictationActive ? 1.4 : 1.1) : 1
+                        )
                 )
-
-                if isRecordingPreview {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(TZTheme.crimson)
-                            .frame(width: 6.5, height: 6.5)
-                        Text("正在聆听…说完点「停止」或再按一次触发键")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(TZTheme.crimson)
-                    }
-                }
-
-                HStack(spacing: 8) {
-                    Button {
-                        appState.toggleStylePreviewVoiceCapture()
-                    } label: {
-                        HStack(spacing: 4.5) {
-                            Image(systemName: isRecordingPreview ? "stop.fill" : "mic.fill")
-                                .font(.system(size: 10.5, weight: .bold))
-                            Text(isRecordingPreview ? "停止" : "开口说")
-                        }
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(isRecordingPreview ? Color.white : TZTheme.accent)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(isRecordingPreview ? TZTheme.crimson : TZTheme.accentSoft)
-                        .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-
-                    Menu {
-                        ForEach(StyleSamplePreset.all) { sample in
-                            Button(sample.title) {
-                                appState.stylePreviewInput = sample.rawSpeech
-                                previewScene = sample.scene
-                            }
-                        }
-                        if let latest = appState.history.first {
-                            Divider()
-                            Button("最近一条听写") {
-                                appState.stylePreviewInput = latest.rawTranscript
-                            }
-                        }
-                    } label: {
-                        Text("示例")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(TZTheme.inkSecondary)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4.5)
-                    .background(TZTheme.recessedWell)
-                    .clipShape(Capsule())
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(TZTheme.hairline, lineWidth: 0.85)
-                    )
-
-                    Menu {
-                        Button("即时聊天") { previewScene = .instantMessaging }
-                        Button("邮件文档") { previewScene = .emailAndFormalDoc }
-                        Button("笔记提问") { previewScene = .aiPromptAndNotes }
-                        Button("代码终端") { previewScene = .shellTerminal }
-                    } label: {
-                        Text(sceneTitle(previewScene))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(TZTheme.inkSecondary)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4.5)
-                    .background(TZTheme.recessedWell)
-                    .clipShape(Capsule())
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(TZTheme.hairline, lineWidth: 0.85)
-                    )
-
-                    if !appState.stylePreviewInput.isEmpty {
-                        Button("清空") {
-                            appState.stylePreviewInput = ""
-                        }
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(TZTheme.inkMuted)
-                        .buttonStyle(.plain)
-                    }
-
-                    Spacer()
-
-                    if hasCustomStyle && appState.llmConfig.formattingStyle != .verbatimLocal {
-                        Button("对比默认") {
-                            runPreview(compareWithDefault: true)
-                        }
-                        .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
-                        .disabled(isTestingStyle || isRecordingPreview || trimmedInput.isEmpty)
-                    }
-
-                    Button {
-                        runPreview(compareWithDefault: false)
-                    } label: {
-                        HStack(spacing: 5) {
-                            if isTestingStyle {
-                                ProgressView()
-                                    .controlSize(.small)
-                                    .tint(.white)
-                            } else {
-                                Image(systemName: "sparkles")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                            }
-                            Text(isTestingStyle ? "测试中…" : "测试")
-                        }
-                    }
-                    .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
-                    .disabled(isTestingStyle || isRecordingPreview || trimmedInput.isEmpty)
-                }
-
-                if !previewError.isEmpty {
-                    HStack(spacing: 8) {
-                        TZInlineFeedbackBanner(message: previewError, isWarning: true)
-                        if previewError.contains("API Key") {
-                            Button("去配置") {
-                                appState.enginePanelTargetMode = .custom
-                                withAnimation(.easeOut(duration: 0.14)) {
-                                    appState.selectedTab = .engines
-                                }
-                            }
-                            .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
-                        }
-                    }
-                }
-
-                if !previewOutput.isEmpty {
-                    if isCompareMode && !defaultBaselineOutput.isEmpty {
-                        HStack(alignment: .top, spacing: 10) {
-                            previewResultCard(
-                                title: "默认效果",
-                                text: defaultBaselineOutput,
-                                highlighted: false,
-                                copied: copiedDefault
-                            ) {
-                                copyText(defaultBaselineOutput, flag: $copiedDefault)
-                            }
-
-                            previewResultCard(
-                                title: "我的风格",
-                                text: previewOutput,
-                                highlighted: true,
-                                copied: copiedPreview
-                            ) {
-                                copyText(previewOutput, flag: $copiedPreview)
-                            }
-                        }
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 2)
-                    } else {
-                        previewResultCard(
-                            title: "效果预览",
-                            text: previewOutput,
-                            highlighted: hasCustomStyle,
-                            copied: copiedPreview
-                        ) {
-                            copyText(previewOutput, flag: $copiedPreview)
-                        }
-                        .padding(.top, 2)
-                    }
-                }
             }
             .padding(13)
         }
-    }
-
-    // MARK: - Result Card
-
-    private func previewResultCard(
-        title: String,
-        text: String,
-        highlighted: Bool,
-        copied: Bool,
-        onCopy: @escaping () -> Void
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(highlighted ? TZTheme.accent : TZTheme.inkSecondary)
-
-                Spacer()
-
-                Button(action: onCopy) {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(copied ? TZTheme.emerald : TZTheme.inkMuted)
-                        .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-
-            Text(text)
-                .font(.system(size: 13))
-                .lineSpacing(4.5)
-                .foregroundStyle(TZTheme.inkPrimary)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .padding(12)
-                .background(TZTheme.cardElevated)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(highlighted ? TZTheme.accent.opacity(0.32) : TZTheme.hairline, lineWidth: 1)
-                )
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     // MARK: - Built-In Rules Sheet
@@ -765,20 +541,7 @@ struct StyleView: View {
         }
     }
 
-    // MARK: - Actions & Helpers
-
-    private func sceneTitle(_ scene: AppToneProfile) -> String {
-        switch scene {
-        case .instantMessaging:
-            return "即时聊天"
-        case .emailAndFormalDoc:
-            return "邮件文档"
-        case .aiPromptAndNotes:
-            return "笔记提问"
-        case .shellTerminal:
-            return "代码终端"
-        }
-    }
+    // MARK: - Helpers
 
     private func copyText(_ value: String, flag: Binding<Bool>) {
         NSPasteboard.general.clearContents()
@@ -786,63 +549,6 @@ struct StyleView: View {
         flag.wrappedValue = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
             flag.wrappedValue = false
-        }
-    }
-
-    private func runPreview(compareWithDefault: Bool) {
-        let trimmed = appState.stylePreviewInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isTestingStyle else { return }
-        isTestingStyle = true
-        previewError = ""
-        copiedPreview = false
-        copiedDefault = false
-        let runAB = compareWithDefault && hasCustomStyle && appState.llmConfig.formattingStyle != .verbatimLocal
-
-        Task {
-            do {
-                if runAB {
-                    async let customTask = appState.runStylePreview(
-                        sampleText: trimmed,
-                        toneProfile: previewScene,
-                        ignoreCustomStyle: false
-                    )
-                    async let baselineTask = appState.runStylePreview(
-                        sampleText: trimmed,
-                        toneProfile: previewScene,
-                        ignoreCustomStyle: true
-                    )
-                    let customRes = try await customTask
-                    let baselineRes = try? await baselineTask
-                    await MainActor.run {
-                        previewOutput = customRes.output
-                        if let baselineRes {
-                            defaultBaselineOutput = baselineRes.output
-                            isCompareMode = true
-                        } else {
-                            defaultBaselineOutput = ""
-                            isCompareMode = false
-                        }
-                        isTestingStyle = false
-                    }
-                } else {
-                    let res = try await appState.runStylePreview(
-                        sampleText: trimmed,
-                        toneProfile: previewScene,
-                        ignoreCustomStyle: false
-                    )
-                    await MainActor.run {
-                        defaultBaselineOutput = ""
-                        isCompareMode = false
-                        previewOutput = res.output
-                        isTestingStyle = false
-                    }
-                }
-            } catch {
-                await MainActor.run {
-                    previewError = error.localizedDescription
-                    isTestingStyle = false
-                }
-            }
         }
     }
 }

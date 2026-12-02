@@ -86,6 +86,7 @@ final class TZEditorScrollView: NSScrollView {
 /// suppressing placeholder display and attribute re-application during CJK IME composition (`hasMarkedText()`).
 final class TZIMESafeTextView: NSTextView {
     var editorRole: TZEditorRole = .standard
+    var onFocusChange: ((Bool) -> Void)?
     var placeholderStringText: String = "" {
         didSet {
             if oldValue != placeholderStringText {
@@ -162,6 +163,26 @@ final class TZIMESafeTextView: NSTextView {
         needsDisplay = true
     }
 
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted {
+            Task { @MainActor [weak self] in
+                self?.onFocusChange?(true)
+            }
+        }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned {
+            Task { @MainActor [weak self] in
+                self?.onFocusChange?(false)
+            }
+        }
+        return resigned
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard string.isEmpty,
@@ -206,6 +227,7 @@ struct TZMultilineTextEditor: NSViewRepresentable {
     var maxLength: Int? = nil
     var textInset: NSSize = NSSize(width: 6, height: 8)
     var role: TZEditorRole = .standard
+    var onFocusChange: ((Bool) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -254,6 +276,7 @@ struct TZMultilineTextEditor: NSViewRepresentable {
         textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
 
         textView.editorRole = role
+        textView.onFocusChange = onFocusChange
         textView.placeholderStringText = placeholder
         textView.placeholderTextColor = TZTheme.inkMutedNS
         textView.string = text
@@ -287,6 +310,7 @@ struct TZMultilineTextEditor: NSViewRepresentable {
         if textView.editorRole != role {
             textView.editorRole = role
         }
+        textView.onFocusChange = onFocusChange
         if textView.placeholderStringText != placeholder {
             textView.placeholderStringText = placeholder
         }
