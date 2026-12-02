@@ -582,21 +582,14 @@ private struct SmartCorpusImportSheet: View {
                 .buttonStyle(TZSecondaryButtonStyle(compact: true))
             }
 
-            ZStack(alignment: .topLeading) {
-                if rawCorpusInput.isEmpty {
-                    Text("粘贴会议纪要、PRD 文档或同事人名列表…")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(TZTheme.inkMuted)
-                        .padding(11)
-                        .allowsHitTesting(false)
-                }
-                TextEditor(text: $rawCorpusInput)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TZTheme.inkPrimary)
-                    .scrollContentBackground(.hidden)
-                    .padding(6)
-                    .frame(height: 130)
-            }
+            TZMultilineTextEditor(
+                text: $rawCorpusInput,
+                placeholder: "粘贴会议纪要、PRD 文档或同事人名列表…",
+                fontSize: 13,
+                lineSpacing: 3,
+                textInset: NSSize(width: 6, height: 9)
+            )
+            .frame(height: 130)
             .background(TZTheme.recessedWell)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(TZTheme.hairline, lineWidth: 1))

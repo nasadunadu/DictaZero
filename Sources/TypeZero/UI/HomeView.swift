@@ -348,22 +348,14 @@ struct HomeView: View {
                 }
             }
 
-            ZStack(alignment: .topLeading) {
-                if appState.sandboxText.isEmpty {
-                    Text("按快捷键说一段话试试，例如：「今天做三件事，第一优化界面，第二测速接口，第三发版……」")
-                        .font(.system(size: 13))
-                        .foregroundStyle(TZTheme.inkMuted)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .allowsHitTesting(false)
-                }
-                TextEditor(text: $appState.sandboxText)
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(TZTheme.inkPrimary)
-                    .scrollContentBackground(.hidden)
-                    .padding(7)
-                    .frame(minHeight: 74, maxHeight: 120)
-            }
+            TZMultilineTextEditor(
+                text: $appState.sandboxText,
+                placeholder: "按快捷键说一段话试试，例如：「今天做三件事，第一优化界面，第二测速接口，第三发版……」",
+                fontSize: 13.5,
+                lineSpacing: 3,
+                textInset: NSSize(width: 7, height: 9)
+            )
+            .frame(height: 92)
             .background(TZTheme.recessedWell)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
