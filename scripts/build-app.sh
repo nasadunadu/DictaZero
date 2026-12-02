@@ -18,7 +18,7 @@ for arg in "$@"; do
 done
 
 APP_NAME="TypeZero"
-VERSION="0.6.14"
+VERSION="0.6.15"
 # Use .noindex suffix so macOS Spotlight / Apps Launcher never indexes local build artifacts as duplicate apps
 BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/build.noindex}"
 APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
@@ -92,7 +92,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <key>CFBundleShortVersionString</key>
     <string>${VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>37</string>
+    <string>38</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
