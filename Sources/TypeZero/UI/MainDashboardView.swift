@@ -8,6 +8,7 @@ public struct MainDashboardView: View {
     @ObservedObject var lexiconStore: PersonalLexiconStore
     @ObservedObject var petController: PetCompanionController
     @Environment(\.colorScheme) private var systemScheme
+    @State private var isHoveringSidebarUpdate: Bool = false
 
     public init(appState: AppState) {
         self.appState = appState
@@ -218,6 +219,8 @@ public struct MainDashboardView: View {
         let isDark = (effectiveScheme == .dark)
 
         return VStack(spacing: 7) {
+            sidebarVersionUpdateRow(isDark: isDark)
+
             HStack(spacing: 6) {
                 HStack(spacing: 5) {
                     Circle()
@@ -286,27 +289,87 @@ public struct MainDashboardView: View {
                 }
                 .buttonStyle(TZAccentButtonStyle(compact: true, capsule: false))
             }
-
-            if let upd = appState.availableUpdate {
-                Button {
-                    Task { await appState.installAvailableUpdate() }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.down.circle.fill")
-                            .font(.system(size: 10.5))
-                        Text(appState.isInstallingUpdate ? "更新中…" : "升级 \(upd.tag)")
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .foregroundStyle(TZTheme.accent)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5.5)
-                    .background(TZTheme.accentSoft)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .disabled(appState.isInstallingUpdate)
-            }
         }
+    }
+
+    @ViewBuilder
+    private func sidebarVersionUpdateRow(isDark: Bool) -> some View {
+        let upd = appState.availableUpdate
+        let hasUpdate = (upd != nil)
+
+        Button {
+            if hasUpdate {
+                Task { await appState.installAvailableUpdate() }
+            } else {
+                Task { await appState.checkForUpdates(manual: true) }
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    Text("v\(appState.currentAppVersion)")
+                        .font(TZFont.mono(11, weight: .medium))
+                        .foregroundStyle(hasUpdate ? TZTheme.inkMuted : TZTheme.inkSecondary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    if let upd {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.down.circle.fill")
+                                .font(.system(size: 10.5))
+                            Text(appState.isInstallingUpdate ? "更新中…" : "升级 \(upd.tag)")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(TZTheme.accent)
+                        .lineLimit(1)
+                    } else {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 10, weight: .medium))
+                            Text(appState.isCheckingForUpdate ? "检查中…" : "检查更新")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundStyle(isHoveringSidebarUpdate ? TZTheme.accent : TZTheme.inkSecondary)
+                        .lineLimit(1)
+                    }
+                }
+
+                if appState.isInstallingUpdate {
+                    ProgressView(value: appState.updateDownloadProgress)
+                        .tint(TZTheme.accent)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6.5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.ultraThinMaterial)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(
+                        hasUpdate
+                            ? TZTheme.accentSoft.opacity(isDark ? 0.55 : 0.78)
+                            : (isDark
+                                ? Color.white.opacity(isHoveringSidebarUpdate ? 0.09 : 0.045)
+                                : Color.white.opacity(isHoveringSidebarUpdate ? 0.78 : 0.56))
+                    )
+                }
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(
+                        hasUpdate
+                            ? TZTheme.accent.opacity(0.35)
+                            : TZTheme.cardBorder.opacity(0.85),
+                        lineWidth: 0.9
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(hasUpdate ? appState.isInstallingUpdate : (appState.isCheckingForUpdate || appState.isInstallingUpdate))
+        .onHover { isHoveringSidebarUpdate = $0 }
+        .help(hasUpdate ? "点击立即下载并升级到最新版本" : "点击检查 TypeZero 新版本")
     }
 
     // MARK: Right Main Content Stage

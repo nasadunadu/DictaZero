@@ -15,11 +15,25 @@ struct StyleView: View {
 
     init(
         appState: AppState,
-        initialExpandedCustomStyle: Bool = false
+        initialExpandedCustomStyle: Bool? = nil
     ) {
         self.appState = appState
-        self._isEditingCustomStyle = State(initialValue: initialExpandedCustomStyle)
+        let defaultExpanded = Self.shouldDefaultExpandCustomStyle(appState.llmConfig.customStylePrompt)
+        self._isEditingCustomStyle = State(initialValue: initialExpandedCustomStyle ?? defaultExpanded)
         self._draftStylePrompt = State(initialValue: appState.llmConfig.customStylePrompt)
+    }
+
+    nonisolated static func shouldDefaultExpandCustomStyle(_ savedPrompt: String) -> Bool {
+        !savedPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    nonisolated static func hasPendingCustomStyleChanges(draft: String, saved: String) -> Bool {
+        let savedTrimmed = saved.trimmingCharacters(in: .whitespacesAndNewlines)
+        let draftTrimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if savedTrimmed.isEmpty && draftTrimmed.isEmpty {
+            return false
+        }
+        return draft != saved
     }
 
     private struct StyleQuickPreset: Identifiable {
@@ -60,7 +74,10 @@ struct StyleView: View {
     }
 
     private var hasUnsavedDraftChanges: Bool {
-        draftStylePrompt != appState.llmConfig.customStylePrompt
+        Self.hasPendingCustomStyleChanges(
+            draft: draftStylePrompt,
+            saved: appState.llmConfig.customStylePrompt
+        )
     }
 
     private var testPipelineText: String {
@@ -370,32 +387,47 @@ struct StyleView: View {
                         .foregroundStyle(TZTheme.amber)
                 }
 
+                let canCancel = hasUnsavedDraftChanges || !hasCustomStyle
                 HStack(spacing: 8) {
                     if hasUnsavedDraftChanges {
                         Text("修改尚未确认")
                             .font(.system(size: 11.5))
                             .foregroundStyle(TZTheme.amber)
+                    } else if hasCustomStyle {
+                        Text("已生效")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(TZTheme.inkMuted)
                     }
 
                     Spacer()
 
                     Button("取消") {
                         draftStylePrompt = appState.llmConfig.customStylePrompt
-                        withAnimation(.easeOut(duration: 0.16)) {
-                            isEditingCustomStyle = false
+                        if !hasCustomStyle {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                isEditingCustomStyle = false
+                            }
                         }
                     }
                     .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
+                    .disabled(!canCancel)
 
                     Button("确认") {
                         let normalizedEmpty = draftStylePrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        appState.llmConfig.customStylePrompt = draftStylePrompt
-                        withAnimation(.easeOut(duration: 0.16)) {
-                            isEditingCustomStyle = false
+                        let valueToSave = normalizedEmpty ? "" : draftStylePrompt
+                        draftStylePrompt = valueToSave
+                        appState.llmConfig.customStylePrompt = valueToSave
+                        if normalizedEmpty {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                isEditingCustomStyle = false
+                            }
+                            appState.statusBanner = "已关闭我的整理风格"
+                        } else {
+                            appState.statusBanner = "已保存我的整理风格"
                         }
-                        appState.statusBanner = normalizedEmpty ? "已关闭我的整理风格" : "已保存我的整理风格"
                     }
                     .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
+                    .disabled(!hasUnsavedDraftChanges)
                 }
             }
             .padding(13)
