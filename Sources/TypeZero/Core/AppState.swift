@@ -81,6 +81,7 @@ public final class AppState: ObservableObject {
     public var isRecordingShortcut: Bool { recordingShortcutTarget == .dictate }
     public var isRecordingTranslateShortcut: Bool { recordingShortcutTarget == .translate }
     @Published public var liveTranslationSourceDraft: String = ""
+    @Published public var liveTranslationSourceCorrected: Bool = false
     @Published public var availableInputDevices: [AudioInputDevice] = []
     @Published public var isMicTesting: Bool = false
     @Published public var micTestLevel: Float = 0.0
@@ -2101,6 +2102,7 @@ public final class AppState: ObservableObject {
             if case .listening = self.phase { return }
             if case .polishing = self.phase { return }
             self.liveTranslationSourceDraft = ""
+            self.liveTranslationSourceCorrected = false
             self.phase = .idle
         }
     }

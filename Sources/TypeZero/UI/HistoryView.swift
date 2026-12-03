@@ -147,7 +147,9 @@ struct HistoryView: View {
     private func historyRow(_ rec: DictationRecord) -> some View {
         let isHovered = (hoveredRecordID == rec.id)
         let isExpandedRaw = expandedRawIDs.contains(rec.id)
-        let hasDiff = rec.rawTranscript != rec.polishedText
+        let cleanCorrectedSource = rec.correctedSource?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasCorrectedSource = (rec.mode == .translate) && !cleanCorrectedSource.isEmpty
+        let hasDiff = rec.rawTranscript != rec.polishedText || hasCorrectedSource
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 12) {
@@ -198,15 +200,32 @@ struct HistoryView: View {
             }
 
             if isExpandedRaw && hasDiff {
-                HStack(alignment: .top, spacing: 8) {
-                    Text("声学原稿")
-                        .font(TZFont.mono(10, weight: .semibold))
-                        .foregroundStyle(TZTheme.inkMuted)
-                        .padding(.top, 1.5)
-                    Text(rec.rawTranscript)
-                        .font(.system(size: 12))
-                        .foregroundStyle(TZTheme.inkSecondary)
-                        .textSelection(.enabled)
+                VStack(alignment: .leading, spacing: 6) {
+                    if hasCorrectedSource {
+                        HStack(alignment: .top, spacing: 8) {
+                            Text("纠错原稿")
+                                .font(TZFont.mono(10, weight: .semibold))
+                                .foregroundStyle(TZTheme.emerald)
+                                .padding(.top, 1.5)
+                            Text(cleanCorrectedSource)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(TZTheme.inkPrimary)
+                                .textSelection(.enabled)
+                        }
+                    }
+
+                    if !hasCorrectedSource || rec.rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines) != cleanCorrectedSource {
+                        HStack(alignment: .top, spacing: 8) {
+                            Text("声学原稿")
+                                .font(TZFont.mono(10, weight: .semibold))
+                                .foregroundStyle(TZTheme.inkMuted)
+                                .padding(.top, 1.5)
+                            Text(rec.rawTranscript)
+                                .font(.system(size: 12))
+                                .foregroundStyle(TZTheme.inkSecondary)
+                                .textSelection(.enabled)
+                        }
+                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)

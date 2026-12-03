@@ -63,6 +63,7 @@ extension AppState {
         }
         isRecordingStylePreviewVoice = false
         liveTranslationSourceDraft = ""
+        liveTranslationSourceCorrected = false
         liveInputSession = nil
         petController.notifyDictationFinished()
         phase = .idle
@@ -160,6 +161,7 @@ extension AppState {
         hotkeyMonitor.syncRecordingState(true)
         lastOwnAppPetTypedText = ""
         liveTranslationSourceDraft = ""
+        liveTranslationSourceCorrected = false
         petController.notifyDictationStarted()
         if isTypingInsideOwnApp {
             ownAppRoute = resolveOwnAppDictationRoute(forceStylePreviewReplace: wantStylePreviewReplace)
@@ -325,6 +327,12 @@ extension AppState {
         let isStylePreviewRoute = isStylePreviewCaptureActive
         let isHomeSandboxRoute = isHomeSandboxRouteActive
 
+        @MainActor
+        final class SpecCorrectedSourceBox {
+            var byDraft: [String: String] = [:]
+        }
+        let specCorrectedBox = SpecCorrectedSourceBox()
+
         func makeSpeculativeTask(for candidateDraft: String) -> DualSlotSpeculativePolisher.LaunchResult {
             if isStylePreviewRoute {
                 return (nil, "", "skip-style-preview-raw")
@@ -376,7 +384,7 @@ extension AppState {
             let engine = polishEngine
             let task = Task<DualSlotSpeculativePolisher.Outcome, Never> {
                 let t0 = DispatchTime.now()
-                let (txt, ttft, fast) = await engine.polish(
+                let res = await engine.polishWithMetadata(
                     rawTranscript: clean,
                     mode: snapshotMode,
                     screenContext: snapshotContext,
@@ -389,10 +397,16 @@ extension AppState {
                     personalBYOKFallback: frozenPersonalFallback,
                     translationSource: snapshotSourceLang,
                     translationTarget: snapshotTargetLang,
+                    onCorrectedSource: nil,
                     onStreamChunk: nil
                 )
+                if snapshotMode == .translate, let corrected = res.correctedSource, !corrected.isEmpty {
+                    await MainActor.run {
+                        specCorrectedBox.byDraft[clean] = corrected
+                    }
+                }
                 let tot = Int((DispatchTime.now().uptimeNanoseconds - t0.uptimeNanoseconds) / 1_000_000)
-                return (txt, ttft, tot, fast)
+                return (res.text, res.latencyMs, tot, res.usedFastPath)
             }
             return (task, clean, "launched")
         }
@@ -489,11 +503,28 @@ extension AppState {
 
         if snapshotMode == .translate {
             liveTranslationSourceDraft = tailFixed
+            liveTranslationSourceCorrected = false
         }
         phase = .polishing(rawText: tailFixed, mode: snapshotMode)
 
+        let translateSourceCallback: (@MainActor (String, Bool) -> Void)?
+        if snapshotMode == .translate {
+            translateSourceCallback = { @MainActor [weak self] corrected, isComplete in
+                guard let self else { return }
+                let clean = corrected.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !clean.isEmpty else { return }
+                self.liveTranslationSourceDraft = clean
+                if isComplete {
+                    self.liveTranslationSourceCorrected = true
+                }
+            }
+        } else {
+            translateSourceCallback = nil
+        }
+
         var didStreamViaSSE = false
         let finalText: String
+        var resolvedCorrectedSource: String? = nil
         let polishMs: Int
         let llmTotalMs: Int
         let usedFastPath: Bool
@@ -508,12 +539,17 @@ extension AppState {
             let specRes = await matched.task.value
             if !specRes.text.isEmpty {
                 finalText = specRes.text
+                if snapshotMode == .translate, let specCorrected = specCorrectedBox.byDraft[matched.matchedDraft], !specCorrected.isEmpty {
+                    resolvedCorrectedSource = specCorrected
+                    liveTranslationSourceDraft = specCorrected
+                    liveTranslationSourceCorrected = true
+                }
                 polishMs = specRes.latencyMs
                 llmTotalMs = specRes.totalMs
                 usedFastPath = specRes.usedFastPath
                 specStatus = matched.slotName
             } else {
-                let fallbackRes = await polishEngine.polish(
+                let fallbackRes = await polishEngine.polishWithMetadata(
                     rawTranscript: rawText,
                     mode: activeMode,
                     screenContext: activeContext,
@@ -526,9 +562,15 @@ extension AppState {
                     personalBYOKFallback: frozenPersonalFallback,
                     translationSource: snapshotSourceLang,
                     translationTarget: snapshotTargetLang,
+                    onCorrectedSource: translateSourceCallback,
                     onStreamChunk: nil
                 )
                 finalText = fallbackRes.text
+                resolvedCorrectedSource = fallbackRes.correctedSource
+                if snapshotMode == .translate, let corrected = fallbackRes.correctedSource, !corrected.isEmpty {
+                    liveTranslationSourceDraft = corrected
+                    liveTranslationSourceCorrected = true
+                }
                 polishMs = fallbackRes.latencyMs
                 llmTotalMs = polishEngine.lastPolishTotalMs
                 usedFastPath = fallbackRes.usedFastPath
@@ -544,7 +586,7 @@ extension AppState {
                 && (liveInputSession?.prepareForSSEPolishStream() == true)
             var streamedOwnAppBuffer = ""
 
-            let freshRes = await polishEngine.polish(
+            let freshRes = await polishEngine.polishWithMetadata(
                 rawTranscript: rawText,
                 mode: activeMode,
                 screenContext: activeContext,
@@ -557,6 +599,7 @@ extension AppState {
                 personalBYOKFallback: frozenPersonalFallback,
                 translationSource: snapshotSourceLang,
                 translationTarget: snapshotTargetLang,
+                onCorrectedSource: translateSourceCallback,
                 onStreamChunk: { [weak self] chunk, isFirst in
                     guard let self else { return }
                     if self.isTypingInsideOwnApp && self.llmConfig.enableLiveInlineTyping && snapshotMode != .translate {
@@ -574,6 +617,11 @@ extension AppState {
                 }
             )
             finalText = freshRes.text
+            resolvedCorrectedSource = freshRes.correctedSource
+            if snapshotMode == .translate, let corrected = freshRes.correctedSource, !corrected.isEmpty {
+                liveTranslationSourceDraft = corrected
+                liveTranslationSourceCorrected = true
+            }
             polishMs = freshRes.latencyMs
             llmTotalMs = polishEngine.lastPolishTotalMs
             usedFastPath = freshRes.usedFastPath
@@ -647,6 +695,11 @@ extension AppState {
             }
         }
 
+        let finalTranslationSourceDraft: String = {
+            let cleanCorrected = resolvedCorrectedSource?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return cleanCorrected.isEmpty ? tailFixed : cleanCorrected
+        }()
+
         let record = DictationRecord(
             rawTranscript: rawText,
             polishedText: finalText,
@@ -657,7 +710,8 @@ extension AppState {
             matchedTerms: recalled.prefix(5).map(\.term),
             translationSummary: (snapshotMode == .translate)
                 ? "\(snapshotSourceLang.displayName) → \(snapshotTargetLang.displayName)"
-                : nil
+                : nil,
+            correctedSource: (snapshotMode == .translate) ? finalTranslationSourceDraft : nil
         )
         history.insert(record, at: 0)
         if history.count > 1000 {
@@ -676,9 +730,9 @@ extension AppState {
                 finalText: finalText,
                 latencyMs: polishMs,
                 mode: snapshotMode,
-                sourceDraft: (snapshotMode == .translate) ? tailFixed : ""
+                sourceDraft: (snapshotMode == .translate) ? finalTranslationSourceDraft : ""
             )
-            scheduleIdleReset(after: snapshotMode == .translate ? 2.8 : 0.35)
+            scheduleIdleReset(after: snapshotMode == .translate ? 3.8 : 0.35)
             if snapshotMode != .translate && llmConfig.enableAutoLearn {
                 scheduleAutoLearnObservation(
                     injectedText: finalText,

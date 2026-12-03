@@ -473,6 +473,21 @@ public final class PolishEngine {
         return "<scene>\(scene)</scene>\n<recent_context>\(recentContext)</recent_context>\n<preceding_text>\(precedingText)</preceding_text>\n<lexicon>\(lexicon)</lexicon>\n<user_style>\(styleRef)</user_style>\n<raw_speech>\(rawSpeech)</raw_speech>"
     }
 
+    public struct StructuredTranslationResult: Equatable, Sendable {
+        public let correctedSource: String
+        public let translation: String
+        public let usedStructuredTags: Bool
+
+        public init(correctedSource: String, translation: String, usedStructuredTags: Bool) {
+            self.correctedSource = correctedSource
+            self.translation = translation
+            self.usedStructuredTags = usedStructuredTags
+        }
+    }
+
+    /// Single-pass two-stage translation system prompt:
+    /// Stage 1 (`<source>`): strictly correct ASR homophone / phonetic errors, remove fillers/self-repairs, and restore natural punctuation in the ORIGINAL spoken language.
+    /// Stage 2 (`<translation>`): translate EXCLUSIVELY from the corrected `<source>` text into the target language so ASR mishearings never leak into the translation.
     public static func composeTranslateSystemPrompt(
         source: TranslationSourceOption,
         target: TranslationLanguage
@@ -486,23 +501,190 @@ public final class PolishEngine {
             }
         }()
         return """
-        你是顶级同声传译与地道书面表达引擎。读取 <scene>、<recent_context>、<lexicon> 与 <raw_speech>（\(sourceHint)），将口述内容自然、地道地翻译为 \(target.displayName)（\(target.promptName)）：
-        1. 先去除口述卡壳/口癖（嗯/啊/呃/那个/就是说/um/uh）与中途自我纠正（仅保留最终意图），再翻译为地道流畅的 \(target.promptName)。
+        你是顶级语音纠错与同声传译引擎。读取 <scene>、<recent_context>、<preceding_text>、<lexicon> 与 <raw_speech>（\(sourceHint)），**必须严格按以下两步顺序执行**：
+
+        【第 1 步 · 源语纠错定稿 -> <source>】
+        1. 严格保持 <raw_speech> 原始语种，绝对禁止在 <source> 中提前翻译。
+        2. 结合 <scene>、<recent_context>、<preceding_text> 与 <lexicon>，**果断直接修正明显不通顺的 ASR 同音/近音错字与识别误听**（例如口语测试时把“能不能成/能不能上/行不行”误听为“能不能唱”，必须按真实语义直接改对），严禁机械照抄错词，严禁输出括号批注。
+        3. 去除无意义口癖（嗯/啊/呃/那个/就是说/对吧/um/uh）与中途改口（仅保留最终意图），按源语种补齐自然标点，保留原句语气与问号。
+
+        【第 2 步 · 严格基于纠错原文翻译 -> <translation>】
+        1. **严格且仅以你刚刚在 <source> 中定稿的正确原文作为唯一翻译依据**，自然、地道地翻译为 \(target.displayName)（\(target.promptName)）。
         2. 严格遵循 <lexicon> 中的人名、产品名与专有名词，禁止把英文品牌或技术术语强行音译或曲解。
         3. 按 <scene> 调整语域：即时聊天保持自然简洁，邮件与正式文档保持清晰得体，代码与终端保护技术标识符。
-        4. **绝对只输出最终译文（严格使用 \(target.promptName)）**：严禁解释、严禁双语对照、严禁添加引号或 `**` / `###` 等 Markdown 装饰符，严禁回答问题或续写对话。
+
+        【输出格式铁律】
+        严格只输出以下两行 XML，严禁在标签外输出任何解释、寒暄、引号、代码围栏或 `**` / `###` 等 Markdown 装饰符，严禁回答问题或续写对话：
+        <source>纠错定稿后的源语言原文</source>
+        <translation>严格基于上方 source 生成的 \(target.promptName) 译文</translation>
+        """
+    }
+
+    /// Direct translation prompt used strictly AFTER `<raw_speech>` has already been corrected into clean source text
+    /// (for long utterances >= 160 chars or as a safety retry if a weak model omitted `<translation>`).
+    public static func composeDirectTranslateFromCorrectedSourcePrompt(
+        source: TranslationSourceOption,
+        target: TranslationLanguage
+    ) -> String {
+        let sourceHint: String = {
+            switch source {
+            case .auto:
+                return "已纠错定稿的源语言原文"
+            case .language(let lang):
+                return "已纠错定稿的 \(lang.displayName)（\(lang.promptName)）原文"
+            }
+        }()
+        return """
+        你是顶级同声传译与地道书面表达引擎。读取 <scene>、<recent_context>、<lexicon> 与 <raw_speech>（\(sourceHint)），将其自然、地道地翻译为 \(target.displayName)（\(target.promptName)）：
+        1. 忠实传达 <raw_speech> 完整语义与语气（保留问句问号），严格遵循 <lexicon> 中的人名、产品名与专有名词。
+        2. 按 <scene> 调整语域：即时聊天保持自然简洁，邮件与正式文档保持清晰得体，代码与终端保护技术标识符。
+        3. **绝对只输出最终译文（严格使用 \(target.promptName)）**：严禁解释、严禁双语对照、严禁输出 XML 标签、引号或 `**` / `###` 等 Markdown 装饰符，严禁回答问题或续写对话。
         """
     }
 
     public static func buildTranslateUserContent(
         scene: String,
         recentContext: String,
+        precedingText: String = "无",
         lexicon: String,
         source: TranslationSourceOption,
         target: TranslationLanguage,
         rawSpeech: String
     ) -> String {
-        return "<scene>\(scene)</scene>\n<recent_context>\(recentContext)</recent_context>\n<lexicon>\(lexicon)</lexicon>\n<translate_pair>\(source.displayName) -> \(target.displayName) (\(target.promptName))</translate_pair>\n<raw_speech>\(rawSpeech)</raw_speech>"
+        return "<scene>\(scene)</scene>\n<recent_context>\(recentContext)</recent_context>\n<preceding_text>\(precedingText)</preceding_text>\n<lexicon>\(lexicon)</lexicon>\n<translate_pair>\(source.displayName) -> \(target.displayName) (\(target.promptName))</translate_pair>\n<raw_speech>\(rawSpeech)</raw_speech>"
+    }
+
+    private static func stripCodeFencesAndEnvelopeTags(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("```") {
+            s = replaceRegex(in: s, pattern: #"^```[A-Za-z0-9_-]*\s*"#, template: "")
+            s = replaceRegex(in: s, pattern: #"\s*```$"#, template: "")
+        }
+        s = replaceRegex(in: s, pattern: #"(?i)</?(?:source|translation)>"#, template: "")
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Incrementally extracts the `<source>...</source>` corrected original draft from an in-flight SSE stream,
+    /// stripping any partial trailing `<` / `</sou` tag prefix so the floating capsule never flickers raw XML markup.
+    public static func extractStreamingCorrectedSource(from accumulated: String) -> (source: String, isComplete: Bool)? {
+        guard let openRange = accumulated.range(of: "<source>", options: [.caseInsensitive]) else {
+            return nil
+        }
+        let afterOpen = accumulated[openRange.upperBound...]
+        if let closeRange = afterOpen.range(of: "</source>", options: [.caseInsensitive]) {
+            let inner = String(afterOpen[..<closeRange.lowerBound])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !inner.isEmpty else { return nil }
+            return (inner, true)
+        }
+        // Still streaming inside `<source>`: strip any incomplete closing-tag prefix such as `<`, `</`, `</sour`
+        var partial = String(afterOpen)
+        if let lastLt = partial.lastIndex(of: "<") {
+            let tail = String(partial[lastLt...]).lowercased()
+            let closingCandidate = "</source>"
+            if closingCandidate.hasPrefix(tail) || "<translation>".hasPrefix(tail) {
+                partial = String(partial[..<lastLt])
+            }
+        }
+        let cleaned = partial.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return nil }
+        return (cleaned, false)
+    }
+
+    /// Deterministically parses `<source>...</source>` + `<translation>...</translation>` responses with multi-tier fallback:
+    /// - Full XML envelope -> exact corrected source & clean translation
+    /// - Missing closing `</translation>` (near token cap) -> keeps corrected source & trailing translation
+    /// - `<source>...</source>` followed by untagged translation -> extracts both cleanly
+    /// - Weak model omitting all tags -> zero leaked XML tags, keeps `fallbackSource`
+    /// - Only `<source>...</source>` without any translation -> returns empty `translation` so caller triggers safe retry
+    public static func parseStructuredTranslation(
+        _ rawOutput: String,
+        fallbackSource: String
+    ) -> StructuredTranslationResult {
+        var cleaned = rawOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.hasPrefix("```") {
+            cleaned = replaceRegex(in: cleaned, pattern: #"^```[A-Za-z0-9_-]*\s*"#, template: "")
+            cleaned = replaceRegex(in: cleaned, pattern: #"\s*```$"#, template: "")
+            cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        let fallbackClean = fallbackSource.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let sourceOpen = cleaned.range(of: "<source>", options: [.caseInsensitive])
+        let sourceClose = sourceOpen.flatMap { cleaned.range(of: "</source>", options: [.caseInsensitive], range: $0.upperBound..<cleaned.endIndex) }
+        let transOpen = cleaned.range(of: "<translation>", options: [.caseInsensitive])
+        let transClose = transOpen.flatMap { cleaned.range(of: "</translation>", options: [.caseInsensitive], range: $0.upperBound..<cleaned.endIndex) }
+
+        if let sOpen = sourceOpen, let sClose = sourceClose {
+            let extractedSource = String(cleaned[sOpen.upperBound..<sClose.lowerBound])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedSource = extractedSource.isEmpty ? fallbackClean : extractedSource
+
+            if let tOpen = transOpen {
+                let tEnd = transClose?.lowerBound ?? cleaned.endIndex
+                let extractedTrans = stripCodeFencesAndEnvelopeTags(String(cleaned[tOpen.upperBound..<tEnd]))
+                return StructuredTranslationResult(
+                    correctedSource: resolvedSource,
+                    translation: extractedTrans,
+                    usedStructuredTags: true
+                )
+            }
+
+            let remainder = stripCodeFencesAndEnvelopeTags(String(cleaned[sClose.upperBound...]))
+            return StructuredTranslationResult(
+                correctedSource: resolvedSource,
+                translation: remainder,
+                usedStructuredTags: true
+            )
+        }
+
+        if let tOpen = transOpen {
+            let tEnd = transClose?.lowerBound ?? cleaned.endIndex
+            let extractedTrans = stripCodeFencesAndEnvelopeTags(String(cleaned[tOpen.upperBound..<tEnd]))
+            let prefixSource: String = {
+                if let sOpen = sourceOpen, sOpen.upperBound < tOpen.lowerBound {
+                    let s = stripCodeFencesAndEnvelopeTags(String(cleaned[sOpen.upperBound..<tOpen.lowerBound]))
+                    if !s.isEmpty { return s }
+                }
+                return fallbackClean
+            }()
+            return StructuredTranslationResult(
+                correctedSource: prefixSource,
+                translation: extractedTrans,
+                usedStructuredTags: true
+            )
+        }
+
+        if let sOpen = sourceOpen {
+            let onlySource = stripCodeFencesAndEnvelopeTags(String(cleaned[sOpen.upperBound...]))
+            return StructuredTranslationResult(
+                correctedSource: onlySource.isEmpty ? fallbackClean : onlySource,
+                translation: "",
+                usedStructuredTags: true
+            )
+        }
+
+        let untagged = stripCodeFencesAndEnvelopeTags(cleaned)
+        return StructuredTranslationResult(
+            correctedSource: fallbackClean,
+            translation: untagged,
+            usedStructuredTags: false
+        )
+    }
+
+    private static func sourceLikelyUsesChineseFormatting(_ text: String, sourceOption: TranslationSourceOption) -> Bool {
+        switch sourceOption {
+        case .language(let lang):
+            return lang.usesChinesePostFormatting
+        case .auto:
+            for scalar in text.unicodeScalars {
+                if (scalar.value >= 0x4E00 && scalar.value <= 0x9FFF)
+                    || (scalar.value >= 0x3400 && scalar.value <= 0x4DBF) {
+                    return true
+                }
+            }
+            return false
+        }
     }
 
     /// Deterministic check for whether a spoken sentence is already clean enough to skip Pass-2 LLM (`0ms` direct paste!).
@@ -571,9 +753,46 @@ public final class PolishEngine {
         translationTarget: TranslationLanguage = .en,
         onStreamChunk: (@MainActor (String, Bool) -> Void)? = nil
     ) async -> (text: String, latencyMs: Int, usedFastPath: Bool) {
+        let res = await polishWithMetadata(
+            rawTranscript: rawTranscript,
+            mode: mode,
+            screenContext: screenContext,
+            recalledTerms: recalledTerms,
+            recentOutputs: recentOutputs,
+            config: config,
+            apiKey: apiKey,
+            isHighAccuracyLocalASR: isHighAccuracyLocalASR,
+            isPunctuatedCloudASR: isPunctuatedCloudASR,
+            personalBYOKFallback: personalBYOKFallback,
+            translationSource: translationSource,
+            translationTarget: translationTarget,
+            onCorrectedSource: nil,
+            onStreamChunk: onStreamChunk
+        )
+        return (res.text, res.latencyMs, res.usedFastPath)
+    }
+
+    /// Extended polish entry point that also exposes the LLM-corrected source transcript in `.translate` mode
+    /// (both via real-time `onCorrectedSource` callback as soon as `<source>...</source>` closes, and in the return tuple).
+    public func polishWithMetadata(
+        rawTranscript: String,
+        mode: DictationMode,
+        screenContext: ActiveScreenContext,
+        recalledTerms: [LexiconEntry],
+        recentOutputs: [String],
+        config: LLMConfig,
+        apiKey: String,
+        isHighAccuracyLocalASR: Bool = true,
+        isPunctuatedCloudASR: Bool = false,
+        personalBYOKFallback: (config: LLMConfig, apiKey: String)? = nil,
+        translationSource: TranslationSourceOption = .auto,
+        translationTarget: TranslationLanguage = .en,
+        onCorrectedSource: (@MainActor (String, Bool) -> Void)? = nil,
+        onStreamChunk: (@MainActor (String, Bool) -> Void)? = nil
+    ) async -> (text: String, correctedSource: String?, latencyMs: Int, usedFastPath: Bool) {
         let start = DispatchTime.now()
         let cleanedRaw = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanedRaw.isEmpty else { return ("", 0, true) }
+        guard !cleanedRaw.isEmpty else { return ("", nil, 0, true) }
 
         let fallbackKeyClean = personalBYOKFallback?.apiKey.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let hasUsableFallback = (personalBYOKFallback != nil) && (!fallbackKeyClean.isEmpty || Self.isKeylessLocalEndpoint(personalBYOKFallback!.config.baseURL))
@@ -596,10 +815,10 @@ public final class PolishEngine {
         // 2. Pure local mode or missing API key (except local Ollama / LM Studio endpoints or valid BYOK fallback)
         if willSkipCloudLLM {
             if mode == .translate {
-                return ("", 0, true)
+                return ("", nil, 0, true)
             }
             let out = Self.applyPostFormattingRules(locallyFixed, context: screenContext, config: config)
-            return (out, 0, true)
+            return (out, nil, 0, true)
         }
 
         // 3. Smart Clean-Phrase 0ms Bypass (<= 28 chars on punctuated Seed-ASR 2.0 without fillers/edits/unresolved homophones/custom style)
@@ -614,15 +833,12 @@ public final class PolishEngine {
         ) {
             let finalFast = Self.applyPostFormattingRules(locallyFixed, context: screenContext, config: config)
             let ms = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
-            return (finalFast, ms, true)
+            return (finalFast, nil, ms, true)
         }
 
         let glossaryBlock: String = recalledTerms.isEmpty ? "无" : recalledTerms.map { entry in
             entry.aliases.isEmpty ? entry.term : "\(entry.term)(误听:\(entry.aliases.prefix(4).joined(separator: "/")))"
         }.joined(separator: "；")
-
-        let systemPrompt: String
-        let userContent: String
 
         let precedingSnippet = screenContext.precedingText.trimmingCharacters(in: .whitespacesAndNewlines)
         let precedingTag = precedingSnippet.isEmpty ? "无" : String(precedingSnippet.suffix(120))
@@ -632,6 +848,257 @@ public final class PolishEngine {
             .suffix(2)
             .joined(separator: " ｜ ")
         let recentTag = recentJoined.isEmpty ? "无" : String(recentJoined.suffix(110))
+
+        let isOfficialRelayURL = config.baseURL.lowercased().contains("mykkai.com/api/llm")
+
+        func runResilientSSE(
+            systemPrompt: String,
+            userContent: String,
+            maxTokens: Int,
+            streamCallback: (@MainActor (String, Bool) -> Void)?
+        ) async throws -> (raw: String, firstTokenMs: Int, usedConfig: LLMConfig, usedKey: String) {
+            var primaryEmittedChunk = false
+            let trackedPrimaryChunk: (@MainActor (String, Bool) -> Void)? = streamCallback.map { cb in
+                { @MainActor chunk, isFirst in
+                    primaryEmittedChunk = true
+                    cb(chunk, isFirst)
+                }
+            }
+            if apiKey.isEmpty && !Self.isKeylessLocalEndpoint(config.baseURL),
+               let fb = personalBYOKFallback,
+               hasUsableFallback {
+                let (fbResult, fbFirstMs) = try await callChatCompletionsSSE(
+                    baseURL: fb.config.baseURL,
+                    model: fb.config.modelName,
+                    apiKey: fallbackKeyClean,
+                    systemPrompt: systemPrompt,
+                    userContent: userContent,
+                    maxTokens: maxTokens,
+                    context: screenContext,
+                    config: fb.config,
+                    onStreamChunk: streamCallback
+                )
+                return (fbResult, fbFirstMs, fb.config, fallbackKeyClean)
+            }
+            do {
+                let (result, firstTokenMs) = try await callChatCompletionsSSE(
+                    baseURL: config.baseURL,
+                    model: config.modelName,
+                    apiKey: apiKey,
+                    systemPrompt: systemPrompt,
+                    userContent: userContent,
+                    maxTokens: maxTokens,
+                    context: screenContext,
+                    config: config,
+                    onStreamChunk: trackedPrimaryChunk
+                )
+                return (result, firstTokenMs, config, apiKey)
+            } catch {
+                if Task.isCancelled { throw error }
+                if isOfficialRelayURL {
+                    markCloudRelayDegraded(seconds: 1800)
+                }
+                if let fb = personalBYOKFallback,
+                   hasUsableFallback,
+                   fb.config.baseURL.lowercased() != config.baseURL.lowercased() {
+                    let (fbResult, fbFirstMs) = try await callChatCompletionsSSE(
+                        baseURL: fb.config.baseURL,
+                        model: fb.config.modelName,
+                        apiKey: fallbackKeyClean,
+                        systemPrompt: systemPrompt,
+                        userContent: userContent,
+                        maxTokens: maxTokens,
+                        context: screenContext,
+                        config: fb.config,
+                        onStreamChunk: primaryEmittedChunk ? nil : streamCallback
+                    )
+                    return (fbResult, fbFirstMs, fb.config, fallbackKeyClean)
+                }
+                throw error
+            }
+        }
+
+        // Dedicated Translation Pipeline:
+        // Always guarantees source-language error correction FIRST, then translates strictly from that corrected source!
+        if mode == .translate {
+            let useChineseTargetFormatting = translationTarget.usesChinesePostFormatting
+            let formatCorrectedSource: (String, LLMConfig) -> String = { rawSource, usedCfg in
+                let srcIsCJK = Self.sourceLikelyUsesChineseFormatting(rawSource, sourceOption: translationSource)
+                var sourceCfg = usedCfg
+                sourceCfg.stripTrailingPeriodInChatApps = false
+                let formatted = Self.applyPostFormattingRules(
+                    rawSource,
+                    context: screenContext,
+                    config: sourceCfg,
+                    applyChineseRules: srcIsCJK
+                )
+                return formatted.isEmpty ? locallyFixed : formatted
+            }
+
+            do {
+                // Long utterances (>= 160 chars) run explicit 2-pass so the 800-token VIP relay cap never truncates `<translation>`
+                if locallyFixed.count >= 160 {
+                    let corrUserContent = Self.buildDictateUserContent(
+                        scene: screenContext.polishSceneTag,
+                        recentContext: recentTag,
+                        precedingText: precedingTag,
+                        lexicon: glossaryBlock,
+                        userStyle: "",
+                        rawSpeech: locallyFixed
+                    )
+                    let corrMaxTok = min(780, max(240, locallyFixed.count * 2))
+                    let corrOut = try await runResilientSSE(
+                        systemPrompt: Self.lightStaticSystemPrompt,
+                        userContent: corrUserContent,
+                        maxTokens: corrMaxTok,
+                        streamCallback: nil
+                    )
+                    let guardedSource = Self.guardAgainstUnexpectedTranslation(rawInput: locallyFixed, llmOutput: corrOut.raw)
+                    let correctedSource = formatCorrectedSource(guardedSource, corrOut.usedConfig)
+                    if let onCorrectedSource {
+                        await onCorrectedSource(correctedSource, true)
+                    }
+
+                    let directSys = Self.composeDirectTranslateFromCorrectedSourcePrompt(
+                        source: translationSource,
+                        target: translationTarget
+                    )
+                    let directUser = Self.buildTranslateUserContent(
+                        scene: screenContext.polishSceneTag,
+                        recentContext: recentTag,
+                        precedingText: precedingTag,
+                        lexicon: glossaryBlock,
+                        source: translationSource,
+                        target: translationTarget,
+                        rawSpeech: correctedSource
+                    )
+                    let transMaxTok = min(780, max(320, correctedSource.count * 3))
+                    let transOut = try await runResilientSSE(
+                        systemPrompt: directSys,
+                        userContent: directUser,
+                        maxTokens: transMaxTok,
+                        streamCallback: nil
+                    )
+                    let cleanTrans = Self.stripCodeFencesAndEnvelopeTags(transOut.raw)
+                    let formattedTrans = Self.applyPostFormattingRules(
+                        cleanTrans,
+                        context: screenContext,
+                        config: transOut.usedConfig,
+                        applyChineseRules: useChineseTargetFormatting
+                    )
+                    let totalMs = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
+                    recordLastPolishTotalMs(totalMs)
+                    return (formattedTrans, correctedSource, corrOut.firstTokenMs > 0 ? corrOut.firstTokenMs : totalMs, false)
+                }
+
+                // Normal utterances (< 160 chars): Single-pass two-stage `<source>` -> `<translation>` SSE!
+                // Zero extra RTT, 1x quota cost, autoregressive causality, and instant capsule refresh as soon as `</source>` closes.
+                let systemPrompt = Self.composeTranslateSystemPrompt(
+                    source: translationSource,
+                    target: translationTarget
+                )
+                let userContent = Self.buildTranslateUserContent(
+                    scene: screenContext.polishSceneTag,
+                    recentContext: recentTag,
+                    precedingText: precedingTag,
+                    lexicon: glossaryBlock,
+                    source: translationSource,
+                    target: translationTarget,
+                    rawSpeech: locallyFixed
+                )
+                let maxTok = min(780, max(360, locallyFixed.count * 5))
+
+                var accumulatedEnvelope = ""
+                var lastEmittedSource = ""
+                var emittedSourceComplete = false
+                let envelopeStreamCallback: (@MainActor (String, Bool) -> Void)? = onCorrectedSource.map { cb in
+                    { @MainActor chunk, isFirst in
+                        if isFirst {
+                            accumulatedEnvelope = chunk
+                            lastEmittedSource = ""
+                            emittedSourceComplete = false
+                        } else {
+                            accumulatedEnvelope += chunk
+                        }
+                        guard !emittedSourceComplete,
+                              let extracted = Self.extractStreamingCorrectedSource(from: accumulatedEnvelope) else {
+                            return
+                        }
+                        if extracted.isComplete || extracted.source != lastEmittedSource {
+                            lastEmittedSource = extracted.source
+                            if extracted.isComplete {
+                                emittedSourceComplete = true
+                            }
+                            cb(extracted.source, extracted.isComplete)
+                        }
+                    }
+                }
+
+                let out = try await runResilientSSE(
+                    systemPrompt: systemPrompt,
+                    userContent: userContent,
+                    maxTokens: maxTok,
+                    streamCallback: envelopeStreamCallback
+                )
+                let parsed = Self.parseStructuredTranslation(out.raw, fallbackSource: locallyFixed)
+                let guardedSource = parsed.usedStructuredTags
+                    ? Self.guardAgainstUnexpectedTranslation(rawInput: locallyFixed, llmOutput: parsed.correctedSource)
+                    : locallyFixed
+                let finalCorrectedSource = formatCorrectedSource(guardedSource, out.usedConfig)
+
+                if let onCorrectedSource, (!emittedSourceComplete || lastEmittedSource != finalCorrectedSource) {
+                    await onCorrectedSource(finalCorrectedSource, true)
+                }
+
+                var rawTranslation = parsed.translation
+                var usedConfigForTrans = out.usedConfig
+
+                // Safety net: if a model only emitted `<source>...</source>` without `<translation>`, run a clean direct translate pass on `finalCorrectedSource`
+                if rawTranslation.isEmpty {
+                    let retrySys = Self.composeDirectTranslateFromCorrectedSourcePrompt(
+                        source: translationSource,
+                        target: translationTarget
+                    )
+                    let retryUser = Self.buildTranslateUserContent(
+                        scene: screenContext.polishSceneTag,
+                        recentContext: recentTag,
+                        precedingText: precedingTag,
+                        lexicon: glossaryBlock,
+                        source: translationSource,
+                        target: translationTarget,
+                        rawSpeech: finalCorrectedSource
+                    )
+                    let retryOut = try await runResilientSSE(
+                        systemPrompt: retrySys,
+                        userContent: retryUser,
+                        maxTokens: min(780, max(280, finalCorrectedSource.count * 3)),
+                        streamCallback: nil
+                    )
+                    rawTranslation = Self.stripCodeFencesAndEnvelopeTags(retryOut.raw)
+                    usedConfigForTrans = retryOut.usedConfig
+                }
+
+                let formattedTrans = Self.applyPostFormattingRules(
+                    rawTranslation,
+                    context: screenContext,
+                    config: usedConfigForTrans,
+                    applyChineseRules: useChineseTargetFormatting
+                )
+                let totalMs = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
+                recordLastPolishTotalMs(totalMs)
+                return (formattedTrans, finalCorrectedSource, out.firstTokenMs > 0 ? out.firstTokenMs : totalMs, false)
+            } catch {
+                if Task.isCancelled {
+                    return ("", nil, 0, true)
+                }
+                let ms = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
+                recordLastPolishTotalMs(ms)
+                return ("", nil, ms, true)
+            }
+        }
+
+        let systemPrompt: String
+        let userContent: String
 
         switch mode {
         case .dictate:
@@ -653,25 +1120,13 @@ public final class PolishEngine {
             userContent = "<recent_context>\(recentTag)</recent_context>\n<lexicon>\(glossaryBlock)</lexicon>\n<selected_text>\(screenContext.selectedText)</selected_text>\n<voice_instruction>\(locallyFixed)</voice_instruction>"
 
         case .translate:
-            systemPrompt = Self.composeTranslateSystemPrompt(
-                source: translationSource,
-                target: translationTarget
-            )
-            userContent = Self.buildTranslateUserContent(
-                scene: screenContext.polishSceneTag,
-                recentContext: recentTag,
-                lexicon: glossaryBlock,
-                source: translationSource,
-                target: translationTarget,
-                rawSpeech: locallyFixed
-            )
+            // Handled above in dedicated two-stage translation pipeline
+            return ("", nil, 0, true)
         }
 
-        let maxTok = (mode == .translate) ? max(256, locallyFixed.count * 3) : max(180, locallyFixed.count * 2)
-        let isOfficialRelayURL = config.baseURL.lowercased().contains("mykkai.com/api/llm")
-        let useChineseFormatting = (mode != .translate) || translationTarget.usesChinesePostFormatting
+        let maxTok = max(180, locallyFixed.count * 2)
 
-        func finalizeLLMResult(_ result: String, firstTokenMs: Int, usedConfig: LLMConfig, usedKey: String) -> (text: String, latencyMs: Int, usedFastPath: Bool) {
+        func finalizeLLMResult(_ result: String, firstTokenMs: Int, usedConfig: LLMConfig, usedKey: String) -> (text: String, correctedSource: String?, latencyMs: Int, usedFastPath: Bool) {
             if mode == .dictate && !usedKey.isEmpty {
                 markPrefixCacheWarm(
                     baseURL: usedConfig.baseURL,
@@ -687,84 +1142,28 @@ public final class PolishEngine {
                 guarded,
                 context: screenContext,
                 config: usedConfig,
-                applyChineseRules: useChineseFormatting
+                applyChineseRules: true
             )
             let totalMs = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
             recordLastPolishTotalMs(totalMs)
-            return (formatted.isEmpty ? locallyFixed : formatted, firstTokenMs > 0 ? firstTokenMs : totalMs, false)
-        }
-
-        var primaryEmittedChunk = false
-        let trackedPrimaryChunk: (@MainActor (String, Bool) -> Void)? = onStreamChunk.map { cb in
-            { @MainActor chunk, isFirst in
-                primaryEmittedChunk = true
-                cb(chunk, isFirst)
-            }
+            return (formatted.isEmpty ? locallyFixed : formatted, nil, firstTokenMs > 0 ? firstTokenMs : totalMs, false)
         }
 
         do {
-            if apiKey.isEmpty && !Self.isKeylessLocalEndpoint(config.baseURL), let fb = personalBYOKFallback, hasUsableFallback {
-                let (fbResult, fbFirstMs) = try await callChatCompletionsSSE(
-                    baseURL: fb.config.baseURL,
-                    model: fb.config.modelName,
-                    apiKey: fallbackKeyClean,
-                    systemPrompt: systemPrompt,
-                    userContent: userContent,
-                    maxTokens: maxTok,
-                    context: screenContext,
-                    config: fb.config,
-                    onStreamChunk: onStreamChunk
-                )
-                return finalizeLLMResult(fbResult, firstTokenMs: fbFirstMs, usedConfig: fb.config, usedKey: fallbackKeyClean)
-            }
-
-            let (result, firstTokenMs) = try await callChatCompletionsSSE(
-                baseURL: config.baseURL,
-                model: config.modelName,
-                apiKey: apiKey,
+            let out = try await runResilientSSE(
                 systemPrompt: systemPrompt,
                 userContent: userContent,
                 maxTokens: maxTok,
-                context: screenContext,
-                config: config,
-                onStreamChunk: trackedPrimaryChunk
+                streamCallback: onStreamChunk
             )
-            return finalizeLLMResult(result, firstTokenMs: firstTokenMs, usedConfig: config, usedKey: apiKey)
+            return finalizeLLMResult(out.raw, firstTokenMs: out.firstTokenMs, usedConfig: out.usedConfig, usedKey: out.usedKey)
         } catch {
             if Task.isCancelled {
-                return ("", 0, true)
-            }
-            if isOfficialRelayURL {
-                markCloudRelayDegraded(seconds: 1800)
-            }
-            if let fb = personalBYOKFallback,
-               hasUsableFallback,
-               fb.config.baseURL.lowercased() != config.baseURL.lowercased() {
-                do {
-                    let (fbResult, fbFirstMs) = try await callChatCompletionsSSE(
-                        baseURL: fb.config.baseURL,
-                        model: fb.config.modelName,
-                        apiKey: fallbackKeyClean,
-                        systemPrompt: systemPrompt,
-                        userContent: userContent,
-                        maxTokens: maxTok,
-                        context: screenContext,
-                        config: fb.config,
-                        onStreamChunk: primaryEmittedChunk ? nil : onStreamChunk
-                    )
-                    return finalizeLLMResult(fbResult, firstTokenMs: fbFirstMs, usedConfig: fb.config, usedKey: fallbackKeyClean)
-                } catch {
-                    if Task.isCancelled {
-                        return ("", 0, true)
-                    }
-                }
+                return ("", nil, 0, true)
             }
             let ms = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
             recordLastPolishTotalMs(ms)
-            if mode == .translate {
-                return ("", ms, true)
-            }
-            return (Self.applyPostFormattingRules(locallyFixed, context: screenContext, config: config), ms, true)
+            return (Self.applyPostFormattingRules(locallyFixed, context: screenContext, config: config), nil, ms, true)
         }
     }
 
