@@ -116,7 +116,11 @@ public final class PersonalLexiconStore: ObservableObject {
         if let lossy = try? JSONDecoder().decode([LossyElement<LexiconEntry>].self, from: data) {
             let valid = lossy.compactMap(\.value).filter { !$0.term.isEmpty }
             if !valid.isEmpty {
-                self.entries = valid
+                let (sanitized, didClean) = Self.sanitizeLoadedEntries(valid)
+                self.entries = sanitized
+                if didClean {
+                    save()
+                }
                 return
             }
         }
@@ -247,10 +251,199 @@ public final class PersonalLexiconStore: ObservableObject {
 
             for eLine in editedLines {
                 if let pair = Self.extractSingleWordReplacement(origLine: oLine, editedLine: eLine) {
-                    guard !Self.isCommonOrDisposableAutoLearnTerm(pair.corrected) else { continue }
+                    guard Self.isValidAutoLearnPair(wrong: pair.wrong, corrected: pair.corrected) else { continue }
                     upsert(term: pair.corrected, aliases: [pair.wrong], category: .autoLearned, weight: 8)
                     return pair
                 }
+            }
+        }
+        return nil
+    }
+
+    public static func containsCJK(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            let v = scalar.value
+            return (v >= 0x4E00 && v <= 0x9FFF) || (v >= 0x3400 && v <= 0x4DBF)
+        }
+    }
+
+    /// Detects unfinished macOS/CJK IME Pinyin preedit buffers (e.g. `xianche`, `ei'chang`, `cu`, `kong7`)
+    /// captured while the user is still typing in the input box.
+    public static func isLikelyIMEPreeditOrBrokenTerm(_ term: String, wrongAlias: String? = nil) -> Bool {
+        let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+
+        // Reject Pinyin syllable-segmented preedit with apostrophes (e.g. `ei'chang`, `xian'cheng`) or stray edge apostrophes
+        if trimmed.contains("'") || trimmed.contains("’") {
+            let normalizedApos = trimmed.replacingOccurrences(of: "’", with: "'")
+            if normalizedApos.hasPrefix("'") || normalizedApos.hasSuffix("'") {
+                return true
+            }
+            let aposCount = normalizedApos.filter { $0 == "'" }.count
+            if aposCount >= 2 {
+                return true
+            }
+            let stripped = normalizedApos.replacingOccurrences(of: "'", with: "")
+            if !stripped.isEmpty && stripped.allSatisfy({ $0.isASCII && $0.isLowercase }) {
+                return true
+            }
+        }
+
+        // When replacing a CJK phrase, an all-lowercase ASCII/digit fragment (no uppercase letters, e.g. `xianche`, `cu`, `kong7`)
+        // is almost always an uncommitted Chinese IME Pinyin keystroke stream rather than a finalized proper noun.
+        if let wrong = wrongAlias, containsCJK(wrong) {
+            let isPureASCII = trimmed.allSatisfy(\.isASCII)
+            let hasUppercase = trimmed.contains(where: \.isUppercase)
+            if isPureASCII && !hasUppercase {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private static func editDistance(_ lhs: [Character], _ rhs: [Character]) -> Int {
+        if lhs.isEmpty { return rhs.count }
+        if rhs.isEmpty { return lhs.count }
+        var prev = Array(0...rhs.count)
+        var curr = Array(repeating: 0, count: rhs.count + 1)
+        for i in 1...lhs.count {
+            curr[0] = i
+            for j in 1...rhs.count {
+                let cost = lhs[i - 1] == rhs[j - 1] ? 0 : 1
+                curr[j] = min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
+            }
+            swap(&prev, &curr)
+        }
+        return prev[rhs.count]
+    }
+
+    private static func normalizedSimilarity(_ a: String, _ b: String) -> Double {
+        let ca = Array(a)
+        let cb = Array(b)
+        let denom = max(ca.count, cb.count)
+        guard denom > 0 else { return 0 }
+        return 1.0 - (Double(editDistance(ca, cb)) / Double(denom))
+    }
+
+    private static func asciiConsonantSkeleton(_ text: String) -> String {
+        let lower = text.lowercased().filter { $0.isASCII && $0.isLetter }
+        guard !lower.isEmpty else { return "" }
+        let vowels: Set<Character> = ["a", "e", "i", "o", "u"]
+        var out = ""
+        for (idx, ch) in lower.enumerated() {
+            let mapped: Character = (ch == "g") ? "j" : (ch == "c" || ch == "k" ? "k" : ch)
+            if idx == 0 || !vowels.contains(ch) {
+                if out.last != mapped {
+                    out.append(mapped)
+                }
+            }
+        }
+        return out
+    }
+
+    /// Strict admission gate for passive manual-edit auto-learning:
+    /// 1. Blocks single-char aliases (`开 -> 秒开`), common/disposable words on either side, and IME Pinyin fragments (`xianche`, `ei'chang`, `cu`, `kong7`).
+    /// 2. Requires phonetic/homophone plausibility for CJK->CJK edits so semantic rewrites (`会比较严重 -> 是否存在`) are never learned as ASR typos.
+    public static func isValidAutoLearnPair(wrong: String, corrected: String) -> Bool {
+        let w = wrong.trimmingCharacters(in: .whitespacesAndNewlines)
+        let c = corrected.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard w.count >= 2, c.count >= 2, w != c else { return false }
+        guard !isCommonOrDisposableAutoLearnTerm(c), !isCommonOrDisposableAutoLearnTerm(w) else { return false }
+        guard !isLikelyIMEPreeditOrBrokenTerm(c, wrongAlias: w) else { return false }
+
+        let wrongHasCJK = containsCJK(w)
+        let correctedHasCJK = containsCJK(c)
+
+        if wrongHasCJK && correctedHasCJK {
+            guard abs(w.count - c.count) <= 1 else { return false }
+            let wf = PhoneticIndexer.fuzzySkeleton(w)
+            let cf = PhoneticIndexer.fuzzySkeleton(c)
+            guard !wf.isEmpty, !cf.isEmpty else { return false }
+            return wf == cf || normalizedSimilarity(wf, cf) >= 0.55
+        }
+
+        if wrongHasCJK && !correctedHasCJK {
+            // CJK transliteration -> English proper noun / acronym (e.g. `太普零 -> TypeZero`, `克劳德 -> Claude`)
+            guard w.count <= 6, c.contains(where: \.isUppercase) else { return false }
+            return true
+        }
+
+        if !wrongHasCJK && !correctedHasCJK {
+            let wn = PhoneticIndexer.normalize(w)
+            let cn = PhoneticIndexer.normalize(c)
+            guard !wn.isEmpty, !cn.isEmpty else { return false }
+            if wn == cn || normalizedSimilarity(wn, cn) >= 0.45 {
+                return true
+            }
+            if c.contains(where: \.isUppercase) && (wn.first == cn.first || normalizedSimilarity(wn, cn) >= 0.30) {
+                return true
+            }
+            let ws = asciiConsonantSkeleton(w)
+            let cs = asciiConsonantSkeleton(c)
+            return !ws.isEmpty && !cs.isEmpty && normalizedSimilarity(ws, cs) >= 0.60
+        }
+
+        // ASCII -> CJK correction (e.g. garbled English back to Chinese proper noun)
+        let wf = PhoneticIndexer.fuzzySkeleton(w)
+        let cf = PhoneticIndexer.fuzzySkeleton(c)
+        return !wf.isEmpty && !cf.isEmpty && normalizedSimilarity(wf, cf) >= 0.45
+    }
+
+    /// Identifies previously persisted `.autoLearned` entries polluted by IME Pinyin preedit or non-phonetic rewrites.
+    /// Never flags manually curated `.project` / `.person` / `.memo` / `.browser` entries.
+    public static func isPoisonedAutoLearnedEntry(_ entry: LexiconEntry) -> Bool {
+        guard entry.category == .autoLearned else { return false }
+        let term = entry.term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return true }
+        if isCommonOrDisposableAutoLearnTerm(term) || isLikelyIMEPreeditOrBrokenTerm(term) {
+            return true
+        }
+        guard !entry.aliases.isEmpty else { return false }
+        if entry.aliases.contains(where: { isLikelyIMEPreeditOrBrokenTerm(term, wrongAlias: $0) }) {
+            return true
+        }
+        let hasValidAlias = entry.aliases.contains { isValidAutoLearnPair(wrong: $0, corrected: term) }
+        return !hasValidAlias
+    }
+
+    /// Purges historical poisoned `.autoLearned` entries and invalid aliases on startup load.
+    public static func sanitizeLoadedEntries(_ rawEntries: [LexiconEntry]) -> (entries: [LexiconEntry], didClean: Bool) {
+        var cleaned: [LexiconEntry] = []
+        cleaned.reserveCapacity(rawEntries.count)
+        var didClean = false
+
+        for entry in rawEntries {
+            if isPoisonedAutoLearnedEntry(entry) {
+                didClean = true
+                continue
+            }
+            if entry.category == .autoLearned && !entry.aliases.isEmpty {
+                let validAliases = entry.aliases.filter { isValidAutoLearnPair(wrong: $0, corrected: entry.term) }
+                if validAliases.count != entry.aliases.count {
+                    var updated = entry
+                    updated.aliases = validAliases
+                    cleaned.append(updated)
+                    didClean = true
+                    continue
+                }
+            }
+            cleaned.append(entry)
+        }
+        return (cleaned, didClean)
+    }
+
+    /// Two-sample stability gate for post-dictation auto-learn:
+    /// Returns the edited text ONLY when two consecutive snapshots match identically and differ from `injectedText`,
+    /// guaranteeing the user has stopped typing and committed any active IME composing text.
+    public static func stableEditedSnapshot(injectedText: String, samples: [String]) -> String? {
+        let orig = injectedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard orig.count >= 3, samples.count >= 2 else { return nil }
+        for idx in 1..<samples.count {
+            let prev = samples[idx - 1].trimmingCharacters(in: .whitespacesAndNewlines)
+            let curr = samples[idx].trimmingCharacters(in: .whitespacesAndNewlines)
+            if curr.count >= 3 && curr == prev && curr != orig {
+                return curr
             }
         }
         return nil
@@ -287,7 +480,8 @@ public final class PersonalLexiconStore: ObservableObject {
         if wrong.count >= 1, wrong.count <= 12,
            right.count >= 2, right.count <= 16,
            wrong.rangeOfCharacter(from: sentenceStoppers) == nil,
-           right.rangeOfCharacter(from: sentenceStoppers) == nil {
+           right.rangeOfCharacter(from: sentenceStoppers) == nil,
+           !Self.isLikelyIMEPreeditOrBrokenTerm(right, wrongAlias: wrong) {
             upsert(term: right, aliases: [wrong], category: .autoLearned, weight: 9)
             return (wrong, right)
         }
@@ -430,6 +624,7 @@ public final class PersonalLexiconStore: ObservableObject {
 
         for item in ranked {
             if result.count >= limit { break }
+            if Self.isPoisonedAutoLearnedEntry(item) { continue }
             appendUnique(item.term)
         }
         return result

@@ -59,6 +59,16 @@ public struct ActiveScreenContext {
         return .aiPromptAndNotes
     }
 
+    /// Enriched `<scene>` label for Pass-2 LLM disambiguation so IDE / AI coding apps (Antigravity, Cursor, Xcode, VS Code)
+    /// provide explicit software-engineering context (e.g. "县城" -> "线程") without altering `AppToneProfile` cases.
+    public var polishSceneTag: String {
+        if isCodeOrTerminal && !isStrictShellTerminal {
+            let cleanApp = appName.trimmingCharacters(in: .whitespacesAndNewlines)
+            return cleanApp.isEmpty ? "代码开发与AI编程工具" : "代码开发与AI编程工具（\(cleanApp)）"
+        }
+        return toneProfile.rawValue
+    }
+
     public static let empty = ActiveScreenContext(
         appName: "",
         bundleID: "",

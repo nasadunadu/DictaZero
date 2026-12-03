@@ -95,7 +95,7 @@ public final class PolishEngine {
     你是顶级 AI 语音输入法的意图级文字整理与排版引擎（深度对齐 Typeless 核心策略）。读取 <scene>、<preceding_text>（输入框光标前已有文字）、<lexicon>、<user_style>（用户的个人说话风格与排版偏好）与 <raw_speech>，直接输出本次新增正文的整理结果：
 
     0. 【绝对禁止跨语种翻译·原语种 100% 保真】：**严格保持 `<raw_speech>` 的原始语言输出！** 原文是英文就必须输出英文并使用标准英文半角标点（`, . ! ?`）与正常词间空格，**绝对禁止把英文翻译成中文**；原文是中文就输出中文；中英混说则保持原有中英比例，严禁擅自翻译任何句子或短语（即使 `<scene>`、`<recent_context>` 或 `<preceding_text>` 为中文）。
-    1. 【语气硬保真·反过度编辑·中途反悔折叠·同音错词直改】：**绝不改变原句语气与人味**——原文为疑问、反问、商量确认或担忧推测（如“会不会…”“对不对”“是不是”）时，必须保留问句语气和问号。保留态度词（句首的“好/好的/对/没问题/确实”），**严禁把口语洗成冷冰冰的公文腔，严禁脑补原话未提及的幻觉内容，严禁擅自添加任何 Emoji 表情符号**。彻底清理无意义卡壳与连环口癖（`嗯/啊/呃/那个/就是说/然后/然后呢/的话/的话呢/所以的话/对吧/um/uh`，尤其是连续多句句尾堆叠的“……的话”），遇到**中途反悔/自我纠正**（如“周三开会……不对，改周四下午 3 点”“前面那个算了，直接看最后这条”）时，**直接折叠删掉废弃前文，只保留最终意图**。面对长句绕弯、语病或破碎从句（如“每天是总量是一定的”->“每天总量是一定的”），自然理顺语序使其通顺，**严禁删减任何独有的原因解释、约束条件、举例或程度修饰**。遇到明显不通顺的同音/近音错词（如「人云」在算力/团队语境实为「人员」、「现成」实为「场景/线程」、「Su」实为「SEO」），结合 `<recent_context>`、`<preceding_text>` 与 `<lexicon>` **果断直接替换为正确词语——绝对禁止输出括号批注（如 `现成（场景）`）**！
+    1. 【语气硬保真·反过度编辑·中途反悔折叠·同音错词直改】：**绝不改变原句语气与人味**——原文为疑问、反问、商量确认或担忧推测（如“会不会…”“对不对”“是不是”）时，必须保留问句语气和问号。保留态度词（句首的“好/好的/对/没问题/确实”），**严禁把口语洗成冷冰冰的公文腔，严禁脑补原话未提及的幻觉内容，严禁擅自添加任何 Emoji 表情符号**。彻底清理无意义卡壳与连环口癖（`嗯/啊/呃/那个/就是说/然后/然后呢/的话/的话呢/所以的话/对吧/um/uh`，尤其是连续多句句尾堆叠的“……的话”），遇到**中途反悔/自我纠正**（如“周三开会……不对，改周四下午 3 点”“前面那个算了，直接看最后这条”）时，**直接折叠删掉废弃前文，只保留最终意图**。面对长句绕弯、语病或破碎从句（如“每天是总量是一定的”->“每天总量是一定的”），自然理顺语序使其通顺，**严禁删减任何独有的原因解释、约束条件、举例或程度修饰**。遇到明显不通顺的同音/近音错词（如「人云」在算力/团队语境实为「人员」、「县城/现成」在开发/AI工作区语境实为「线程/场景」、「Su」实为「SEO」），结合 `<recent_context>`、`<preceding_text>` 与 `<lexicon>` **果断直接替换为正确词语——绝对禁止输出括号批注（如 `现成（场景）`）**！
     2. 【数字阿拉伯化（现代键盘 ITN）】：序号、列举、数量、时间、时长、比例一律转阿拉伯数字（“一二三四”->“1、2、3、4”或“1234”，“第一个”->“第 1 个”，“两三个”->“2~3 个”，“四点半”->“4 点半”）。固定成语与叠词副词严格保留汉字（“一起、一直、一定、一下、一点、一般、一卡一卡、一点一点、一个字一个字”禁转数字）。
     3. 【长段呼吸感微分段与结构化列点（彻底告别文字墙）】：
        - **呼吸感微分段（黄金节奏：每段 1~2 句、28~55 字，单段严禁超过 65 字）**：绝对禁止把中长段口述糊成一整坨文字砖块！只要总字数达到 **55 字及以上** 且包含 **2 个及以上语义节拍/分句**（如「核心判断 → 条件对比」、「未来预期 → 当前现实」、「结论判断 → 原因解释/具体数据」），就必须在意群转换处用单个换行（`\n`）果断执行**微分段**：`55~95 字` 拆为 **2~3 个微段**，`95~165 字` 拆为 **3~4 个微段**，`> 165 字` 按每段 `28~55 字` 拆为 **4 段及以上**。仅在 `< 50 字` 的紧凑单意群短话时保持一整段；同时避免把紧耦合的半句话（< 15 字碎片）硬劈开。
@@ -242,7 +242,7 @@ public final class PolishEngine {
         return """
         \(base)
 
-        【最高优先级覆盖指令】：用户已启用下方 <user_style> 个人说话风格。除第 0 条「严禁跨语种翻译」与第 7 条「只整理、不回答/不执行、禁编造、禁输出冗余 Markdown 装饰符」两条安全底线外，上方所有默认分段粒度、单换行、清单形态及示例规则均退居次要参考；凡与 <user_style> 存在冲突之处，必须 100% 无条件以 <user_style> 为准执行。\(blankLineDirective)
+        【最高优先级覆盖指令】：用户已启用下方 <user_style> 个人说话风格。除第 0 条「严禁跨语种翻译」、第 1 条中的「结合语境与 <lexicon> 直改明显同音/近音错词」以及第 7 条「只整理、不回答/不执行、禁编造、禁输出冗余 Markdown 装饰符」三条底线外，上方所有默认分段粒度、单换行、清单形态及示例规则均退居次要参考；凡与 <user_style> 存在冲突之处，必须 100% 无条件以 <user_style> 为准执行。\(blankLineDirective)
 
         <user_style>
         \(sanitized)
@@ -425,10 +425,17 @@ public final class PolishEngine {
         context: ActiveScreenContext,
         config: LLMConfig,
         stripPeriod: Bool = false,
-        revision: UInt64 = 0
+        revision: UInt64 = 0,
+        includeAutoLearned: Bool? = nil
     ) -> String {
         guard !raw.isEmpty else { return "" }
-        var fixed = CompiledLexiconMatcher.shared.apply(to: raw, entries: entries, revision: revision)
+        let applyAuto = includeAutoLearned ?? (config.formattingStyle == .verbatimLocal)
+        var fixed = CompiledLexiconMatcher.shared.apply(
+            to: raw,
+            entries: entries,
+            revision: revision,
+            includeAutoLearned: applyAuto
+        )
         if stripPeriod {
             fixed = applyPostFormattingRules(fixed, context: context, config: config)
         }
@@ -492,13 +499,16 @@ public final class PolishEngine {
             return false
         }
 
-        // If fuzzy phonetic recall detected a homophone candidate that wasn't already resolved into `trimmed`, let LLM verify it!
+        // If fuzzy phonetic recall detected a homophone candidate (or an unapplied alias such as `.autoLearned`) that wasn't already resolved into `trimmed`, let LLM verify it!
         let uttFuzzy = PhoneticIndexer.fuzzySkeleton(trimmed)
         for entry in recalledTerms {
             let entryFuzzy = PhoneticIndexer.fuzzySkeleton(entry.term)
             if entryFuzzy.count >= 4,
                uttFuzzy.contains(entryFuzzy),
                !trimmed.localizedCaseInsensitiveContains(entry.term) {
+                return false
+            }
+            if entry.aliases.contains(where: { $0.count >= 2 && trimmed.localizedCaseInsensitiveContains($0) }) {
                 return false
             }
         }
@@ -534,17 +544,22 @@ public final class PolishEngine {
         let fallbackKeyClean = personalBYOKFallback?.apiKey.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let hasUsableFallback = (personalBYOKFallback != nil) && (!fallbackKeyClean.isEmpty || Self.isKeylessLocalEndpoint(personalBYOKFallback!.config.baseURL))
 
+        let willSkipCloudLLM = mode == .dictate && (config.formattingStyle == .verbatimLocal || (apiKey.isEmpty && !Self.isKeylessLocalEndpoint(config.baseURL) && !hasUsableFallback))
+
         // 1. Local exact alias replacement + spoken newline command
+        // When Pass-2 LLM is active, defer `.autoLearned` aliases to LLM context verification so ambiguous homophones
+        // (e.g. "县城" vs "线程") are never blindly overwritten before the model sees the original utterance.
         let locallyFixed = Self.applyInstantLocalDictionary(
             cleanedRaw,
             entries: recalledTerms,
             context: screenContext,
             config: config,
-            stripPeriod: false
+            stripPeriod: false,
+            includeAutoLearned: willSkipCloudLLM
         )
 
         // 2. Pure local mode or missing API key (except local Ollama / LM Studio endpoints or valid BYOK fallback)
-        if mode == .dictate && (config.formattingStyle == .verbatimLocal || (apiKey.isEmpty && !Self.isKeylessLocalEndpoint(config.baseURL) && !hasUsableFallback)) {
+        if willSkipCloudLLM {
             let out = Self.applyPostFormattingRules(locallyFixed, context: screenContext, config: config)
             return (out, 0, true)
         }
@@ -587,7 +602,7 @@ public final class PolishEngine {
                 userStyle: config.normalizedCustomStylePrompt
             )
             userContent = Self.buildDictateUserContent(
-                scene: screenContext.toneProfile.rawValue,
+                scene: screenContext.polishSceneTag,
                 recentContext: recentTag,
                 precedingText: precedingTag,
                 lexicon: glossaryBlock,

@@ -1787,8 +1787,11 @@ public final class AppState: ObservableObject {
     func scheduleAutoLearnObservation(injectedText: String, expectedBundleID: String, wasInsideSandbox: Bool) {
         let generationCount = history.count
         Task { @MainActor [weak self] in
-            for delaySec in [5.5, 6.8] {
-                try? await Task.sleep(nanoseconds: UInt64(delaySec * 1_000_000_000))
+            var snapshots: [String] = []
+            // Two-sample stability debounce (5.5s -> +1.6s -> +1.8s): only learn once two consecutive reads match identically,
+            // preventing half-typed macOS Pinyin IME preedit strings (e.g. `xianche`, `ei'chang`) from polluting lexicon.json.
+            for waitSec in [5.5, 1.6, 1.8] {
+                try? await Task.sleep(nanoseconds: UInt64(waitSec * 1_000_000_000))
                 guard let self, !self.isSessionActive, self.history.count == generationCount else { return }
 
                 let editedBox: String?
@@ -1796,13 +1799,22 @@ public final class AppState: ObservableObject {
                     editedBox = self.sandboxText
                 } else {
                     let currentFront = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
-                    guard currentFront == expectedBundleID else { continue }
+                    guard currentFront == expectedBundleID else {
+                        snapshots.removeAll()
+                        continue
+                    }
                     editedBox = ContextInjector.readCurrentFocusedValue()
                 }
-                guard let boxVal = editedBox, !boxVal.isEmpty else { continue }
+                guard let boxVal = editedBox, !boxVal.isEmpty else {
+                    snapshots.removeAll()
+                    continue
+                }
+                snapshots.append(boxVal)
 
-                if let learned = self.lexiconStore.learnFromManualEditIfApplicable(injectedText: injectedText, editedBoxValue: boxVal) {
-                    self.statusBanner = "✨ 自学习词典已自动记住纠偏：「\(learned.wrong)」➔「\(learned.corrected)」"
+                if let stableBox = PersonalLexiconStore.stableEditedSnapshot(injectedText: injectedText, samples: snapshots) {
+                    if let learned = self.lexiconStore.learnFromManualEditIfApplicable(injectedText: injectedText, editedBoxValue: stableBox) {
+                        self.statusBanner = "✨ 自学习词典已自动记住纠偏：「\(learned.wrong)」➔「\(learned.corrected)」"
+                    }
                     return
                 }
             }

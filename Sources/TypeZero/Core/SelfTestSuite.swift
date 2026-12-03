@@ -1537,6 +1537,134 @@ public enum SelfTestSuite {
             "TZWindowPlacement centers 1120x760 cleanly on active screens, EnginesView confirms symmetrically, and hides guide once configured"
         )
 
+        // Test: Anti-poisoning auto-learn gate (IME Pinyin preedit rejection, phonetic plausibility, two-sample debounce, load sanitization, Pass-1.5 defer & IDE scene enrichment)
+        let antiPoisonURL = FileManager.default.temporaryDirectory.appendingPathComponent("tz_antipoison_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: antiPoisonURL) }
+        let apStore = PersonalLexiconStore(customStorageURL: antiPoisonURL)
+        let rejectedPinyin = apStore.learnFromManualEditIfApplicable(
+            injectedText: "另外一个县城还在查一个故障，还有问题。",
+            editedBoxValue: "另外一个xianche还在查一个故障，还有问题。"
+        )
+        let rejectedApostrophe = apStore.learnFromManualEditIfApplicable(
+            injectedText: "这个地方我觉得还需要再看一眼。",
+            editedBoxValue: "这个ei'chang我觉得还需要再看一眼。"
+        )
+        let rejectedSemantic = apStore.learnFromManualEditIfApplicable(
+            injectedText: "这个问题会比较严重，需要马上看。",
+            editedBoxValue: "这个问题是否存在，需要马上看。"
+        )
+        let rejectedSingleChar = apStore.learnFromManualEditIfApplicable(
+            injectedText: "我们争取做到开页面不卡顿。",
+            editedBoxValue: "我们争取做到秒开页面不卡顿。"
+        )
+        let acceptedThread = apStore.learnFromManualEditIfApplicable(
+            injectedText: "另外一个县城还在查一个故障，还有问题。",
+            editedBoxValue: "另外一个线程还在查一个故障，还有问题。"
+        )
+        let acceptedProper = apStore.learnFromManualEditIfApplicable(
+            injectedText: "现在开始测试太普零的词库逻辑。",
+            editedBoxValue: "现在开始测试TypeZero的词库逻辑。"
+        )
+        let acceptedASCII = apStore.learnFromManualEditIfApplicable(
+            injectedText: "把刚才那个 emoji 传给我看一下。",
+            editedBoxValue: "把刚才那个 image 传给我看一下。"
+        )
+        expect(
+            rejectedPinyin == nil
+                && rejectedApostrophe == nil
+                && rejectedSemantic == nil
+                && rejectedSingleChar == nil
+                && acceptedThread?.wrong == "县城" && acceptedThread?.corrected == "线程"
+                && acceptedProper?.wrong == "太普零" && acceptedProper?.corrected == "TypeZero"
+                && acceptedASCII?.wrong == "emoji" && acceptedASCII?.corrected == "image",
+            "Auto-learn admission gate blocks IME Pinyin preedit, single-char aliases & unrelated rewrites while accepting genuine homophone/transliteration fixes"
+        )
+
+        let stabilityOK = PersonalLexiconStore.stableEditedSnapshot(
+            injectedText: "另外一个县城还在查故障",
+            samples: ["另外一个xianche还在查故障", "另外一个线程还在查故障"]
+        ) == nil
+            && PersonalLexiconStore.stableEditedSnapshot(
+                injectedText: "另外一个县城还在查故障",
+                samples: ["另外一个xianche还在查故障", "另外一个线程还在查故障", "另外一个线程还在查故障"]
+            ) == "另外一个线程还在查故障"
+            && PersonalLexiconStore.stableEditedSnapshot(
+                injectedText: "另外一个县城还在查故障",
+                samples: ["另外一个县城还在查故障", "另外一个县城还在查故障"]
+            ) == nil
+        expect(
+            stabilityOK,
+            "Auto-learn two-sample stability gate ignores mid-typing IME transitions and fires only after consecutive identical snapshots"
+        )
+
+        let dirtySeed: [LexiconEntry] = [
+            LexiconEntry(term: "xianche", aliases: ["县城"], category: .autoLearned, weight: 8),
+            LexiconEntry(term: "ei'chang", aliases: ["地方"], category: .autoLearned, weight: 8),
+            LexiconEntry(term: "cu", aliases: ["酥"], category: .autoLearned, weight: 8),
+            LexiconEntry(term: "kong7", aliases: ["释空"], category: .autoLearned, weight: 8),
+            LexiconEntry(term: "是否存在", aliases: ["会比较严重"], category: .autoLearned, weight: 8),
+            LexiconEntry(term: "秒开", aliases: ["开"], category: .autoLearned, weight: 8),
+            LexiconEntry(term: "连通了", aliases: ["联通了"], category: .autoLearned, weight: 8),
+            LexiconEntry(term: "线程", aliases: ["县城"], category: .autoLearned, weight: 8),
+            LexiconEntry(term: "Antigravity", aliases: ["安提格拉维蒂"], category: .project, weight: 10)
+        ]
+        let (sanitizedList, didCleanDirty) = PersonalLexiconStore.sanitizeLoadedEntries(dirtySeed)
+        let sanitizedTerms = Set(sanitizedList.map(\.term))
+        let rankedWithoutPoison = PersonalLexiconStore.rankHotwords(from: dirtySeed, limit: 20)
+        expect(
+            didCleanDirty
+                && !sanitizedTerms.contains("xianche")
+                && !sanitizedTerms.contains("ei'chang")
+                && !sanitizedTerms.contains("cu")
+                && !sanitizedTerms.contains("kong7")
+                && !sanitizedTerms.contains("是否存在")
+                && !sanitizedTerms.contains("秒开")
+                && sanitizedTerms.contains("连通了")
+                && sanitizedTerms.contains("线程")
+                && sanitizedTerms.contains("Antigravity")
+                && !rankedWithoutPoison.contains("xianche")
+                && !rankedWithoutPoison.contains("ei'chang"),
+            "Startup sanitizer & hotword ranker purge historical poisoned auto-learned entries while keeping valid auto-learned & manual entries intact"
+        )
+
+        let autoThreadEntry = LexiconEntry(term: "线程", aliases: ["县城"], category: .autoLearned, weight: 8)
+        let poisonedEntry = LexiconEntry(term: "xianche", aliases: ["县城"], category: .autoLearned, weight: 8)
+        let pass1LLMDeferred = PolishEngine.applyInstantLocalDictionary(
+            "我周末回了趟老家县城",
+            entries: [poisonedEntry, autoThreadEntry],
+            context: .empty,
+            config: .default,
+            stripPeriod: false
+        )
+        var verbatimCfg = LLMConfig.default
+        verbatimCfg.formattingStyle = .verbatimLocal
+        let pass1LocalApplied = PolishEngine.applyInstantLocalDictionary(
+            "另外一个县城在跑",
+            entries: [poisonedEntry, autoThreadEntry],
+            context: .empty,
+            config: verbatimCfg,
+            stripPeriod: false
+        )
+        let bypassBlockedForAutoAlias = !PolishEngine.canBypassCloudPolish(
+            locallyFixed: "另外一个县城在跑。",
+            recalledTerms: [autoThreadEntry],
+            formattingStyle: .structured,
+            isHighAccuracyLocalASR: true,
+            isPunctuatedCloudASR: true
+        )
+        let ideCtx = ActiveScreenContext(appName: "Antigravity", bundleID: "com.google.antigravity", windowTitle: "", selectedText: "", precedingText: "", hasFocusedTextInput: true)
+        let imCtxScene = ActiveScreenContext(appName: "Feishu", bundleID: "com.electron.lark", windowTitle: "", selectedText: "", precedingText: "", hasFocusedTextInput: true)
+        let customHomophonePrompt = PolishEngine.composeDictateSystemPrompt(formattingStyle: .structured, userStyle: "按主题空行分块")
+        expect(
+            pass1LLMDeferred == "我周末回了趟老家县城"
+                && pass1LocalApplied == "另外一个线程在跑"
+                && bypassBlockedForAutoAlias
+                && ideCtx.polishSceneTag == "代码开发与AI编程工具（Antigravity）"
+                && imCtxScene.polishSceneTag == "即时聊天"
+                && customHomophonePrompt.contains("结合语境与 <lexicon> 直改明显同音/近音错词"),
+            "Pass-1.5 blocks poisoned terms, defers auto-learned aliases to LLM context verification, enriches IDE scene tag & protects homophone correction under custom style"
+        )
+
         print("==> Summary: \(passed) passed, \(failed) failed.")
         return failed == 0 ? 0 : 1
     }
