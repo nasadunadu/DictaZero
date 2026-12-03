@@ -156,10 +156,20 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 11) {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("语音翻译快捷键")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(TZTheme.inkPrimary)
-                            Text("按此键说话，胶囊显示原稿、译文直接上屏")
+                            HStack(spacing: 6) {
+                                Text("语音翻译快捷键")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(TZTheme.inkPrimary)
+                                Text("Beta")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(TZTheme.cyan)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(TZTheme.cyan.opacity(0.14))
+                                    .clipShape(Capsule())
+                                    .overlay(Capsule().strokeBorder(TZTheme.cyan.opacity(0.32), lineWidth: 0.7))
+                            }
+                            Text("按此键说话，先纠错原稿、再按纠错稿翻译直上屏")
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(TZTheme.inkMuted)
                         }
