@@ -44,12 +44,14 @@ public struct CloudASRFailoverGate {
 /// `AudioDeviceID` (such as the MacBook Built-In Microphone while AirPods/Bluetooth headphones remain the system
 /// default input/output). Completely avoids `AVAudioEngine.inputNode`'s 24kHz-vs-48kHz bus format mismatch that
 /// silently dropped all tap callbacks (`callbacks = 0`) when overriding a Bluetooth input device via `setDeviceID`.
-final class DirectAUHALMicCapture {
+final class DirectAUHALMicCapture: @unchecked Sendable {
     let deviceID: AudioDeviceID
     let sampleRate: Double
     private(set) var configuredBufferFrameSize: UInt32 = DictationCoreContract.auhalDesiredBufferFrames
     private var audioUnit: AudioComponentInstance?
+    private var inputChannelCount: Int = 1
     private var scratchBuffer: [Float]
+    private var rawInterleavedScratch: [Float] = []
     private var onSamples: ((UnsafePointer<Float>, Int) -> Void)?
     private(set) var isRunning: Bool = false
 
@@ -89,7 +91,7 @@ final class DirectAUHALMicCapture {
 
         var dev = deviceID
         st = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &dev, UInt32(MemoryLayout<AudioDeviceID>.size))
-        guard st == noErr else { throw fail(st, "绑定内置麦克风失败") }
+        guard st == noErr else { throw fail(st, "绑定麦克风设备失败") }
 
         var hwFmt = AudioStreamBasicDescription()
         var fmtSize = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
@@ -109,7 +111,27 @@ final class DirectAUHALMicCapture {
             mReserved: 0
         )
         st = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &clientFmt, UInt32(MemoryLayout<AudioStreamBasicDescription>.size))
-        guard st == noErr else { throw fail(st, "设置 AUHAL 单声道格式失败") }
+        if st != noErr && hwFmt.mChannelsPerFrame > 1 {
+            let ch = hwFmt.mChannelsPerFrame
+            let bytesPerFrame = 4 * ch
+            var multiFmt = AudioStreamBasicDescription(
+                mSampleRate: hwFmt.mSampleRate,
+                mFormatID: kAudioFormatLinearPCM,
+                mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+                mBytesPerPacket: bytesPerFrame,
+                mFramesPerPacket: 1,
+                mBytesPerFrame: bytesPerFrame,
+                mChannelsPerFrame: ch,
+                mBitsPerChannel: 32,
+                mReserved: 0
+            )
+            st = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &multiFmt, UInt32(MemoryLayout<AudioStreamBasicDescription>.size))
+            if st == noErr {
+                self.inputChannelCount = Int(ch)
+                self.rawInterleavedScratch = [Float](repeating: 0, count: 4096 * Int(ch))
+            }
+        }
+        guard st == noErr else { throw fail(st, "设置 AUHAL 音频流格式失败") }
 
         var desiredFrames: UInt32 = DictationCoreContract.auhalDesiredBufferFrames
         for scope in [kAudioDevicePropertyScopeInput, kAudioObjectPropertyScopeGlobal] {
@@ -135,6 +157,9 @@ final class DirectAUHALMicCapture {
         if AudioUnitGetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxFrames, &maxFramesSize) == noErr,
            Int(maxFrames) > scratchBuffer.count {
             scratchBuffer = [Float](repeating: 0, count: Int(maxFrames))
+            if inputChannelCount > 1 {
+                rawInterleavedScratch = [Float](repeating: 0, count: Int(maxFrames) * inputChannelCount)
+            }
         }
 
         self.audioUnit = unit
@@ -203,16 +228,47 @@ final class DirectAUHALMicCapture {
             scratchBuffer = [Float](repeating: 0, count: n)
         }
         var renderErr: OSStatus = noErr
-        scratchBuffer.withUnsafeMutableBytes { raw in
-            var abl = AudioBufferList(
-                mNumberBuffers: 1,
-                mBuffers: AudioBuffer(
-                    mNumberChannels: 1,
-                    mDataByteSize: UInt32(n * MemoryLayout<Float>.size),
-                    mData: raw.baseAddress
+        if inputChannelCount <= 1 {
+            scratchBuffer.withUnsafeMutableBytes { raw in
+                var abl = AudioBufferList(
+                    mNumberBuffers: 1,
+                    mBuffers: AudioBuffer(
+                        mNumberChannels: 1,
+                        mDataByteSize: UInt32(n * MemoryLayout<Float>.size),
+                        mData: raw.baseAddress
+                    )
                 )
-            )
-            renderErr = AudioUnitRender(unit, ioActionFlags, inTimeStamp, inBusNumber, inNumberFrames, &abl)
+                renderErr = AudioUnitRender(unit, ioActionFlags, inTimeStamp, inBusNumber, inNumberFrames, &abl)
+            }
+        } else {
+            let chCount = inputChannelCount
+            let neededFloats = n * chCount
+            if rawInterleavedScratch.count < neededFloats {
+                rawInterleavedScratch = [Float](repeating: 0, count: neededFloats)
+            }
+            rawInterleavedScratch.withUnsafeMutableBytes { raw in
+                var abl = AudioBufferList(
+                    mNumberBuffers: 1,
+                    mBuffers: AudioBuffer(
+                        mNumberChannels: UInt32(chCount),
+                        mDataByteSize: UInt32(neededFloats * MemoryLayout<Float>.size),
+                        mData: raw.baseAddress
+                    )
+                )
+                renderErr = AudioUnitRender(unit, ioActionFlags, inTimeStamp, inBusNumber, inNumberFrames, &abl)
+            }
+            if renderErr == noErr {
+                let normScale = 1.0 / sqrt(Float(chCount))
+                for i in 0..<n {
+                    let base = i * chCount
+                    var sum: Float = 0
+                    for ch in 0..<chCount {
+                        sum += rawInterleavedScratch[base + ch]
+                    }
+                    let mixed = sum * normScale
+                    scratchBuffer[i] = max(-1.0, min(1.0, mixed))
+                }
+            }
         }
         if renderErr == noErr {
             scratchBuffer.withUnsafeBufferPointer { ptr in
@@ -233,6 +289,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     private var audioEngine: AVAudioEngine?
     private var directMicCapture: DirectAUHALMicCapture?
     private var defaultInputListenerBlock: AudioObjectPropertyListenerBlock?
+    private var hardwareDevicesListenerBlock: AudioObjectPropertyListenerBlock?
     private var senseVoiceHandle: OpaquePointer?
     private let seedASRClient = VolcSeedASRClient()
     private let openAIASRClient = OpenAITranscriptionClient()
@@ -336,6 +393,20 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     public var openAIASRAPIKey: String = ""
     public var enableWhisperAGC: Bool = true
     public var speechLocale: String = "auto"
+    public var preferredInputDeviceUID: String = "auto" {
+        didSet {
+            guard oldValue != preferredInputDeviceUID else { return }
+            audioControlQueue.async { [weak self] in
+                guard let self else { return }
+                self.sampleLock.lock()
+                let capturing = self.isCaptureActive
+                self.sampleLock.unlock()
+                if !capturing {
+                    self.shutdownAudioHardwareCompletely()
+                }
+            }
+        }
+    }
     public var onPartialResult: ((_ text: String, _ flushTrailingChar: Bool) -> Void)?
     public var onTokenizedPartialResult: ((_ token: UInt64, _ text: String, _ flushTrailingChar: Bool) -> Void)?
     public var onModelReady: (() -> Void)?
@@ -410,6 +481,30 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             &addr,
             audioControlQueue,
             block
+        )
+
+        var devicesAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let devBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            guard let self else { return }
+            self.audioControlQueue.async {
+                self.sampleLock.lock()
+                let capturing = self.isCaptureActive
+                self.sampleLock.unlock()
+                if !capturing {
+                    self.shutdownAudioHardwareCompletely()
+                }
+            }
+        }
+        hardwareDevicesListenerBlock = devBlock
+        _ = AudioObjectAddPropertyListenerBlock(
+            AudioObjectID(kAudioObjectSystemObject),
+            &devicesAddr,
+            audioControlQueue,
+            devBlock
         )
     }
 
@@ -831,8 +926,18 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         return token
     }
 
+    private func resolveCurrentMicRoute() -> MicRouteResolution {
+        let devices = AudioInputDeviceManager.enumerateLiveInputDevices()
+        return AudioInputDeviceManager.resolveEffectiveInputDevice(
+            preferredUID: preferredInputDeviceUID,
+            devices: devices,
+            defaultDeviceID: AudioInputDeviceManager.currentDefaultInputDeviceID(),
+            isClamshellClosed: Self.isMacBookClamshellClosed()
+        )
+    }
+
     /// Wakes hardware microphone immediately on KeyDown (before key release) ONLY when the capture route
-    /// never touches Bluetooth/USB headset microphones (pure Built-In Mac audio OR direct AUHAL Built-In bypass).
+    /// never touches Bluetooth/USB headset microphones (pure Built-In Mac audio).
     public func prewarmHotMicAsync() {
         guard Self.isMicrophoneAuthorized else { return }
         audioControlQueue.async { [weak self] in
@@ -841,7 +946,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             let capturing = self.isCaptureActive
             self.sampleLock.unlock()
             guard !capturing else { return }
-            guard Self.currentRouteSupportsZeroImpactStandby else { return }
+            guard self.resolveCurrentMicRoute().allowsZeroImpactStandby else { return }
             self.idleHardwareShutdownWorkItem?.cancel()
             self.idleHardwareShutdownWorkItem = nil
             do {
@@ -860,14 +965,12 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         }
     }
 
-    private func ensureHotMicRunning(allowBuiltInBluetoothBypass: Bool = true) throws -> AVAudioFormat {
-        // 1. Bluetooth-A2DP-Safe Path: when macOS default input is a Bluetooth headset (AirPods/Sony/Bose)
-        //    and an open MacBook Built-In Microphone is alive, bypass `AVAudioEngine` completely and bind
-        //    a dedicated CoreAudio AUHAL directly to the Built-In Mic.
-        //    This avoids BOTH (a) Bluetooth dropping from 48kHz stereo A2DP into 16kHz mono HFP AND
-        //    (b) AVAudioEngine's 24kHz-vs-48kHz inputNode bus mismatch that silently produced 0 tap callbacks!
-        if allowBuiltInBluetoothBypass, let builtInID = Self.preferredDirectBuiltInInputDeviceID() {
-            if let existingDirect = self.directMicCapture, existingDirect.deviceID == builtInID {
+    private func ensureHotMicRunning(allowDirectBind: Bool = true) throws -> AVAudioFormat {
+        // 1. Direct AUHAL Capture Path: binds either user-selected CoreAudio device UID OR A2DP-safe Built-In Mic
+        //    with Output IO = 0 and 512-frame slice (never changes macOS global default input!).
+        let route = resolveCurrentMicRoute()
+        if allowDirectBind, let targetDeviceID = route.directDeviceID {
+            if let existingDirect = self.directMicCapture, existingDirect.deviceID == targetDeviceID {
                 if !existingDirect.isRunning {
                     try existingDirect.start()
                 }
@@ -876,10 +979,9 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                     return fmt
                 }
             }
-            // Tear down any stale engine/unit before binding direct AUHAL to Built-In Mic
             shutdownAudioHardwareCompletely()
             do {
-                let capture = try DirectAUHALMicCapture(deviceID: builtInID) { [weak self] samples, count in
+                let capture = try DirectAUHALMicCapture(deviceID: targetDeviceID) { [weak self] samples, count in
                     self?.handleIncomingMonoSamples(channel0: samples, count: count)
                 }
                 try capture.start()
@@ -889,9 +991,9 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                     return fmt
                 }
             } catch {
-                // Fall back gracefully to standard AVAudioEngine default input if Built-In AUHAL fails
+                // Fall back gracefully to standard AVAudioEngine default input if direct AUHAL bind fails
                 shutdownAudioHardwareCompletely()
-                return try ensureHotMicRunning(allowBuiltInBluetoothBypass: false)
+                return try ensureHotMicRunning(allowDirectBind: false)
             }
         }
 
@@ -1890,10 +1992,18 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         fallbackRequest = nil
         fallbackTask = nil
 
-        // Keep brief 4s warm standby ONLY when capturing strictly from Built-In Mac mic (either native Built-In
-        // audio OR direct AUHAL Built-In bypass that never touches Bluetooth). Tear down IMMEDIATELY (0s) whenever
-        // capturing from Bluetooth HFP, USB headsets, or virtual devices so macOS restores A2DP right away!
-        if Self.currentAudioRouteAllowsHotStandby || directMicCapture != nil {
+        // Keep brief 4s warm standby ONLY when capturing strictly from Built-In Mac mic.
+        // Tear down IMMEDIATELY (0s) whenever capturing from Bluetooth HFP, USB mics/headsets,
+        // or virtual devices so macOS restores A2DP & releases hardware right away!
+        let allowStandby: Bool = {
+            let route = resolveCurrentMicRoute()
+            guard route.allowsZeroImpactStandby else { return false }
+            if let direct = directMicCapture {
+                return direct.deviceID == Self.findLiveBuiltInInputDeviceID()
+            }
+            return Self.currentAudioRouteAllowsHotStandby
+        }()
+        if allowStandby {
             scheduleIdleHardwareShutdown()
         } else {
             shutdownAudioHardwareCompletely()

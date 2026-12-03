@@ -22,6 +22,9 @@ enum TypeZeroMain {
         if let idx = CommandLine.arguments.firstIndex(of: "--dump-engines-qa"), idx + 1 < CommandLine.arguments.count {
             exit(SelfTestSuite.dumpEnginesQASnapshots(outDir: CommandLine.arguments[idx + 1]))
         }
+        if let idx = CommandLine.arguments.firstIndex(of: "--dump-mic-translate-qa"), idx + 1 < CommandLine.arguments.count {
+            exit(SelfTestSuite.dumpMicTranslateQASnapshots(outDir: CommandLine.arguments[idx + 1]))
+        }
         AppLaunchGuard.enforceSingleInstanceBeforeAppLaunch()
         TypeZeroApp.main()
     }
@@ -290,6 +293,124 @@ private struct TypeZeroMenuBarPopover: View {
                 ) {
                     presentMainWindow(tab: .settings)
                 }
+            }
+
+            // 4b. Compact Translation & Multi-Mic Quick Switcher (strictly hidden when unused / single mic)
+            if appState.llmConfig.enableTranslationHotkey || appState.shouldShowMicDevicePicker {
+                VStack(spacing: 0) {
+                    if appState.llmConfig.enableTranslationHotkey {
+                        HStack(spacing: 7) {
+                            Image(systemName: "globe")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(TZTheme.cyan)
+                                .frame(width: 18)
+                            Text("翻译")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(TZTheme.inkPrimary)
+                            Text(appState.activeTranslateTriggerCompactLabel)
+                                .font(TZFont.mono(9.5, weight: .semibold))
+                                .foregroundStyle(TZTheme.inkSecondary)
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 1.5)
+                                .background(TZTheme.recessedWell)
+                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+
+                            Spacer(minLength: 4)
+
+                            Menu(appState.translationSourceOption.shortBadge) {
+                                ForEach(TranslationSourceOption.allOptions) { srcOpt in
+                                    Button(srcOpt.displayName) { appState.setTranslationSource(srcOpt) }
+                                }
+                            }
+                            .menuStyle(.borderlessButton)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(TZTheme.inkPrimary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(TZTheme.cardElevated)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(TZTheme.cardBorder, lineWidth: 0.7))
+                            .fixedSize()
+
+                            Button {
+                                appState.swapTranslationLanguages()
+                            } label: {
+                                Image(systemName: "arrow.left.arrow.right")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(TZTheme.accent)
+                            }
+                            .buttonStyle(.plain)
+
+                            Menu(appState.llmConfig.translationTargetLanguage.shortBadge) {
+                                ForEach(TranslationLanguage.allCases) { targetOpt in
+                                    Button(targetOpt.displayName) { appState.setTranslationTarget(targetOpt) }
+                                }
+                            }
+                            .menuStyle(.borderlessButton)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(TZTheme.inkPrimary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(TZTheme.cardElevated)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(TZTheme.cardBorder, lineWidth: 0.7))
+                            .fixedSize()
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                    }
+
+                    if appState.llmConfig.enableTranslationHotkey && appState.shouldShowMicDevicePicker {
+                        TZHairline(leadingInset: 38)
+                    }
+
+                    if appState.shouldShowMicDevicePicker {
+                        HStack(spacing: 8) {
+                            Image(systemName: "mic.fill")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(TZTheme.accent)
+                                .frame(width: 18)
+                            Text("麦克风")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(TZTheme.inkPrimary)
+                            Circle()
+                                .fill(appState.resolvedMicRoute.isPreferredDisconnected ? TZTheme.amber : Color(red: 0.07, green: 0.80, blue: 0.44))
+                                .frame(width: 6.5, height: 6.5)
+                            Spacer(minLength: 4)
+                            Menu(appState.llmConfig.preferredMicDeviceUID == "auto" ? "自动 · \(appState.activeResolvedMicName)" : appState.activeResolvedMicName) {
+                                Button("自动（推荐）") { appState.selectMicDevice(uid: "auto", name: "") }
+                                ForEach(AudioInputDeviceCategory.allCases, id: \.rawValue) { cat in
+                                    let catDevs = appState.availableInputDevices.filter { $0.category == cat }
+                                    if !catDevs.isEmpty {
+                                        Section(cat.sectionTitle) {
+                                            ForEach(catDevs) { dev in
+                                                Button(dev.name) { appState.selectMicDevice(uid: dev.uid, name: dev.name) }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            .menuStyle(.borderlessButton)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(TZTheme.inkPrimary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .frame(maxWidth: 156, alignment: .trailing)
+                            .background(TZTheme.cardElevated)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(TZTheme.cardBorder, lineWidth: 0.7))
+                            .fixedSize()
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                    }
+                }
+                .background(TZTheme.cardBg)
+                .clipShape(RoundedRectangle(cornerRadius: 10.5, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10.5, style: .continuous)
+                        .strokeBorder(TZTheme.cardBorder, lineWidth: 0.9)
+                )
             }
 
             // 5. Grouped Quick Toggles Card

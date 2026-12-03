@@ -9,6 +9,11 @@ public enum RecordedShortcutResult: Equatable, Sendable {
     case cancelled
 }
 
+public enum HotkeyChannel: String, Equatable, Sendable {
+    case dictate
+    case translate
+}
+
 /// Supports all Left & Right macOS single-modifier keys (`Fn`, `Left/Right Option`, `Left/Right Command`,
 /// `Left/Right Control`, `Left/Right Shift`), `Option + Space`, and arbitrary custom Carbon combos,
 /// in both Tap-to-Toggle and Hold-to-Talk modes, while ignoring TypeZero's own synthetic typewriter keystrokes (`0x545A_5359`).
@@ -43,6 +48,31 @@ public final class HotkeyMonitor {
         }
     }
 
+    public var translateEnabled: Bool = true {
+        didSet {
+            if isStarted {
+                refreshCarbonHotKeyRegistration()
+            }
+        }
+    }
+
+    public var translateTriggerOption: TriggerKeyOption = .rightOption {
+        didSet {
+            resetTransientKeyState()
+            if isStarted {
+                refreshCarbonHotKeyRegistration()
+            }
+        }
+    }
+
+    public var translateCustomSpec: CustomHotkeySpec = CustomHotkeySpec(keyCode: 17, carbonModifiers: UInt32(optionKey), label: "⌥ + T") {
+        didSet {
+            if isStarted && translateTriggerOption == .custom {
+                refreshCarbonHotKeyRegistration()
+            }
+        }
+    }
+
     public var behavior: TriggerBehavior = .tapToggle {
         didSet {
             resetTransientKeyState()
@@ -52,6 +82,8 @@ public final class HotkeyMonitor {
     public var onPrewarmMic: (() -> Void)?
     public var onTriggerStart: (() -> Void)?
     public var onTriggerStop: (() -> Void)?
+    public var onTriggerChannelStart: ((HotkeyChannel) -> Void)?
+    public var onTriggerChannelStop: ((HotkeyChannel) -> Void)?
     public var onCancel: (() -> Void)?
     /// Fires when the user physically presses bare `Return` / `Numpad Enter` / `Cmd+Return` (not Shift/Opt newline),
     /// allowing TypeZero to immediately abort post-polish pasting if the user already sent the message!
@@ -68,9 +100,12 @@ public final class HotkeyMonitor {
     private var localMouseMonitor: Any?
 
     private var carbonHotKeyRef: EventHotKeyRef?
+    private var translateCarbonHotKeyRef: EventHotKeyRef?
     private var carbonEventHandlerRef: EventHandlerRef?
 
     private var isModifierPhysicallyDown: Bool = false
+    private var activeDownChannel: HotkeyChannel?
+    private var activeRecordingChannel: HotkeyChannel?
     private var otherKeyPressedDuringHold: Bool = false
     private var isRecordingToggledOn: Bool = false
     private var holdDidFireStart: Bool = false
@@ -95,6 +130,8 @@ public final class HotkeyMonitor {
         isRecordingToggledOn = active
         if !active {
             isModifierPhysicallyDown = false
+            activeDownChannel = nil
+            activeRecordingChannel = nil
             holdDidFireStart = false
             pendingHoldStartWorkItem?.cancel()
             pendingHoldStartWorkItem = nil
@@ -105,9 +142,102 @@ public final class HotkeyMonitor {
         pendingHoldStartWorkItem?.cancel()
         pendingHoldStartWorkItem = nil
         isModifierPhysicallyDown = false
+        activeDownChannel = nil
         otherKeyPressedDuringHold = false
         holdDidFireStart = false
         swallowNextReleaseAfterInstantStop = false
+    }
+
+    private func fireStart(channel: HotkeyChannel) {
+        if let cb = onTriggerChannelStart {
+            cb(channel)
+        } else if channel == .dictate {
+            onTriggerStart?()
+        }
+    }
+
+    private func fireStop(channel: HotkeyChannel) {
+        if let cb = onTriggerChannelStop {
+            cb(channel)
+        } else {
+            onTriggerStop?()
+        }
+    }
+
+    private func option(for channel: HotkeyChannel) -> TriggerKeyOption {
+        channel == .translate ? translateTriggerOption : triggerOption
+    }
+
+    private var hasDistinctTranslateSingleModifier: Bool {
+        translateEnabled
+            && translateTriggerOption.isSingleModifierKey
+            && !Self.triggersConflict(
+                optionA: triggerOption,
+                customA: customSpec,
+                optionB: translateTriggerOption,
+                customB: translateCustomSpec
+            )
+    }
+
+    private func matchedSingleModifierPressChannel(keyCode: UInt16, rawFlags: UInt) -> HotkeyChannel? {
+        if triggerOption.isSingleModifierKey,
+           Self.matchesSingleModifierPress(option: triggerOption, keyCode: keyCode, rawFlags: rawFlags) {
+            return .dictate
+        }
+        if hasDistinctTranslateSingleModifier,
+           Self.matchesSingleModifierPress(option: translateTriggerOption, keyCode: keyCode, rawFlags: rawFlags) {
+            return .translate
+        }
+        return nil
+    }
+
+    public static func triggersConflict(
+        optionA: TriggerKeyOption,
+        customA: CustomHotkeySpec,
+        optionB: TriggerKeyOption,
+        customB: CustomHotkeySpec
+    ) -> Bool {
+        func resolvedComboSpec(_ opt: TriggerKeyOption, _ custom: CustomHotkeySpec) -> CustomHotkeySpec? {
+            switch opt {
+            case .optionSpace:
+                return CustomHotkeySpec(keyCode: 49, carbonModifiers: UInt32(optionKey), label: "⌥ + Space")
+            case .custom:
+                return custom
+            default:
+                return nil
+            }
+        }
+        if optIsSingle(optionA) && optIsSingle(optionB) {
+            return optionA == optionB
+        }
+        if let comboA = resolvedComboSpec(optionA, customA),
+           let comboB = resolvedComboSpec(optionB, customB) {
+            return comboA.keyCode == comboB.keyCode && comboA.carbonModifiers == comboB.carbonModifiers
+        }
+        return false
+    }
+
+    private static func optIsSingle(_ option: TriggerKeyOption) -> Bool {
+        option.isSingleModifierKey
+    }
+
+    public static func recommendedNonConflictingTranslateTrigger(
+        for dictateOption: TriggerKeyOption,
+        dictateCustom: CustomHotkeySpec
+    ) -> (TriggerKeyOption, CustomHotkeySpec) {
+        let fallbackSpec = CustomHotkeySpec(keyCode: 17, carbonModifiers: UInt32(optionKey), label: "⌥ + T")
+        let candidates: [(TriggerKeyOption, CustomHotkeySpec)] = [
+            (.rightOption, fallbackSpec),
+            (.rightCommand, fallbackSpec),
+            (.custom, fallbackSpec),
+            (.custom, CustomHotkeySpec(keyCode: 17, carbonModifiers: UInt32(controlKey), label: "⌃ + T"))
+        ]
+        for cand in candidates {
+            if !triggersConflict(optionA: dictateOption, customA: dictateCustom, optionB: cand.0, customB: cand.1) {
+                return cand
+            }
+        }
+        return (.custom, fallbackSpec)
     }
 
     public func start() {
@@ -277,12 +407,20 @@ public final class HotkeyMonitor {
                     &receivedID
                 )
                 guard status == noErr,
-                      receivedID.signature == OSType(0x545A_484B),
-                      receivedID.id == 1 else {
+                      receivedID.signature == OSType(0x545A_484B) else {
+                    return OSStatus(eventNotHandledErr)
+                }
+                let channel: HotkeyChannel
+                switch receivedID.id {
+                case 1:
+                    channel = .dictate
+                case 2:
+                    channel = .translate
+                default:
                     return OSStatus(eventNotHandledErr)
                 }
                 let kind = GetEventKind(eventRef)
-                monitor.handleCarbonHotKeyEvent(kind: kind)
+                monitor.handleCarbonHotKeyEvent(channel: channel, kind: kind)
                 return noErr
             },
             eventTypes.count,
@@ -297,67 +435,105 @@ public final class HotkeyMonitor {
             UnregisterEventHotKey(ref)
             carbonHotKeyRef = nil
         }
+        if let ref = translateCarbonHotKeyRef {
+            UnregisterEventHotKey(ref)
+            translateCarbonHotKeyRef = nil
+        }
+    }
+
+    private func comboSpec(for option: TriggerKeyOption, custom: CustomHotkeySpec) -> CustomHotkeySpec? {
+        switch option {
+        case .optionSpace:
+            return CustomHotkeySpec(keyCode: 49, carbonModifiers: UInt32(optionKey), label: "⌥ + Space")
+        case .custom:
+            return custom
+        default:
+            return nil
+        }
     }
 
     private func refreshCarbonHotKeyRegistration() {
         unregisterCarbonHotKey()
-        guard !triggerOption.isSingleModifierKey else { return }
 
-        let targetSpec: CustomHotkeySpec
-        switch triggerOption {
-        case .optionSpace:
-            targetSpec = CustomHotkeySpec(keyCode: 49, carbonModifiers: UInt32(optionKey), label: "⌥ + Space")
-        case .custom:
-            targetSpec = customSpec
-        default:
-            return
+        if !triggerOption.isSingleModifierKey,
+           let targetSpec = comboSpec(for: triggerOption, custom: customSpec) {
+            let hotKeyID = EventHotKeyID(signature: OSType(0x545A_484B), id: 1) // 'TZHK' #1 Dictate
+            let status = RegisterEventHotKey(
+                UInt32(targetSpec.keyCode),
+                targetSpec.carbonModifiers,
+                hotKeyID,
+                GetApplicationEventTarget(),
+                0,
+                &carbonHotKeyRef
+            )
+            if status != noErr {
+                let label = targetSpec.label
+                DispatchQueue.main.async { [weak self] in
+                    self?.onRegistrationFailed?(label)
+                }
+            }
         }
 
-        let hotKeyID = EventHotKeyID(signature: OSType(0x545A_484B), id: 1) // 'TZHK'
-        let status = RegisterEventHotKey(
-            UInt32(targetSpec.keyCode),
-            targetSpec.carbonModifiers,
-            hotKeyID,
-            GetApplicationEventTarget(),
-            0,
-            &carbonHotKeyRef
-        )
-        if status != noErr {
-            let label = targetSpec.label
-            DispatchQueue.main.async { [weak self] in
-                self?.onRegistrationFailed?(label)
+        if translateEnabled,
+           !translateTriggerOption.isSingleModifierKey,
+           !Self.triggersConflict(optionA: triggerOption, customA: customSpec, optionB: translateTriggerOption, customB: translateCustomSpec),
+           let translateSpec = comboSpec(for: translateTriggerOption, custom: translateCustomSpec) {
+            let translateID = EventHotKeyID(signature: OSType(0x545A_484B), id: 2) // 'TZHK' #2 Translate
+            let status = RegisterEventHotKey(
+                UInt32(translateSpec.keyCode),
+                translateSpec.carbonModifiers,
+                translateID,
+                GetApplicationEventTarget(),
+                0,
+                &translateCarbonHotKeyRef
+            )
+            if status != noErr {
+                let label = translateSpec.label
+                DispatchQueue.main.async { [weak self] in
+                    self?.onRegistrationFailed?(label)
+                }
             }
         }
     }
 
-    private func handleCarbonHotKeyEvent(kind: UInt32) {
-        guard !isCapturingShortcut, !triggerOption.isSingleModifierKey else { return }
+    private func handleCarbonHotKeyEvent(channel: HotkeyChannel, kind: UInt32) {
+        let opt = option(for: channel)
+        guard !isCapturingShortcut, !opt.isSingleModifierKey else { return }
+        if channel == .translate && !translateEnabled { return }
 
         if kind == UInt32(kEventHotKeyPressed) {
             switch behavior {
             case .tapToggle:
                 if isRecordingToggledOn {
                     isRecordingToggledOn = false
-                    DispatchQueue.main.async { self.onTriggerStop?() }
+                    let stopChan = activeRecordingChannel ?? channel
+                    activeRecordingChannel = nil
+                    DispatchQueue.main.async { self.fireStop(channel: stopChan) }
                 } else {
                     isRecordingToggledOn = true
-                    DispatchQueue.main.async { self.onTriggerStart?() }
+                    activeRecordingChannel = channel
+                    DispatchQueue.main.async { self.fireStart(channel: channel) }
                 }
             case .holdToTalk:
                 if !isModifierPhysicallyDown {
                     isModifierPhysicallyDown = true
+                    activeDownChannel = channel
                     holdDidFireStart = true
                     isRecordingToggledOn = true
-                    DispatchQueue.main.async { self.onTriggerStart?() }
+                    activeRecordingChannel = channel
+                    DispatchQueue.main.async { self.fireStart(channel: channel) }
                 }
             }
         } else if kind == UInt32(kEventHotKeyReleased) {
-            if behavior == .holdToTalk, isModifierPhysicallyDown {
+            if behavior == .holdToTalk, isModifierPhysicallyDown, activeDownChannel == channel {
                 isModifierPhysicallyDown = false
+                activeDownChannel = nil
                 if holdDidFireStart {
                     holdDidFireStart = false
                     isRecordingToggledOn = false
-                    DispatchQueue.main.async { self.onTriggerStop?() }
+                    let stopChan = activeRecordingChannel ?? channel
+                    activeRecordingChannel = nil
+                    DispatchQueue.main.async { self.fireStop(channel: stopChan) }
                 }
             }
         }
@@ -410,7 +586,8 @@ public final class HotkeyMonitor {
     }
 
     private func handleFlagsChanged(_ event: NSEvent) {
-        guard !isCapturingShortcut, triggerOption.isSingleModifierKey else { return }
+        let anySingleModifier = triggerOption.isSingleModifierKey || hasDistinctTranslateSingleModifier
+        guard !isCapturingShortcut, anySingleModifier else { return }
         if let cg = event.cgEvent,
            cg.getIntegerValueField(.eventSourceUserData) == Self.syntheticEventMarker {
             return
@@ -433,6 +610,7 @@ public final class HotkeyMonitor {
         if behavior == .holdToTalk && holdDidFireStart {
             holdDidFireStart = false
             isRecordingToggledOn = false
+            activeRecordingChannel = nil
             DispatchQueue.main.async { self.onCancel?() }
         }
     }
@@ -440,39 +618,52 @@ public final class HotkeyMonitor {
     private func handleTapToggle(_ event: NSEvent) {
         let rawFlags = event.modifierFlags.rawValue
         if swallowNextReleaseAfterInstantStop {
-            if Self.matchesSingleModifierRelease(option: triggerOption, keyCode: event.keyCode, rawFlags: rawFlags) {
+            let downChan = activeDownChannel ?? activeRecordingChannel ?? .dictate
+            let downOpt = option(for: downChan)
+            if downOpt.isSingleModifierKey,
+               Self.matchesSingleModifierRelease(option: downOpt, keyCode: event.keyCode, rawFlags: rawFlags) {
                 swallowNextReleaseAfterInstantStop = false
                 isModifierPhysicallyDown = false
+                activeDownChannel = nil
             }
             return
         }
 
         if !isModifierPhysicallyDown {
             guard NSEvent.pressedMouseButtons == 0,
-                  Self.matchesSingleModifierPress(option: triggerOption, keyCode: event.keyCode, rawFlags: rawFlags) else { return }
+                  let matchedChannel = matchedSingleModifierPressChannel(keyCode: event.keyCode, rawFlags: rawFlags) else {
+                return
+            }
             isModifierPhysicallyDown = true
+            activeDownChannel = matchedChannel
             otherKeyPressedDuringHold = false
 
             if isRecordingToggledOn {
                 isRecordingToggledOn = false
                 swallowNextReleaseAfterInstantStop = true
-                DispatchQueue.main.async { self.onTriggerStop?() }
+                let stopChan = activeRecordingChannel ?? matchedChannel
+                activeRecordingChannel = nil
+                DispatchQueue.main.async { self.fireStop(channel: stopChan) }
             } else {
                 // KeyDown zero-wait mic pre-roll: wake hardware mic & fill pre-roll ring buffer BEFORE key release!
                 DispatchQueue.main.async { self.onPrewarmMic?() }
             }
         } else {
-            if Self.hasConflictingModifiers(option: triggerOption, rawFlags: rawFlags) || NSEvent.pressedMouseButtons != 0 {
+            let downChan = activeDownChannel ?? .dictate
+            let opt = option(for: downChan)
+            if Self.hasConflictingModifiers(option: opt, rawFlags: rawFlags) || NSEvent.pressedMouseButtons != 0 {
                 otherKeyPressedDuringHold = true
             }
-            guard Self.matchesSingleModifierRelease(option: triggerOption, keyCode: event.keyCode, rawFlags: rawFlags) else { return }
+            guard Self.matchesSingleModifierRelease(option: opt, keyCode: event.keyCode, rawFlags: rawFlags) else { return }
             isModifierPhysicallyDown = false
+            activeDownChannel = nil
 
             guard !otherKeyPressedDuringHold, NSEvent.pressedMouseButtons == 0 else { return }
 
             if !isRecordingToggledOn {
                 isRecordingToggledOn = true
-                DispatchQueue.main.async { self.onTriggerStart?() }
+                activeRecordingChannel = downChan
+                DispatchQueue.main.async { self.fireStart(channel: downChan) }
             }
         }
     }
@@ -481,53 +672,66 @@ public final class HotkeyMonitor {
         let rawFlags = event.modifierFlags.rawValue
         if !isModifierPhysicallyDown {
             guard NSEvent.pressedMouseButtons == 0,
-                  Self.matchesSingleModifierPress(option: triggerOption, keyCode: event.keyCode, rawFlags: rawFlags) else { return }
+                  let matchedChannel = matchedSingleModifierPressChannel(keyCode: event.keyCode, rawFlags: rawFlags) else {
+                return
+            }
+            let opt = option(for: matchedChannel)
             isModifierPhysicallyDown = true
+            activeDownChannel = matchedChannel
             otherKeyPressedDuringHold = false
             holdDidFireStart = false
             pendingHoldStartWorkItem?.cancel()
             pendingHoldStartWorkItem = nil
 
-            if triggerOption.isComboProneLeftModifier {
+            if opt.isComboProneLeftModifier {
                 // Wake mic immediately on KeyDown so 180ms combo-debounce never clips the opening syllable!
                 DispatchQueue.main.async { self.onPrewarmMic?() }
                 // 180ms intentional-hold guard on Left Cmd/Shift/Opt/Ctrl so thumb grazes & `⌘+C` / `⌥+Click` NEVER trigger!
                 let work = DispatchWorkItem { [weak self] in
                     guard let self,
                           self.isModifierPhysicallyDown,
+                          self.activeDownChannel == matchedChannel,
                           !self.otherKeyPressedDuringHold,
                           NSEvent.pressedMouseButtons == 0 else { return }
                     self.holdDidFireStart = true
                     self.isRecordingToggledOn = true
-                    self.onTriggerStart?()
+                    self.activeRecordingChannel = matchedChannel
+                    self.fireStart(channel: matchedChannel)
                 }
                 pendingHoldStartWorkItem = work
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
             } else {
                 holdDidFireStart = true
                 isRecordingToggledOn = true
-                DispatchQueue.main.async { self.onTriggerStart?() }
+                activeRecordingChannel = matchedChannel
+                DispatchQueue.main.async { self.fireStart(channel: matchedChannel) }
             }
         } else {
-            if Self.hasConflictingModifiers(option: triggerOption, rawFlags: rawFlags) {
+            let downChan = activeDownChannel ?? .dictate
+            let opt = option(for: downChan)
+            if Self.hasConflictingModifiers(option: opt, rawFlags: rawFlags) {
                 otherKeyPressedDuringHold = true
                 pendingHoldStartWorkItem?.cancel()
                 pendingHoldStartWorkItem = nil
                 if holdDidFireStart {
                     holdDidFireStart = false
                     isRecordingToggledOn = false
+                    activeRecordingChannel = nil
                     DispatchQueue.main.async { self.onCancel?() }
                 }
             }
-            guard Self.matchesSingleModifierRelease(option: triggerOption, keyCode: event.keyCode, rawFlags: rawFlags) else { return }
+            guard Self.matchesSingleModifierRelease(option: opt, keyCode: event.keyCode, rawFlags: rawFlags) else { return }
             pendingHoldStartWorkItem?.cancel()
             pendingHoldStartWorkItem = nil
             isModifierPhysicallyDown = false
+            activeDownChannel = nil
 
             if holdDidFireStart && !otherKeyPressedDuringHold {
                 holdDidFireStart = false
                 isRecordingToggledOn = false
-                DispatchQueue.main.async { self.onTriggerStop?() }
+                let stopChan = activeRecordingChannel ?? downChan
+                activeRecordingChannel = nil
+                DispatchQueue.main.async { self.fireStop(channel: stopChan) }
             } else {
                 holdDidFireStart = false
             }

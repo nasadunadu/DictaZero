@@ -172,6 +172,14 @@ struct HistoryView: View {
                                 .padding(.vertical, 1.5)
                                 .background(TZTheme.accentSoft)
                                 .clipShape(Capsule())
+                        } else if rec.mode == .translate {
+                            Text(rec.translationSummary.map { "译 · \($0)" } ?? "翻译")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(TZTheme.cyan)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(TZTheme.cyanSoft)
+                                .clipShape(Capsule())
                         }
 
                         Text("\(rec.polishLatencyMs) ms · \(String(format: "%.1fs", rec.durationSeconds))")

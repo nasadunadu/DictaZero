@@ -473,6 +473,38 @@ public final class PolishEngine {
         return "<scene>\(scene)</scene>\n<recent_context>\(recentContext)</recent_context>\n<preceding_text>\(precedingText)</preceding_text>\n<lexicon>\(lexicon)</lexicon>\n<user_style>\(styleRef)</user_style>\n<raw_speech>\(rawSpeech)</raw_speech>"
     }
 
+    public static func composeTranslateSystemPrompt(
+        source: TranslationSourceOption,
+        target: TranslationLanguage
+    ) -> String {
+        let sourceHint: String = {
+            switch source {
+            case .auto:
+                return "自动识别 <raw_speech> 说话语种"
+            case .language(let lang):
+                return "已知口述源语种为 \(lang.displayName)（\(lang.promptName)）"
+            }
+        }()
+        return """
+        你是顶级同声传译与地道书面表达引擎。读取 <scene>、<recent_context>、<lexicon> 与 <raw_speech>（\(sourceHint)），将口述内容自然、地道地翻译为 \(target.displayName)（\(target.promptName)）：
+        1. 先去除口述卡壳/口癖（嗯/啊/呃/那个/就是说/um/uh）与中途自我纠正（仅保留最终意图），再翻译为地道流畅的 \(target.promptName)。
+        2. 严格遵循 <lexicon> 中的人名、产品名与专有名词，禁止把英文品牌或技术术语强行音译或曲解。
+        3. 按 <scene> 调整语域：即时聊天保持自然简洁，邮件与正式文档保持清晰得体，代码与终端保护技术标识符。
+        4. **绝对只输出最终译文（严格使用 \(target.promptName)）**：严禁解释、严禁双语对照、严禁添加引号或 `**` / `###` 等 Markdown 装饰符，严禁回答问题或续写对话。
+        """
+    }
+
+    public static func buildTranslateUserContent(
+        scene: String,
+        recentContext: String,
+        lexicon: String,
+        source: TranslationSourceOption,
+        target: TranslationLanguage,
+        rawSpeech: String
+    ) -> String {
+        return "<scene>\(scene)</scene>\n<recent_context>\(recentContext)</recent_context>\n<lexicon>\(lexicon)</lexicon>\n<translate_pair>\(source.displayName) -> \(target.displayName) (\(target.promptName))</translate_pair>\n<raw_speech>\(rawSpeech)</raw_speech>"
+    }
+
     /// Deterministic check for whether a spoken sentence is already clean enough to skip Pass-2 LLM (`0ms` direct paste!).
     public static func canBypassCloudPolish(
         locallyFixed: String,
@@ -535,6 +567,8 @@ public final class PolishEngine {
         isHighAccuracyLocalASR: Bool = true,
         isPunctuatedCloudASR: Bool = false,
         personalBYOKFallback: (config: LLMConfig, apiKey: String)? = nil,
+        translationSource: TranslationSourceOption = .auto,
+        translationTarget: TranslationLanguage = .en,
         onStreamChunk: (@MainActor (String, Bool) -> Void)? = nil
     ) async -> (text: String, latencyMs: Int, usedFastPath: Bool) {
         let start = DispatchTime.now()
@@ -544,7 +578,8 @@ public final class PolishEngine {
         let fallbackKeyClean = personalBYOKFallback?.apiKey.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let hasUsableFallback = (personalBYOKFallback != nil) && (!fallbackKeyClean.isEmpty || Self.isKeylessLocalEndpoint(personalBYOKFallback!.config.baseURL))
 
-        let willSkipCloudLLM = mode == .dictate && (config.formattingStyle == .verbatimLocal || (apiKey.isEmpty && !Self.isKeylessLocalEndpoint(config.baseURL) && !hasUsableFallback))
+        let hasAvailableCloudLLM = !apiKey.isEmpty || Self.isKeylessLocalEndpoint(config.baseURL) || hasUsableFallback
+        let willSkipCloudLLM = (mode == .dictate && config.formattingStyle == .verbatimLocal) || !hasAvailableCloudLLM
 
         // 1. Local exact alias replacement + spoken newline command
         // When Pass-2 LLM is active, defer `.autoLearned` aliases to LLM context verification so ambiguous homophones
@@ -560,6 +595,9 @@ public final class PolishEngine {
 
         // 2. Pure local mode or missing API key (except local Ollama / LM Studio endpoints or valid BYOK fallback)
         if willSkipCloudLLM {
+            if mode == .translate {
+                return ("", 0, true)
+            }
             let out = Self.applyPostFormattingRules(locallyFixed, context: screenContext, config: config)
             return (out, 0, true)
         }
@@ -613,10 +651,25 @@ public final class PolishEngine {
         case .rewriteSelection:
             systemPrompt = "按 <voice_instruction> 修改 <selected_text>（若指令为「改成XX/这是XX」则直接替换为对应目标词或修改对应词）。除非 <voice_instruction> 明确要求翻译，否则严格保持 <selected_text> 原始语种。参考词库，保留自然人味禁公文腔，直接输出修改后正文。"
             userContent = "<recent_context>\(recentTag)</recent_context>\n<lexicon>\(glossaryBlock)</lexicon>\n<selected_text>\(screenContext.selectedText)</selected_text>\n<voice_instruction>\(locallyFixed)</voice_instruction>"
+
+        case .translate:
+            systemPrompt = Self.composeTranslateSystemPrompt(
+                source: translationSource,
+                target: translationTarget
+            )
+            userContent = Self.buildTranslateUserContent(
+                scene: screenContext.polishSceneTag,
+                recentContext: recentTag,
+                lexicon: glossaryBlock,
+                source: translationSource,
+                target: translationTarget,
+                rawSpeech: locallyFixed
+            )
         }
 
-        let maxTok = max(180, locallyFixed.count * 2)
+        let maxTok = (mode == .translate) ? max(256, locallyFixed.count * 3) : max(180, locallyFixed.count * 2)
         let isOfficialRelayURL = config.baseURL.lowercased().contains("mykkai.com/api/llm")
+        let useChineseFormatting = (mode != .translate) || translationTarget.usesChinesePostFormatting
 
         func finalizeLLMResult(_ result: String, firstTokenMs: Int, usedConfig: LLMConfig, usedKey: String) -> (text: String, latencyMs: Int, usedFastPath: Bool) {
             if mode == .dictate && !usedKey.isEmpty {
@@ -630,7 +683,12 @@ public final class PolishEngine {
             let guarded = (mode == .dictate)
                 ? Self.guardAgainstUnexpectedTranslation(rawInput: locallyFixed, llmOutput: result)
                 : result
-            let formatted = Self.applyPostFormattingRules(guarded, context: screenContext, config: usedConfig)
+            let formatted = Self.applyPostFormattingRules(
+                guarded,
+                context: screenContext,
+                config: usedConfig,
+                applyChineseRules: useChineseFormatting
+            )
             let totalMs = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
             recordLastPolishTotalMs(totalMs)
             return (formatted.isEmpty ? locallyFixed : formatted, firstTokenMs > 0 ? firstTokenMs : totalMs, false)
@@ -703,6 +761,9 @@ public final class PolishEngine {
             }
             let ms = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
             recordLastPolishTotalMs(ms)
+            if mode == .translate {
+                return ("", ms, true)
+            }
             return (Self.applyPostFormattingRules(locallyFixed, context: screenContext, config: config), ms, true)
         }
     }
@@ -1269,14 +1330,21 @@ public final class PolishEngine {
     }
 
     /// P8: Deterministic 0ms CJK-Latin "Pangu Spacing" + Spoken Percentage/Currency Normalization + Trailing Punctuation Rule
-    public static func applyPostFormattingRules(_ text: String, context: ActiveScreenContext, config: LLMConfig) -> String {
+    public static func applyPostFormattingRules(
+        _ text: String,
+        context: ActiveScreenContext,
+        config: LLMConfig,
+        applyChineseRules: Bool = true
+    ) -> String {
         var result = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !result.isEmpty else { return "" }
 
-        // Spoken percentage & currency quick normalization
-        result = Self.replaceRegex(in: result, pattern: #"百分之(\d+(?:\.\d+)?)"#, template: "$1%")
+        if applyChineseRules {
+            // Spoken percentage & currency quick normalization
+            result = Self.replaceRegex(in: result, pattern: #"百分之(\d+(?:\.\d+)?)"#, template: "$1%")
+        }
 
-        if Self.userStyleAllowsBlankLines(config.normalizedCustomStylePrompt) {
+        if Self.userStyleAllowsBlankLines(config.normalizedCustomStylePrompt) && applyChineseRules {
             // Preserve intentional blank lines (`\n\n`) requested by user's custom style while collapsing 3+ newlines
             result = Self.replaceRegex(in: result, pattern: #"[ \t]*\n([ \t]*\n)+"#, template: "\n\n")
         } else {
@@ -1288,19 +1356,23 @@ public final class PolishEngine {
             // Strip accidental Markdown bold/heading markers so IM / email / notes never receive stray `**` or `###`
             result = Self.replaceRegex(in: result, pattern: #"\*\*([^\n*]{1,80})\*\*"#, template: "$1")
             result = Self.replaceRegex(in: result, pattern: #"(?m)^#{1,4}[ \t]+"#, template: "")
-            // Normalize stray half-width `?` / `!` directly following CJK characters to crisp full-width Chinese punctuation
-            result = Self.replaceRegex(in: result, pattern: #"([\u4e00-\u9fa5])\s*\?"#, template: "$1？")
-            result = Self.replaceRegex(in: result, pattern: #"([\u4e00-\u9fa5])\s*!"#, template: "$1！")
+            if applyChineseRules {
+                // Normalize stray half-width `?` / `!` directly following CJK characters to crisp full-width Chinese punctuation
+                result = Self.replaceRegex(in: result, pattern: #"([\u4e00-\u9fa5])\s*\?"#, template: "$1？")
+                result = Self.replaceRegex(in: result, pattern: #"([\u4e00-\u9fa5])\s*!"#, template: "$1！")
+            }
         }
 
-        if config.enablePanguSpacing {
+        if applyChineseRules && config.enablePanguSpacing {
             // Insert clean space between CJK ideographs and ASCII letters/numbers
             result = Self.replaceRegex(in: result, pattern: #"([\u4e00-\u9fa5])([A-Za-z0-9$¥%])"#, template: "$1 $2")
             result = Self.replaceRegex(in: result, pattern: #"([A-Za-z0-9%])([\u4e00-\u9fa5])"#, template: "$1 $2")
         }
 
         if config.stripTrailingPeriodInChatApps && (context.isInstantMessaging || context.isStrictShellTerminal) {
-            if !result.contains("\n") && (result.hasSuffix("。") || result.hasSuffix(".")) {
+            let isSingleSentence = applyChineseRules
+                || (!result.contains(". ") && !result.contains("。") && !result.contains("? ") && !result.contains("! "))
+            if isSingleSentence && !result.contains("\n") && (result.hasSuffix("。") || result.hasSuffix(".")) {
                 result.removeLast()
             }
         }

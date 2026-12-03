@@ -1,12 +1,19 @@
 import Foundation
 import SwiftUI
 import AppKit
+import Combine
+import Carbon.HIToolbox
+
+public enum ShortcutCaptureTarget: Equatable, Sendable {
+    case dictate
+    case translate
+}
 
 @MainActor
 public final class AppState: ObservableObject {
     @Published public var phase: PipelinePhase = .idle {
         didSet {
-            pillController.setVisible(phase != .idle)
+            pillController.updateForPhase(phase)
         }
     }
     @Published public var audioLevel: Float = 0.08
@@ -30,6 +37,12 @@ public final class AppState: ObservableObject {
             if oldValue.showInDock != llmConfig.showInDock {
                 applyDockVisibilityPolicy()
             }
+            if oldValue.enableTranslationHotkey != llmConfig.enableTranslationHotkey {
+                hotkeyMonitor.translateEnabled = llmConfig.enableTranslationHotkey
+            }
+            if oldValue.preferredMicDeviceUID != llmConfig.preferredMicDeviceUID {
+                syncASREngineConfig()
+            }
             saveConfig()
         }
     }
@@ -50,7 +63,27 @@ public final class AppState: ObservableObject {
             }
         }
     }
-    @Published public var isRecordingShortcut: Bool = false
+    @Published public var translateTriggerKey: TriggerKeyOption = .rightOption {
+        didSet {
+            hotkeyMonitor.translateTriggerOption = translateTriggerKey
+            UserDefaults.standard.set(translateTriggerKey.rawValue, forKey: "tz_translate_trigger_key")
+        }
+    }
+    @Published public var translateCustomHotkey: CustomHotkeySpec = CustomHotkeySpec(keyCode: 17, carbonModifiers: UInt32(optionKey), label: "⌥ + T") {
+        didSet {
+            hotkeyMonitor.translateCustomSpec = translateCustomHotkey
+            if let encoded = try? JSONEncoder().encode(translateCustomHotkey) {
+                UserDefaults.standard.set(encoded, forKey: "tz_translate_custom_hotkey_spec")
+            }
+        }
+    }
+    @Published public var recordingShortcutTarget: ShortcutCaptureTarget? = nil
+    public var isRecordingShortcut: Bool { recordingShortcutTarget == .dictate }
+    public var isRecordingTranslateShortcut: Bool { recordingShortcutTarget == .translate }
+    @Published public var liveTranslationSourceDraft: String = ""
+    @Published public var availableInputDevices: [AudioInputDevice] = []
+    @Published public var isMicTesting: Bool = false
+    @Published public var micTestLevel: Float = 0.0
     @Published public var triggerBehavior: TriggerBehavior = .tapToggle {
         didSet {
             hotkeyMonitor.behavior = triggerBehavior
@@ -202,12 +235,15 @@ public final class AppState: ObservableObject {
 
     public let lexiconStore = PersonalLexiconStore()
     public let petController = PetCompanionController.shared
+    public let micDeviceManager = AudioInputDeviceManager()
     let asrEngine = StreamingASREngine()
     let polishEngine = PolishEngine()
     let hotkeyMonitor = HotkeyMonitor()
     private let pillController = FloatingPillController()
     private let modelDownloader = OfflineModelDownloader()
     let audioDucker = SystemAudioDucker()
+    private var micCancellables: Set<AnyCancellable> = []
+    var idleResetTask: Task<Void, Never>? = nil
 
     var activeContext: ActiveScreenContext = .empty
     var activeMode: DictationMode = .dictate
@@ -247,8 +283,10 @@ public final class AppState: ObservableObject {
 
     private let historyURL: URL
     private let configURL: URL
+    private let isQAPreviewInstance: Bool
 
-    public init() {
+    public init(forQAPreview: Bool = false) {
+        self.isQAPreviewInstance = forQAPreview
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         let dir = appSupport.appendingPathComponent("TypeZero", isDirectory: true)
@@ -259,12 +297,14 @@ public final class AppState: ObservableObject {
         loadConfig()
         loadHistory()
         self.apiKeyInput = KeychainHelper.loadAPIKey(for: llmConfig.selectedProvider)
-        let rawVolcSlot = KeychainHelper.loadVolcSpeechAPIKey()
-        if CloudAuthClient.isVoucherCode(rawVolcSlot) {
-            // Auto-migrate legacy voucher stored inside API Key slot into dedicated voucher slot
-            let migratedCode = CloudAuthClient.normalizedVoucherCode(rawVolcSlot)
-            KeychainHelper.saveDoubaoVoucherCode(migratedCode)
-            KeychainHelper.saveVolcSpeechAPIKey("")
+        if !forQAPreview {
+            let rawVolcSlot = KeychainHelper.loadVolcSpeechAPIKey()
+            if CloudAuthClient.isVoucherCode(rawVolcSlot) {
+                // Auto-migrate legacy voucher stored inside API Key slot into dedicated voucher slot
+                let migratedCode = CloudAuthClient.normalizedVoucherCode(rawVolcSlot)
+                KeychainHelper.saveDoubaoVoucherCode(migratedCode)
+                KeychainHelper.saveVolcSpeechAPIKey("")
+            }
         }
         self.volcSpeechKeyInput = KeychainHelper.loadVolcSpeechAPIKey()
         self.doubaoVoucherInput = KeychainHelper.loadDoubaoVoucherCode()
@@ -281,15 +321,55 @@ public final class AppState: ObservableObject {
            let opt = TriggerKeyOption(rawValue: savedTrigger) {
             self.triggerKey = opt
         }
+        if let savedTranslateSpecData = UserDefaults.standard.data(forKey: "tz_translate_custom_hotkey_spec"),
+           let tSpec = try? JSONDecoder().decode(CustomHotkeySpec.self, from: savedTranslateSpecData) {
+            self.translateCustomHotkey = tSpec
+        }
+        if let savedTranslateTrigger = UserDefaults.standard.string(forKey: "tz_translate_trigger_key"),
+           let tOpt = TriggerKeyOption(rawValue: savedTranslateTrigger) {
+            self.translateTriggerKey = tOpt
+        } else {
+            let rec = HotkeyMonitor.recommendedNonConflictingTranslateTrigger(for: self.triggerKey, dictateCustom: self.customHotkey)
+            self.translateCustomHotkey = rec.1
+            self.translateTriggerKey = rec.0
+        }
         if let savedBehavior = UserDefaults.standard.string(forKey: "tz_trigger_behavior"),
            let beh = TriggerBehavior(rawValue: savedBehavior) {
             self.triggerBehavior = beh
         }
 
+        if forQAPreview {
+            return
+        }
+
         setupCallbacks()
         hotkeyMonitor.customSpec = customHotkey
         hotkeyMonitor.triggerOption = triggerKey
+        hotkeyMonitor.translateEnabled = llmConfig.enableTranslationHotkey
+        hotkeyMonitor.translateCustomSpec = translateCustomHotkey
+        hotkeyMonitor.translateTriggerOption = translateTriggerKey
         hotkeyMonitor.behavior = triggerBehavior
+
+        availableInputDevices = micDeviceManager.devices
+        isMicTesting = micDeviceManager.isTestingMic
+        micTestLevel = micDeviceManager.testLevel
+        micDeviceManager.$devices
+            .sink { [weak self] devs in
+                self?.availableInputDevices = devs
+                self?.syncASREngineConfig()
+            }
+            .store(in: &micCancellables)
+        micDeviceManager.$isTestingMic
+            .sink { [weak self] testing in
+                self?.isMicTesting = testing
+            }
+            .store(in: &micCancellables)
+        micDeviceManager.$testLevel
+            .sink { [weak self] level in
+                self?.micTestLevel = level
+            }
+            .store(in: &micCancellables)
+        micDeviceManager.refreshDevices()
 
         // Defer NSPanel / NSHostingView attachment & permission prompts to next main RunLoop tick
         // so SwiftUI's root AttributeGraph finishes initializing @StateObject without re-entrant layout crash!
@@ -543,7 +623,9 @@ public final class AppState: ObservableObject {
             AudioLevelBus.shared.pushRecognizedCount(spokenCount)
 
             // NOTE: Intentionally do NOT mutate `self.phase` here — avoids triggering full-app SwiftUI view hierarchy diffs on every syllable!
-            if self.llmConfig.enableLiveInlineTyping && self.activeMode == .dictate {
+            if self.activeMode == .translate {
+                self.liveTranslationSourceDraft = instantFixed
+            } else if self.llmConfig.enableLiveInlineTyping && self.activeMode == .dictate {
                 if self.isTypingInsideOwnApp {
                     self.applyOwnAppLiveText(instantFixed, isFinal: false)
                     if instantFixed.hasPrefix(self.lastOwnAppPetTypedText) {
@@ -568,8 +650,16 @@ public final class AppState: ObservableObject {
         hotkeyMonitor.onRegistrationFailed = { [weak self] comboLabel in
             self?.statusBanner = "⚠️ 快捷键「\(comboLabel)」被系统或其他应用占用，请在设置中更换"
         }
+        hotkeyMonitor.onTriggerChannelStart = { [weak self] channel in
+            self?.beginDictationSession(mode: channel == .translate ? .translate : .dictate)
+        }
+        hotkeyMonitor.onTriggerChannelStop = { [weak self] _ in
+            Task { @MainActor in
+                await self?.finishDictationSession()
+            }
+        }
         hotkeyMonitor.onTriggerStart = { [weak self] in
-            self?.beginDictationSession()
+            self?.beginDictationSession(mode: .dictate)
         }
         hotkeyMonitor.onTriggerStop = { [weak self] in
             Task { @MainActor in
@@ -630,20 +720,202 @@ public final class AppState: ObservableObject {
         triggerKey == .custom ? customHotkey.label : triggerKey.compactSidebarLabel
     }
 
-    public func startShortcutCapture() {
-        isRecordingShortcut = true
+    public var activeTranslateTriggerCompactLabel: String {
+        translateTriggerKey == .custom ? translateCustomHotkey.label : translateTriggerKey.compactSidebarLabel
+    }
+
+    public var translationSourceOption: TranslationSourceOption {
+        TranslationSourceOption(rawValue: llmConfig.translationSourceLanguage)
+    }
+
+    public var translationCompactDirectionLabel: String {
+        "\(translationSourceOption.shortBadge)→\(llmConfig.translationTargetLanguage.displayName)"
+    }
+
+    public var translationHistoryDirectionLabel: String {
+        "\(translationSourceOption.displayName) → \(llmConfig.translationTargetLanguage.displayName)"
+    }
+
+    public var hasAnyLLMEngineReady: Bool {
+        if isOfficialCloudTrialActive { return true }
+        if !apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+        if savedProviderKeyFlags[llmConfig.selectedProvider] == true { return true }
+        return PolishEngine.isKeylessLocalEndpoint(llmConfig.baseURL)
+    }
+
+    public var needsCloudASRHintForTranslationSource: Bool {
+        !isOfficialCloudTrialActive
+            && llmConfig.asrProvider == .localSenseVoice
+            && !translationSourceOption.isSupportedByLocalSenseVoice
+    }
+
+    public var resolvedMicRoute: MicRouteResolution {
+        AudioInputDeviceManager.resolveEffectiveInputDevice(
+            preferredUID: llmConfig.preferredMicDeviceUID,
+            devices: availableInputDevices,
+            defaultDeviceID: AudioInputDeviceManager.currentDefaultInputDeviceID(),
+            isClamshellClosed: StreamingASREngine.isMacBookClamshellClosed()
+        )
+    }
+
+    public var shouldShowMicDevicePicker: Bool {
+        AudioInputDeviceManager.shouldShowMicDevicePicker(
+            availableCount: availableInputDevices.count,
+            hasDisconnectedPreferredDevice: resolvedMicRoute.isPreferredDisconnected
+        )
+    }
+
+    public var activeResolvedMicName: String {
+        resolvedMicRoute.effectiveDevice?.name ?? "系统默认麦克风"
+    }
+
+    public var isExplicitBluetoothMicSelected: Bool {
+        llmConfig.preferredMicDeviceUID != "auto"
+            && resolvedMicRoute.reason == .explicitUserSelection
+            && (resolvedMicRoute.effectiveDevice?.isBluetooth == true)
+    }
+
+    public func selectMicDevice(uid: String, name: String) {
+        let wasTesting = isMicTesting
+        if wasTesting {
+            micDeviceManager.stopMicTest()
+        }
+        var updated = llmConfig
+        updated.preferredMicDeviceUID = uid.isEmpty ? "auto" : uid
+        updated.preferredMicDeviceName = (uid == "auto" || uid.isEmpty) ? "" : name
+        llmConfig = updated
+        if wasTesting {
+            micDeviceManager.startMicTest(preferredUID: llmConfig.preferredMicDeviceUID, isDictationActive: isSessionActive)
+        }
+    }
+
+    public func toggleMicTest() {
+        micDeviceManager.toggleMicTest(preferredUID: llmConfig.preferredMicDeviceUID, isDictationActive: isSessionActive)
+    }
+
+    public func stopMicTest() {
+        micDeviceManager.stopMicTest()
+    }
+
+    public func setTranslationSource(_ source: TranslationSourceOption) {
+        var updated = llmConfig
+        updated.translationSourceLanguage = source.rawValue
+        llmConfig = updated
+    }
+
+    public func setTranslationTarget(_ target: TranslationLanguage) {
+        var updated = llmConfig
+        updated.translationTargetLanguage = target
+        llmConfig = updated
+    }
+
+    public func swapTranslationLanguages() {
+        var updated = llmConfig
+        let currentSource = TranslationSourceOption(rawValue: updated.translationSourceLanguage)
+        let currentTarget = updated.translationTargetLanguage
+        switch currentSource {
+        case .auto:
+            let nextTarget: TranslationLanguage = (currentTarget == .zhCN) ? .en : .zhCN
+            updated.translationSourceLanguage = currentTarget.rawValue
+            updated.translationTargetLanguage = nextTarget
+        case .language(let srcLang):
+            if srcLang != currentTarget {
+                updated.translationSourceLanguage = currentTarget.rawValue
+                updated.translationTargetLanguage = srcLang
+            }
+        }
+        llmConfig = updated
+    }
+
+    public func setDictateTriggerKey(_ opt: TriggerKeyOption) {
+        if llmConfig.enableTranslationHotkey && HotkeyMonitor.triggersConflict(
+            optionA: opt,
+            customA: customHotkey,
+            optionB: translateTriggerKey,
+            customB: translateCustomHotkey
+        ) {
+            statusBanner = "⚠️「\(opt.shortLabel)」已被语音翻译占用，请先更换翻译快捷键"
+            return
+        }
+        triggerKey = opt
+    }
+
+    public func setTranslateTriggerKey(_ opt: TriggerKeyOption) {
+        if HotkeyMonitor.triggersConflict(
+            optionA: triggerKey,
+            customA: customHotkey,
+            optionB: opt,
+            customB: translateCustomHotkey
+        ) {
+            statusBanner = "⚠️「\(opt.shortLabel)」与语音听写快捷键相同，请选择其他按键"
+            return
+        }
+        translateTriggerKey = opt
+    }
+
+    public func startShortcutCapture(for target: ShortcutCaptureTarget = .dictate) {
+        recordingShortcutTarget = target
         hotkeyMonitor.beginInteractiveCapture { [weak self] result in
             Task { @MainActor in
                 guard let self else { return }
-                self.isRecordingShortcut = false
+                self.recordingShortcutTarget = nil
                 switch result {
                 case .preset(let opt):
-                    self.triggerKey = opt
-                    self.statusBanner = "✅ 全局快捷键已切换为「\(opt.displayName)」"
+                    switch target {
+                    case .dictate:
+                        if self.llmConfig.enableTranslationHotkey && HotkeyMonitor.triggersConflict(
+                            optionA: opt,
+                            customA: self.customHotkey,
+                            optionB: self.translateTriggerKey,
+                            customB: self.translateCustomHotkey
+                        ) {
+                            self.statusBanner = "⚠️「\(opt.shortLabel)」已被语音翻译占用，请选择其他按键"
+                            return
+                        }
+                        self.triggerKey = opt
+                        self.statusBanner = "✅ 语音听写快捷键已切换为「\(opt.displayName)」"
+                    case .translate:
+                        if HotkeyMonitor.triggersConflict(
+                            optionA: self.triggerKey,
+                            customA: self.customHotkey,
+                            optionB: opt,
+                            customB: self.translateCustomHotkey
+                        ) {
+                            self.statusBanner = "⚠️「\(opt.shortLabel)」与语音听写快捷键相同，请选择其他按键"
+                            return
+                        }
+                        self.translateTriggerKey = opt
+                        self.statusBanner = "✅ 语音翻译快捷键已切换为「\(opt.displayName)」"
+                    }
                 case .custom(let spec):
-                    self.customHotkey = spec
-                    self.triggerKey = .custom
-                    self.statusBanner = "✅ 自定义全局快捷键已生效：「\(spec.label)」"
+                    switch target {
+                    case .dictate:
+                        if self.llmConfig.enableTranslationHotkey && HotkeyMonitor.triggersConflict(
+                            optionA: .custom,
+                            customA: spec,
+                            optionB: self.translateTriggerKey,
+                            customB: self.translateCustomHotkey
+                        ) {
+                            self.statusBanner = "⚠️「\(spec.label)」已被语音翻译占用，请选择其他按键"
+                            return
+                        }
+                        self.customHotkey = spec
+                        self.triggerKey = .custom
+                        self.statusBanner = "✅ 语音听写快捷键已生效：「\(spec.label)」"
+                    case .translate:
+                        if HotkeyMonitor.triggersConflict(
+                            optionA: self.triggerKey,
+                            customA: self.customHotkey,
+                            optionB: .custom,
+                            customB: spec
+                        ) {
+                            self.statusBanner = "⚠️「\(spec.label)」与语音听写快捷键相同，请选择其他按键"
+                            return
+                        }
+                        self.translateCustomHotkey = spec
+                        self.translateTriggerKey = .custom
+                        self.statusBanner = "✅ 语音翻译快捷键已生效：「\(spec.label)」"
+                    }
                 case .cancelled:
                     break
                 }
@@ -653,7 +925,7 @@ public final class AppState: ObservableObject {
 
     public func cancelShortcutCapture() {
         hotkeyMonitor.cancelInteractiveCapture()
-        isRecordingShortcut = false
+        recordingShortcutTarget = nil
     }
 
     public func refreshSavedKeyFlags() {
@@ -1822,10 +2094,13 @@ public final class AppState: ObservableObject {
     }
 
     func scheduleIdleReset(after seconds: Double) {
-        Task { @MainActor in
+        idleResetTask?.cancel()
+        idleResetTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled else { return }
             if case .listening = self.phase { return }
             if case .polishing = self.phase { return }
+            self.liveTranslationSourceDraft = ""
             self.phase = .idle
         }
     }
@@ -1916,6 +2191,7 @@ public final class AppState: ObservableObject {
     }
 
     func saveHistory() {
+        guard !isQAPreviewInstance else { return }
         if let data = try? JSONEncoder().encode(history) {
             try? data.write(to: historyURL, options: .atomic)
         }
@@ -1926,18 +2202,21 @@ public final class AppState: ObservableObject {
            var decoded = try? JSONDecoder().decode(LLMConfig.self, from: data) {
             if !UserDefaults.standard.bool(forKey: "tz_default_inline_on_v3") {
                 decoded.enableLiveInlineTyping = true
-                UserDefaults.standard.set(true, forKey: "tz_default_inline_on_v3")
+                if !isQAPreviewInstance {
+                    UserDefaults.standard.set(true, forKey: "tz_default_inline_on_v3")
+                }
                 self.llmConfig = decoded
                 saveConfig()
                 return
             }
             self.llmConfig = decoded
-        } else {
+        } else if !isQAPreviewInstance {
             UserDefaults.standard.set(true, forKey: "tz_default_inline_on_v3")
         }
     }
 
     private func saveConfig() {
+        guard !isQAPreviewInstance else { return }
         if let data = try? JSONEncoder().encode(llmConfig) {
             try? data.write(to: configURL, options: .atomic)
         }
