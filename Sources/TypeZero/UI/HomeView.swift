@@ -87,7 +87,7 @@ struct HomeView: View {
 
             HStack(spacing: 7) {
                 Button {
-                    appState.selectedTab = .settings
+                    appState.selectedTab = .translation
                 } label: {
                     Text("去配置")
                 }

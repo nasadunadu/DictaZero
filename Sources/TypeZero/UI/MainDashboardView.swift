@@ -140,6 +140,14 @@ public struct MainDashboardView: View {
                         .padding(.vertical, 2)
                         .background(isSelected ? TZTheme.accentSoft : TZTheme.recessedWell.opacity(0.8))
                         .clipShape(Capsule())
+                } else if tab == .translation {
+                    Text("Beta")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(TZTheme.cyan)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(TZTheme.cyan.opacity(isSelected ? 0.20 : 0.13))
+                        .clipShape(Capsule())
                 } else if tab == .engines {
                     sidebarEnginesTabPill(isSelected: isSelected)
                 } else if tab == .pet && petController.isEnabled {
@@ -394,6 +402,8 @@ public struct MainDashboardView: View {
                     DictionaryView(appState: appState, lexiconStore: lexiconStore)
                 case .style:
                     StyleView(appState: appState)
+                case .translation:
+                    BilingualTranslationView(appState: appState)
                 case .engines:
                     EnginesView(appState: appState)
                 case .pet:
