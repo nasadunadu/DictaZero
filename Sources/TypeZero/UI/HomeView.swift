@@ -8,6 +8,11 @@ struct HomeView: View {
     @Environment(\.colorScheme) private var scheme
 
     @State private var showSandbox: Bool = false
+    @AppStorage("TypeZero.seenWhatsNewVersion") private var seenWhatsNewVersion: String = ""
+
+    private var shouldShowWhatsNewCard: Bool {
+        seenWhatsNewVersion != AppUpdater.compiledVersion
+    }
 
     private var isRecordingNow: Bool {
         if case .listening = appState.phase { return true }
@@ -19,6 +24,11 @@ struct HomeView: View {
             headerBar
 
             readinessAuroraCard
+
+            if shouldShowWhatsNewCard {
+                whatsNewTranslationCard
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
 
             engineLifecycleBanner
 
@@ -35,6 +45,72 @@ struct HomeView: View {
         }
         .animation(.spring(response: 0.32, dampingFraction: 0.84), value: showSandbox)
         .animation(.spring(response: 0.28, dampingFraction: 0.84), value: isRecordingNow)
+        .animation(.spring(response: 0.28, dampingFraction: 0.86), value: shouldShowWhatsNewCard)
+    }
+
+    // MARK: v0.6.16 What's New Card (Voice Translation Beta + Multi-Mic)
+
+    private var whatsNewTranslationCard: some View {
+        let keyLabel = appState.activeTranslateTriggerCompactLabel
+        let targetName = appState.llmConfig.translationTargetLanguage.displayName
+        return HStack(alignment: .center, spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(TZTheme.cyan.opacity(0.14))
+                    .frame(width: 40, height: 40)
+                Image(systemName: "globe")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(TZTheme.cyan)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text("v\(AppUpdater.compiledVersion) 新功能 · 语音翻译上线")
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundStyle(TZTheme.inkPrimary)
+                    Text("Beta")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(TZTheme.cyan)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(TZTheme.cyan.opacity(0.14))
+                        .clipShape(Capsule())
+                        .overlay(Capsule().strokeBorder(TZTheme.cyan.opacity(0.32), lineWidth: 0.7))
+                }
+                Text("按 \(keyLabel) 说话即可自动翻译为「\(targetName)」直接上屏（支持 10 国语言，先纠错源语原稿再翻译）；同步新增多麦克风选择与测音。")
+                    .font(.system(size: 11.8))
+                    .foregroundStyle(TZTheme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 7) {
+                Button {
+                    appState.selectedTab = .settings
+                } label: {
+                    Text("去配置")
+                }
+                .buttonStyle(TZPrimaryButtonStyle(compact: true, capsule: true))
+
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                        seenWhatsNewVersion = AppUpdater.compiledVersion
+                    }
+                } label: {
+                    Text("知道了")
+                }
+                .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+        .background(TZTheme.cardElevated)
+        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .strokeBorder(TZTheme.cyan.opacity(0.30), lineWidth: 1)
+        )
     }
 
     // MARK: Top Header Bar
