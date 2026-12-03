@@ -1788,6 +1788,105 @@ public enum SelfTestSuite {
         }()
         expect(extractDraft == "明天下午三点见。", "Translation completed PipelinePhase carries spoken sourceDraft for single-layer original-draft capsule")
 
+        // 41. Two-Stage Correct-Then-Translate Prompt Contract
+        let twoStageSys = PolishEngine.composeTranslateSystemPrompt(source: .auto, target: .en)
+        let twoStageUser = PolishEngine.buildTranslateUserContent(
+            scene: "即时聊天",
+            recentContext: "无",
+            precedingText: "正在测试翻译功能",
+            lexicon: "TypeZero",
+            source: .auto,
+            target: .en,
+            rawSpeech: "我们测试一下看看能不能唱。"
+        )
+        expect(
+            twoStageSys.contains("<source>")
+                && twoStageSys.contains("<translation>")
+                && twoStageSys.contains("同音")
+                && twoStageUser.contains("<preceding_text>正在测试翻译功能</preceding_text>")
+                && twoStageUser.contains("<raw_speech>我们测试一下看看能不能唱。</raw_speech>"),
+            "Two-stage translation prompt mandates source homophone correction before translation and forwards <preceding_text> + <raw_speech>"
+        )
+
+        // 42. Structured `<source>` + `<translation>` Multi-Tier Parser & Zero Tag Leakage
+        let parsedStandard = PolishEngine.parseStructuredTranslation(
+            "<source>我们现在测试一下，看看能不能成。</source>\n<translation>Let's test it now and see if it works.</translation>",
+            fallbackSource: "我们现在测试一下看看能不能唱"
+        )
+        let parsedFenced = PolishEngine.parseStructuredTranslation(
+            "```xml\n<SOURCE>明天三点开会。</SOURCE>\n<TRANSLATION>Meeting at 3 PM tomorrow.</TRANSLATION>\n```",
+            fallbackSource: "明天三点开会"
+        )
+        let parsedTruncatedClose = PolishEngine.parseStructuredTranslation(
+            "<source>让我看看行不行。</source>\n<translation>Let me see if it works.",
+            fallbackSource: "让我看看能不能唱"
+        )
+        let parsedUntaggedRemainder = PolishEngine.parseStructuredTranslation(
+            "<source>让我看看行不行。</source>\nLet me see if it works.",
+            fallbackSource: "让我看看能不能唱"
+        )
+        let parsedNoTags = PolishEngine.parseStructuredTranslation(
+            "Let me see if it works.",
+            fallbackSource: "让我看看行不行。"
+        )
+        let parsedSourceOnly = PolishEngine.parseStructuredTranslation(
+            "<source>让我看看行不行。</source>",
+            fallbackSource: "让我看看能不能唱"
+        )
+        expect(
+            parsedStandard.usedStructuredTags
+                && parsedStandard.correctedSource == "我们现在测试一下，看看能不能成。"
+                && parsedStandard.translation == "Let's test it now and see if it works."
+                && parsedFenced.correctedSource == "明天三点开会。"
+                && parsedFenced.translation == "Meeting at 3 PM tomorrow."
+                && parsedTruncatedClose.correctedSource == "让我看看行不行。"
+                && parsedTruncatedClose.translation == "Let me see if it works."
+                && parsedUntaggedRemainder.correctedSource == "让我看看行不行。"
+                && parsedUntaggedRemainder.translation == "Let me see if it works."
+                && !parsedNoTags.usedStructuredTags
+                && parsedNoTags.correctedSource == "让我看看行不行。"
+                && parsedNoTags.translation == "Let me see if it works."
+                && parsedSourceOnly.correctedSource == "让我看看行不行。"
+                && parsedSourceOnly.translation.isEmpty,
+            "Structured translation parser extracts corrected source & clean translation across standard, fenced, truncated, untagged, and source-only edge cases without tag leakage"
+        )
+
+        // 43. Incremental Streaming `<source>` Extractor (No Partial Closing-Tag Flicker)
+        let streamNone = PolishEngine.extractStreamingCorrectedSource(from: "<sour")
+        let streamPartial = PolishEngine.extractStreamingCorrectedSource(from: "<source>我们现在测试一下，看看行不")
+        let streamPartialClosingTag = PolishEngine.extractStreamingCorrectedSource(from: "<source>我们现在测试一下，看看行不行。</sou")
+        let streamClosed = PolishEngine.extractStreamingCorrectedSource(from: "<source>我们现在测试一下，看看行不行。</source>\n<translation>Let's")
+        expect(
+            streamNone == nil
+                && streamPartial?.source == "我们现在测试一下，看看行不"
+                && streamPartial?.isComplete == false
+                && streamPartialClosingTag?.source == "我们现在测试一下，看看行不行。"
+                && streamPartialClosingTag?.isComplete == false
+                && streamClosed?.source == "我们现在测试一下，看看行不行。"
+                && streamClosed?.isComplete == true,
+            "Incremental SSE source extractor updates capsule cleanly and strips partial closing tags without UI flicker"
+        )
+
+        // 44. DictationRecord correctedSource Persistence & Legacy Decoding Compatibility
+        let newTransRec = DictationRecord(
+            rawTranscript: "让我看看能不能唱",
+            polishedText: "Let me see if it works.",
+            durationSeconds: 2.1,
+            polishLatencyMs: 320,
+            targetAppName: "Cursor",
+            mode: .translate,
+            translationSummary: "自动识别 → 英语",
+            correctedSource: "让我看看能不能成。"
+        )
+        let encodedNewTrans = try? JSONEncoder().encode(newTransRec)
+        let decodedNewTrans = encodedNewTrans.flatMap { try? JSONDecoder().decode(DictationRecord.self, from: $0) }
+        expect(
+            decodedNewTrans?.correctedSource == "让我看看能不能成。"
+                && decodedNewTrans?.rawTranscript == "让我看看能不能唱"
+                && decodedLegacyRec?.correctedSource == nil,
+            "DictationRecord persists translation correctedSource while remaining 100% backward-compatible with legacy history.json"
+        )
+
         print("==> Summary: \(passed) passed, \(failed) failed.")
         return failed == 0 ? 0 : 1
     }
@@ -2285,55 +2384,71 @@ public enum SelfTestSuite {
         renderWindow(multiSettingsShell, width: 1120, height: 760, filename: "qa_settings_multi_mic.png")
 
         let stateListening = AppState(forQAPreview: true)
-        stateListening.liveTranslationSourceDraft = "明天下午三点开个产品评审会，重点看新版界面。"
+        stateListening.liveTranslationSourceDraft = "我们测试一下中译英顺不顺，让我看看能不能唱"
+        stateListening.liveTranslationSourceCorrected = false
         stateListening.phase = .listening(livePreview: "", mode: .translate)
         let listeningShot = HStack(spacing: 16) {
-            Text("① 开口说话（仅出原稿）")
+            Text("① 说话中（实时声学草稿）")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(TZTheme.inkPrimary)
-                .frame(width: 170, alignment: .leading)
-            FloatingPillView(appState: stateListening).frame(width: 440, height: 96)
+                .frame(width: 180, alignment: .leading)
+            FloatingPillView(appState: stateListening).frame(width: 452, height: 112)
         }
 
-        let statePolishing = AppState(forQAPreview: true)
-        statePolishing.liveTranslationSourceDraft = "明天下午三点开个产品评审会，重点看新版界面。"
-        statePolishing.phase = .polishing(rawText: "明天下午三点开个产品评审会，重点看新版界面。", mode: .translate)
-        let polishingShot = HStack(spacing: 16) {
-            Text("② 正在翻译（原稿不动）")
+        let stateCorrecting = AppState(forQAPreview: true)
+        stateCorrecting.liveTranslationSourceDraft = "我们测试一下中译英顺不顺，让我看看能不能唱"
+        stateCorrecting.liveTranslationSourceCorrected = false
+        stateCorrecting.phase = .polishing(rawText: "我们测试一下中译英顺不顺，让我看看能不能唱", mode: .translate)
+        let correctingShot = HStack(spacing: 16) {
+            Text("② 先纠错原稿（原稿纠错中）")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(TZTheme.inkPrimary)
-                .frame(width: 170, alignment: .leading)
-            FloatingPillView(appState: statePolishing).frame(width: 440, height: 96)
+                .frame(width: 180, alignment: .leading)
+            FloatingPillView(appState: stateCorrecting).frame(width: 452, height: 112)
+        }
+
+        let stateTranslating = AppState(forQAPreview: true)
+        stateTranslating.liveTranslationSourceDraft = "我们测试一下中译英顺不顺，让我看看能不能成。"
+        stateTranslating.liveTranslationSourceCorrected = true
+        stateTranslating.phase = .polishing(rawText: "我们测试一下中译英顺不顺，让我看看能不能成。", mode: .translate)
+        let translatingShot = HStack(spacing: 16) {
+            Text("③ 原稿已纠错 → 按纠错稿翻译")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(TZTheme.inkPrimary)
+                .frame(width: 180, alignment: .leading)
+            FloatingPillView(appState: stateTranslating).frame(width: 452, height: 112)
         }
 
         let stateDone = AppState(forQAPreview: true)
-        stateDone.liveTranslationSourceDraft = "明天下午三点开个产品评审会，重点看新版界面。"
+        stateDone.liveTranslationSourceDraft = "我们测试一下中译英顺不顺，让我看看能不能成。"
+        stateDone.liveTranslationSourceCorrected = true
         stateDone.phase = .completed(
-            finalText: "Let's hold a product review meeting tomorrow at 3:00 PM, focusing on the new UI.",
-            latencyMs: 220,
+            finalText: "Let's test whether Chinese-to-English translation is smooth and see if it works.",
+            latencyMs: 260,
             mode: .translate,
-            sourceDraft: "明天下午三点开个产品评审会，重点看新版界面。"
+            sourceDraft: "我们测试一下中译英顺不顺，让我看看能不能成。"
         )
         let completedShot = HStack(spacing: 16) {
-            Text("③ 完成（译文进输入框，胶囊仅留原稿）")
+            Text("④ 完成（译文上屏，胶囊留存已纠错原稿）")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(TZTheme.inkPrimary)
-                .frame(width: 170, alignment: .leading)
-            FloatingPillView(appState: stateDone).frame(width: 440, height: 96)
+                .frame(width: 180, alignment: .leading)
+            FloatingPillView(appState: stateDone).frame(width: 452, height: 112)
         }
 
-        let pillBoard = VStack(alignment: .leading, spacing: 18) {
-            Text("TypeZero · 语音翻译单层原稿胶囊（实际渲染 QA）")
+        let pillBoard = VStack(alignment: .leading, spacing: 14) {
+            Text("TypeZero · 先纠错原稿再翻译胶囊（4 阶段实渲染 QA）")
                 .font(TZFont.title(20))
                 .foregroundStyle(TZTheme.inkPrimary)
             listeningShot
-            polishingShot
+            correctingShot
+            translatingShot
             completedShot
         }
         .padding(28)
         .background(TZCanvasBackdrop())
 
-        renderWindow(pillBoard, width: 690, height: 420, filename: "qa_translate_pill.png")
+        renderWindow(pillBoard, width: 716, height: 576, filename: "qa_translate_pill.png")
 
         print("Dumped mic & translate QA PNGs to \(outDir)")
         return 0

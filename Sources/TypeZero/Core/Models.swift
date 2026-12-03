@@ -555,6 +555,7 @@ public struct DictationRecord: Identifiable, Codable {
     public var mode: DictationMode
     public var matchedTerms: [String]
     public var translationSummary: String?
+    public var correctedSource: String?
 
     public var characterCount: Int {
         polishedText.count
@@ -570,7 +571,8 @@ public struct DictationRecord: Identifiable, Codable {
         targetAppName: String,
         mode: DictationMode = .dictate,
         matchedTerms: [String] = [],
-        translationSummary: String? = nil
+        translationSummary: String? = nil,
+        correctedSource: String? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -582,6 +584,7 @@ public struct DictationRecord: Identifiable, Codable {
         self.mode = mode
         self.matchedTerms = matchedTerms
         self.translationSummary = translationSummary
+        self.correctedSource = correctedSource
     }
 
     public init(from decoder: Decoder) throws {
@@ -596,6 +599,7 @@ public struct DictationRecord: Identifiable, Codable {
         self.mode = (try? c.decode(DictationMode.self, forKey: .mode)) ?? .dictate
         self.matchedTerms = (try? c.decode([String].self, forKey: .matchedTerms)) ?? []
         self.translationSummary = try? c.decode(String.self, forKey: .translationSummary)
+        self.correctedSource = try? c.decode(String.self, forKey: .correctedSource)
     }
 }
 

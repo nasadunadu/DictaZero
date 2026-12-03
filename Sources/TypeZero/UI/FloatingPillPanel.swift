@@ -77,7 +77,7 @@ public final class FloatingPillController: @unchecked Sendable {
     private var currentOrigin: CGPoint = .zero
     private var isRequestedVisible: Bool = false
     private let compactPillSize = CGSize(width: 240, height: 64)
-    private let translatePillSize = CGSize(width: 440, height: 96)
+    private let translatePillSize = CGSize(width: 452, height: 112)
     private var activePillSize = CGSize(width: 240, height: 64)
 
     public init() {}
@@ -493,7 +493,7 @@ struct FloatingPillView: View {
                         isPlaceholder: draft.isEmpty,
                         isDark: isObsidian,
                         showWave: true,
-                        showShimmer: false,
+                        shimmerLabel: nil,
                         isCompleted: false
                     )
                 } else {
@@ -529,14 +529,22 @@ struct FloatingPillView: View {
                 if mode == .translate {
                     let draft = appState.liveTranslationSourceDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                     let resolvedDraft = draft.isEmpty ? rawText : draft
+                    let sourceCorrected = appState.liveTranslationSourceCorrected
+                    let sourceSuffix = (appState.translationSourceOption == .auto)
+                        ? ""
+                        : " · \(appState.translationSourceOption.shortBadge)"
                     translateOriginalDraftCapsule(
-                        badgeText: "译 · \(appState.translationCompactDirectionLabel)",
-                        badgeColor: Color(red: 0.14, green: 0.74, blue: 0.98),
+                        badgeText: sourceCorrected
+                            ? "已纠错原稿\(sourceSuffix)"
+                            : "译 · \(appState.translationCompactDirectionLabel)",
+                        badgeColor: sourceCorrected
+                            ? Color(red: 0.16, green: 0.80, blue: 0.45)
+                            : Color(red: 0.14, green: 0.74, blue: 0.98),
                         draftText: resolvedDraft,
                         isPlaceholder: false,
                         isDark: isObsidian,
                         showWave: false,
-                        showShimmer: true,
+                        shimmerLabel: sourceCorrected ? "按纠错稿翻译中" : "原稿纠错中",
                         isCompleted: false
                     )
                 } else {
@@ -558,14 +566,18 @@ struct FloatingPillView: View {
                     let displayOriginal = sourceDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         ? (fallbackDraft.isEmpty ? "已识别原话" : fallbackDraft)
                         : sourceDraft
+                    let badgePrefix = appState.liveTranslationSourceCorrected ? "已纠错原稿" : "原稿"
+                    let sourceSuffix = (appState.translationSourceOption == .auto)
+                        ? ""
+                        : " · \(appState.translationSourceOption.shortBadge)"
                     translateOriginalDraftCapsule(
-                        badgeText: "原稿 · \(appState.translationSourceOption.shortBadge)",
+                        badgeText: "\(badgePrefix)\(sourceSuffix)",
                         badgeColor: Color(red: 0.16, green: 0.80, blue: 0.45),
                         draftText: displayOriginal,
                         isPlaceholder: false,
                         isDark: isObsidian,
                         showWave: false,
-                        showShimmer: false,
+                        shimmerLabel: nil,
                         isCompleted: true
                     )
                 } else {
@@ -618,7 +630,7 @@ struct FloatingPillView: View {
         isPlaceholder: Bool,
         isDark: Bool,
         showWave: Bool,
-        showShimmer: Bool,
+        shimmerLabel: String?,
         isCompleted: Bool
     ) -> some View {
         let cyanColor = Color(red: 0.14, green: 0.74, blue: 0.98)
@@ -641,10 +653,10 @@ struct FloatingPillView: View {
                 if showWave {
                     FluidSineWaveView(accent: cyanColor, isDarkSurface: isDark)
                         .frame(width: 62, height: 15)
-                } else if showShimmer {
+                } else if let shimmerLabel {
                     HStack(spacing: 5) {
                         ShimmerDotsView(isDarkSurface: isDark)
-                        Text("翻译中")
+                        Text(shimmerLabel)
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(cyanColor)
                     }
@@ -663,14 +675,14 @@ struct FloatingPillView: View {
             Text(draftText)
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(primaryText)
-                .lineLimit(2)
+                .lineLimit(3)
                 .truncationMode(.head)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .frame(width: 416, alignment: .leading)
+        .frame(width: 428, alignment: .leading)
         .modifier(FloatingPillSurfaceModifier(isObsidian: isDark, cornerRadius: 17, accentRim: !isCompleted))
     }
 }
