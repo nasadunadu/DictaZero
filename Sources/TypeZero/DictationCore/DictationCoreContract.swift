@@ -147,6 +147,7 @@ public final class CompiledLexiconMatcher: @unchecked Sendable {
         let headTerm: String
         let tailTerm: String
         let totalAliasCount: Int
+        let includeAutoLearned: Bool
     }
 
     private let lock = NSLock()
@@ -163,7 +164,7 @@ public final class CompiledLexiconMatcher: @unchecked Sendable {
 
     public init() {}
 
-    public func apply(to raw: String, entries: [LexiconEntry], revision: UInt64 = 0) -> String {
+    public func apply(to raw: String, entries: [LexiconEntry], revision: UInt64 = 0, includeAutoLearned: Bool = true) -> String {
         guard !raw.isEmpty else { return "" }
         var fixed = raw
             .replacingOccurrences(of: "另起一行", with: "\n")
@@ -171,7 +172,7 @@ public final class CompiledLexiconMatcher: @unchecked Sendable {
 
         guard !entries.isEmpty else { return fixed }
 
-        let (literals, regexes) = compiledRules(for: entries, revision: revision)
+        let (literals, regexes) = compiledRules(for: entries, revision: revision, includeAutoLearned: includeAutoLearned)
 
         for rule in literals {
             if fixed.range(of: rule.alias, options: .caseInsensitive) != nil {
@@ -189,7 +190,7 @@ public final class CompiledLexiconMatcher: @unchecked Sendable {
         return fixed
     }
 
-    private func compiledRules(for entries: [LexiconEntry], revision: UInt64) -> ([LiteralRule], [RegexRule]) {
+    private func compiledRules(for entries: [LexiconEntry], revision: UInt64, includeAutoLearned: Bool) -> ([LiteralRule], [RegexRule]) {
         let capped = entries.prefix(200)
         let sig: CacheSignature
         if revision != 0 {
@@ -200,7 +201,8 @@ public final class CompiledLexiconMatcher: @unchecked Sendable {
                 lastID: capped.last?.id,
                 headTerm: capped.first?.term ?? "",
                 tailTerm: capped.last?.term ?? "",
-                totalAliasCount: 0
+                totalAliasCount: 0,
+                includeAutoLearned: includeAutoLearned
             )
         } else {
             let aliasTotal = capped.reduce(0) { $0 + $1.aliases.count }
@@ -211,7 +213,8 @@ public final class CompiledLexiconMatcher: @unchecked Sendable {
                 lastID: capped.last?.id,
                 headTerm: capped.first?.term ?? "",
                 tailTerm: capped.last?.term ?? "",
-                totalAliasCount: aliasTotal
+                totalAliasCount: aliasTotal,
+                includeAutoLearned: includeAutoLearned
             )
         }
 
@@ -229,6 +232,8 @@ public final class CompiledLexiconMatcher: @unchecked Sendable {
         builtLiterals.reserveCapacity(capped.count * 2)
 
         for item in capped {
+            if PersonalLexiconStore.isPoisonedAutoLearnedEntry(item) { continue }
+            if !includeAutoLearned && item.category == .autoLearned { continue }
             let sortedAliases = item.aliases.filter { $0.count >= 2 }.sorted { $0.count > $1.count }
             for alias in sortedAliases {
                 let isShortPureASCII = alias.count <= 5 && alias.allSatisfy({ $0.isASCII && ($0.isLetter || $0 == " ") })

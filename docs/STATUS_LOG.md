@@ -4,6 +4,7 @@
 
 | 版本 | 核心里程碑 | 验收与分发状态 |
 | :--- | :--- | :--- |
+| **v0.6.15+fix** | **纠错自学习防投毒与同音场景纠偏 (`feat/fix-autolearn-pinyin`)**：① `AppState.swift` (`scheduleAutoLearnObservation`) 改为双采样稳定防抖防抓拍 macOS 拼音未上屏态；② `PersonalLexiconStore.swift` 增加 IME 拼音片段拦截、单字别名拦截、音近相关性准入门禁与启动自动清污；③ `DictationCoreContract.swift` + `PolishEngine.swift` 在云端 LLM 生效时暂缓 `.autoLearned` 盲目直替、防毒词劫持 `<raw_speech>`，并加固自定义 `<user_style>` 下的同音直改底线；④ `ContextInjector.swift` 新增 `polishSceneTag` 为 IDE/AI 编程工具注入领域上下文（改动文件：`PersonalLexiconStore.swift`、`DictationCoreContract.swift`、`ContextInjector.swift`、`PolishEngine.swift`、`AppState.swift`、`SelfTestSuite.swift`） | ✅ 0 warnings · 87/87 通过 · 已合入 `main` |
 | **v0.4.10** | **语义自然分段（告别文字墙）**：将黄金分段节奏调优为每段约 2~3 句（50~85 字），超 65 字且存在语义层次切换即自动 `\n` 自然分段，补充纯语义分段 Few-Shot；全多行输入框（飞书/微信/IDE/浏览器）通过剪贴板原子粘贴安全框内换行不误发；`package-dmg.sh` 固化 `ScreenCapture-Notary` 自动探测 + `stapler validate` 硬门禁 | ✅ 0 warnings · 44/44 通过 · Apple 公证 `Accepted` · 官网与 GitHub 同步上线 |
 | **v0.4.9** | **小波段 3 级智能跟随**：按 PID 自动开启 Chromium/Electron `AXManualAccessibility`，构建「L1 精准光标 → L2 聚焦输入框矩形 → L3 激活窗口内鼠标近场」3 级锚定阶梯（贴近 Dock 自动翻至输入框上方）与首帧异步预定位；正式启用独立官网域名 `https://typezero.mykkai.com/`（含旧址 301、中/英/日三语 + `/vs-typeless/` & `/vs-shandianshuo/` 对比页、Google & Bing Sitemap 收录） | ✅ 0 warnings · 44/44 通过 · Apple 公证 `Accepted` |
 | **v0.4.8** | 智能分段基础策略、句中反悔自我纠正折叠、反过度编辑保真与三场景（聊天/邮件/代码）自适应润色 | ✅ 已封版 |
