@@ -87,16 +87,163 @@ public enum FloatingPillStyleOption: String, CaseIterable, Codable, Identifiable
     }
 }
 
+public enum TranslationLanguage: String, CaseIterable, Codable, Identifiable, Sendable {
+    case zhCN = "zh-CN"
+    case en = "en"
+    case ja = "ja"
+    case es = "es"
+    case ko = "ko"
+    case fr = "fr"
+    case de = "de"
+    case zhTW = "zh-TW"
+    case ru = "ru"
+    case pt = "pt"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .zhCN: return "简体中文"
+        case .en: return "英语"
+        case .ja: return "日语"
+        case .es: return "西班牙语"
+        case .ko: return "韩语"
+        case .fr: return "法语"
+        case .de: return "德语"
+        case .zhTW: return "繁体中文"
+        case .ru: return "俄语"
+        case .pt: return "葡萄牙语"
+        }
+    }
+
+    public var shortBadge: String {
+        switch self {
+        case .zhCN: return "简中"
+        case .en: return "英语"
+        case .ja: return "日语"
+        case .es: return "西语"
+        case .ko: return "韩语"
+        case .fr: return "法语"
+        case .de: return "德语"
+        case .zhTW: return "繁中"
+        case .ru: return "俄语"
+        case .pt: return "葡语"
+        }
+    }
+
+    public var promptName: String {
+        switch self {
+        case .zhCN: return "Simplified Chinese"
+        case .en: return "English"
+        case .ja: return "Japanese"
+        case .es: return "Spanish"
+        case .ko: return "Korean"
+        case .fr: return "French"
+        case .de: return "German"
+        case .zhTW: return "Traditional Chinese"
+        case .ru: return "Russian"
+        case .pt: return "Portuguese"
+        }
+    }
+
+    public var asrLocale: String {
+        switch self {
+        case .zhCN: return "zh-CN"
+        case .en: return "en-US"
+        case .ja: return "ja-JP"
+        case .es: return "es-ES"
+        case .ko: return "ko-KR"
+        case .fr: return "fr-FR"
+        case .de: return "de-DE"
+        case .zhTW: return "zh-TW"
+        case .ru: return "ru-RU"
+        case .pt: return "pt-BR"
+        }
+    }
+
+    /// SenseVoice local offline model natively supports Chinese, English, Japanese, and Korean.
+    public var senseVoiceSupported: Bool {
+        switch self {
+        case .zhCN, .en, .ja, .ko, .zhTW:
+            return true
+        case .es, .fr, .de, .ru, .pt:
+            return false
+        }
+    }
+
+    public var usesChinesePostFormatting: Bool {
+        self == .zhCN || self == .zhTW
+    }
+}
+
+public enum TranslationSourceOption: Equatable, Hashable, Identifiable, Sendable {
+    case auto
+    case language(TranslationLanguage)
+
+    public static var allOptions: [TranslationSourceOption] {
+        [.auto] + TranslationLanguage.allCases.map { .language($0) }
+    }
+
+    public var id: String { rawValue }
+
+    public var rawValue: String {
+        switch self {
+        case .auto: return "auto"
+        case .language(let lang): return lang.rawValue
+        }
+    }
+
+    public init(rawValue: String) {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed.lowercased() == "auto" {
+            self = .auto
+        } else if let lang = TranslationLanguage(rawValue: trimmed) {
+            self = .language(lang)
+        } else {
+            self = .auto
+        }
+    }
+
+    public var displayName: String {
+        switch self {
+        case .auto: return "自动识别"
+        case .language(let lang): return lang.displayName
+        }
+    }
+
+    public var shortBadge: String {
+        switch self {
+        case .auto: return "自动"
+        case .language(let lang): return lang.shortBadge
+        }
+    }
+
+    public var asrLocale: String {
+        switch self {
+        case .auto: return "auto"
+        case .language(let lang): return lang.asrLocale
+        }
+    }
+
+    public var isSupportedByLocalSenseVoice: Bool {
+        switch self {
+        case .auto: return true
+        case .language(let lang): return lang.senseVoiceSupported
+        }
+    }
+}
+
 public enum DictationMode: String, Codable {
     case dictate = "口述成稿"
     case rewriteSelection = "选中改写"
+    case translate = "语音翻译"
 }
 
 public enum PipelinePhase: Equatable {
     case idle
     case listening(livePreview: String, mode: DictationMode)
-    case polishing(rawText: String)
-    case completed(finalText: String, latencyMs: Int)
+    case polishing(rawText: String, mode: DictationMode = .dictate)
+    case completed(finalText: String, latencyMs: Int, mode: DictationMode = .dictate, sourceDraft: String = "")
     case savedToClipboard(textPreview: String)
     case error(message: String)
 }
@@ -407,6 +554,7 @@ public struct DictationRecord: Identifiable, Codable {
     public var targetAppName: String
     public var mode: DictationMode
     public var matchedTerms: [String]
+    public var translationSummary: String?
 
     public var characterCount: Int {
         polishedText.count
@@ -421,7 +569,8 @@ public struct DictationRecord: Identifiable, Codable {
         polishLatencyMs: Int,
         targetAppName: String,
         mode: DictationMode = .dictate,
-        matchedTerms: [String] = []
+        matchedTerms: [String] = [],
+        translationSummary: String? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -432,6 +581,21 @@ public struct DictationRecord: Identifiable, Codable {
         self.targetAppName = targetAppName
         self.mode = mode
         self.matchedTerms = matchedTerms
+        self.translationSummary = translationSummary
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
+        self.timestamp = (try? c.decode(Date.self, forKey: .timestamp)) ?? Date()
+        self.rawTranscript = (try? c.decode(String.self, forKey: .rawTranscript)) ?? ""
+        self.polishedText = (try? c.decode(String.self, forKey: .polishedText)) ?? ""
+        self.durationSeconds = max(0.2, (try? c.decode(Double.self, forKey: .durationSeconds)) ?? 0.2)
+        self.polishLatencyMs = (try? c.decode(Int.self, forKey: .polishLatencyMs)) ?? 0
+        self.targetAppName = (try? c.decode(String.self, forKey: .targetAppName)) ?? ""
+        self.mode = (try? c.decode(DictationMode.self, forKey: .mode)) ?? .dictate
+        self.matchedTerms = (try? c.decode([String].self, forKey: .matchedTerms)) ?? []
+        self.translationSummary = try? c.decode(String.self, forKey: .translationSummary)
     }
 }
 
@@ -460,6 +624,11 @@ public struct LLMConfig: Codable, Equatable {
     public var appearance: AppAppearanceOption
     public var floatingPillStyle: FloatingPillStyleOption
     public var customStylePrompt: String
+    public var preferredMicDeviceUID: String
+    public var preferredMicDeviceName: String
+    public var enableTranslationHotkey: Bool
+    public var translationSourceLanguage: String
+    public var translationTargetLanguage: TranslationLanguage
 
     public static let maxCustomStylePromptLength = 5000
     public static let customStyleSoftWarningLength = 800
@@ -516,7 +685,12 @@ public struct LLMConfig: Codable, Equatable {
         useOfficialCloudTrial: Bool = false,
         appearance: AppAppearanceOption = .system,
         floatingPillStyle: FloatingPillStyleOption = .obsidian,
-        customStylePrompt: String = ""
+        customStylePrompt: String = "",
+        preferredMicDeviceUID: String = "auto",
+        preferredMicDeviceName: String = "",
+        enableTranslationHotkey: Bool = true,
+        translationSourceLanguage: String = "auto",
+        translationTargetLanguage: TranslationLanguage = .en
     ) {
         let resolvedProvider = selectedProvider ?? LLMProviderOption.infer(from: baseURL)
         self.selectedProvider = resolvedProvider
@@ -546,6 +720,11 @@ public struct LLMConfig: Codable, Equatable {
         self.appearance = appearance
         self.floatingPillStyle = floatingPillStyle
         self.customStylePrompt = customStylePrompt
+        self.preferredMicDeviceUID = preferredMicDeviceUID
+        self.preferredMicDeviceName = preferredMicDeviceName
+        self.enableTranslationHotkey = enableTranslationHotkey
+        self.translationSourceLanguage = translationSourceLanguage
+        self.translationTargetLanguage = translationTargetLanguage
     }
 
     public mutating func selectASRProvider(_ provider: ASRProviderOption) {
@@ -633,5 +812,14 @@ public struct LLMConfig: Codable, Equatable {
         self.appearance = (try? c.decode(AppAppearanceOption.self, forKey: .appearance)) ?? .system
         self.floatingPillStyle = (try? c.decode(FloatingPillStyleOption.self, forKey: .floatingPillStyle)) ?? .obsidian
         self.customStylePrompt = (try? c.decode(String.self, forKey: .customStylePrompt)) ?? ""
+        let decodedMicUID = ((try? c.decode(String.self, forKey: .preferredMicDeviceUID)) ?? "auto")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        self.preferredMicDeviceUID = decodedMicUID.isEmpty ? "auto" : decodedMicUID
+        self.preferredMicDeviceName = (try? c.decode(String.self, forKey: .preferredMicDeviceName)) ?? ""
+        self.enableTranslationHotkey = (try? c.decode(Bool.self, forKey: .enableTranslationHotkey)) ?? true
+        let decodedTransSrc = ((try? c.decode(String.self, forKey: .translationSourceLanguage)) ?? "auto")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        self.translationSourceLanguage = decodedTransSrc.isEmpty ? "auto" : decodedTransSrc
+        self.translationTargetLanguage = (try? c.decode(TranslationLanguage.self, forKey: .translationTargetLanguage)) ?? .en
     }
 }

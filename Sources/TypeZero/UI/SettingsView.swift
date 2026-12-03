@@ -5,6 +5,9 @@ import AppKit
 
 struct SettingsView: View {
     @ObservedObject var appState: AppState
+    var previewMicDevicesOverride: [AudioInputDevice]? = nil
+    var previewIsMicTestingOverride: Bool? = nil
+    var previewMicTestLevelOverride: Float? = nil
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -37,24 +40,56 @@ struct SettingsView: View {
             }
         }
         .onDisappear {
-            if appState.isRecordingShortcut {
+            if appState.recordingShortcutTarget != nil {
                 appState.cancelShortcutCapture()
             }
+            appState.stopMicTest()
         }
     }
 
     // MARK: - Tab 1: 通用与快捷键
 
+    private var effectiveMicDevices: [AudioInputDevice] {
+        previewMicDevicesOverride ?? appState.availableInputDevices
+    }
+
+    private var effectiveMicRoute: MicRouteResolution {
+        if let overrideDevs = previewMicDevicesOverride {
+            return AudioInputDeviceManager.resolveEffectiveInputDevice(
+                preferredUID: appState.llmConfig.preferredMicDeviceUID,
+                devices: overrideDevs,
+                defaultDeviceID: overrideDevs.first(where: { $0.isSystemDefault })?.deviceID ?? overrideDevs.first?.deviceID,
+                isClamshellClosed: false
+            )
+        }
+        return appState.resolvedMicRoute
+    }
+
+    private var effectiveShouldShowMicPicker: Bool {
+        AudioInputDeviceManager.shouldShowMicDevicePicker(
+            availableCount: effectiveMicDevices.count,
+            hasDisconnectedPreferredDevice: effectiveMicRoute.isPreferredDisconnected
+        )
+    }
+
+    private var effectiveIsMicTesting: Bool {
+        previewIsMicTestingOverride ?? appState.isMicTesting
+    }
+
+    private var effectiveMicTestLevel: Float {
+        previewMicTestLevelOverride ?? appState.micTestLevel
+    }
+
     private var generalTabContent: some View {
         VStack(alignment: .leading, spacing: 18) {
             TZGroupedSection(title: "快捷键与交互") {
-                // Row 1: Shortcut Keycap + Preset Menu + Record
+                // Row 1: Primary Dictation Hotkey
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("全局快捷键")
+                        Text("语音听写快捷键")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(TZTheme.inkPrimary)
-                        Text("在任意软件输入框按下即触发听写")
+                        Text("在任意输入框按下原语种听写上屏")
                             .font(.system(size: 11.5))
                             .foregroundStyle(TZTheme.inkMuted)
                     }
@@ -75,10 +110,10 @@ struct SettingsView: View {
                     } else {
                         TZKeycapView(label: appState.activeTriggerCompactLabel, size: .medium, highlighted: true)
 
-                        Menu {
+                        Menu("切换预设") {
                             ForEach(TriggerKeyOption.presetMatrixOrder) { opt in
                                 Button {
-                                    appState.triggerKey = opt
+                                    appState.setDictateTriggerKey(opt)
                                 } label: {
                                     HStack {
                                         Text(opt.displayName)
@@ -88,27 +123,19 @@ struct SettingsView: View {
                                     }
                                 }
                             }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text("切换预设")
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(.system(size: 9, weight: .semibold))
-                                    .foregroundStyle(TZTheme.inkMuted)
-                            }
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(TZTheme.inkPrimary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(TZTheme.cardElevated)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(TZTheme.cardBorder, lineWidth: 1))
                         }
                         .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(TZTheme.inkPrimary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5.5)
+                        .background(TZTheme.cardElevated)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(TZTheme.cardBorder, lineWidth: 1))
                         .fixedSize()
 
                         Button {
-                            appState.startShortcutCapture()
+                            appState.startShortcutCapture(for: .dictate)
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "record.circle")
@@ -125,7 +152,182 @@ struct SettingsView: View {
 
                 TZHairline(leadingInset: 16)
 
-                settingsControlRow(title: "触发方式", subtitle: "录音中按 Esc 随时取消并撤回已上屏草稿") {
+                // Row 2: Voice Translation Hotkey + Nested Language Direction Strip
+                VStack(alignment: .leading, spacing: 11) {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("语音翻译快捷键")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(TZTheme.inkPrimary)
+                            Text("按此键说话，胶囊显示原稿、译文直接上屏")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(TZTheme.inkMuted)
+                        }
+
+                        Spacer()
+
+                        Toggle("", isOn: $appState.llmConfig.enableTranslationHotkey)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .tint(TZTheme.accent)
+
+                        if appState.llmConfig.enableTranslationHotkey {
+                            if appState.isRecordingTranslateShortcut {
+                                HStack(spacing: 7) {
+                                    Text("按下任意修饰键或组合键…")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 5.5)
+                                        .background(Capsule().fill(TZTheme.cyan))
+                                    Button("取消") { appState.cancelShortcutCapture() }
+                                        .buttonStyle(TZSecondaryButtonStyle(compact: true))
+                                }
+                            } else {
+                                TZKeycapView(label: appState.activeTranslateTriggerCompactLabel, size: .medium, highlighted: false)
+
+                                Menu("切换预设") {
+                                    ForEach(TriggerKeyOption.presetMatrixOrder) { opt in
+                                        Button {
+                                            appState.setTranslateTriggerKey(opt)
+                                        } label: {
+                                            HStack {
+                                                Text(opt.displayName)
+                                                if appState.translateTriggerKey == opt {
+                                                    Image(systemName: "checkmark")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                .menuStyle(.borderlessButton)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(TZTheme.inkPrimary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5.5)
+                                .background(TZTheme.cardElevated)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(TZTheme.cardBorder, lineWidth: 1))
+                                .fixedSize()
+
+                                Button {
+                                    appState.startShortcutCapture(for: .translate)
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "record.circle")
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(TZTheme.cyan)
+                                        Text("录制")
+                                    }
+                                }
+                                .buttonStyle(TZSecondaryButtonStyle(compact: true))
+                            }
+                        }
+                    }
+
+                    if appState.llmConfig.enableTranslationHotkey {
+                        HStack(spacing: 8) {
+                            Text("翻译语种")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(TZTheme.inkSecondary)
+
+                            HStack(spacing: 4) {
+                                Text("说话语言")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(TZTheme.inkMuted)
+                                Picker("", selection: Binding(
+                                    get: { appState.translationSourceOption },
+                                    set: { appState.setTranslationSource($0) }
+                                )) {
+                                    ForEach(TranslationSourceOption.allOptions) { srcOpt in
+                                        Text(srcOpt.displayName).tag(srcOpt)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .fixedSize()
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(TZTheme.cardElevated)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(TZTheme.cardBorder, lineWidth: 0.9))
+
+                            Button {
+                                appState.swapTranslationLanguages()
+                            } label: {
+                                Image(systemName: "arrow.left.arrow.right")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(TZTheme.accent)
+                                    .frame(width: 26, height: 26)
+                                    .background(TZTheme.cardElevated)
+                                    .clipShape(Circle())
+                                    .overlay(Circle().strokeBorder(TZTheme.cardBorder, lineWidth: 0.9))
+                            }
+                            .buttonStyle(.plain)
+                            .help("互换说话语言与目标语种")
+
+                            HStack(spacing: 4) {
+                                Text("翻译为")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(TZTheme.inkMuted)
+                                Picker("", selection: Binding(
+                                    get: { appState.llmConfig.translationTargetLanguage },
+                                    set: { appState.setTranslationTarget($0) }
+                                )) {
+                                    ForEach(TranslationLanguage.allCases) { targetOpt in
+                                        Text(targetOpt.displayName).tag(targetOpt)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .fixedSize()
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(TZTheme.cardElevated)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(TZTheme.cardBorder, lineWidth: 0.9))
+
+                            Spacer(minLength: 4)
+
+                            Text("Top 10 语种 · 复用\(appState.isOfficialCloudTrialActive ? "超级 VIP" : appState.llmConfig.selectedProvider.shortName)")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(TZTheme.inkMuted)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(TZTheme.accentSoft.opacity(0.65))
+                                .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8.5)
+                        .background(TZTheme.recessedWell.opacity(0.78))
+                        .clipShape(RoundedRectangle(cornerRadius: 10.5, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10.5, style: .continuous)
+                                .strokeBorder(TZTheme.hairline, lineWidth: 0.9)
+                        )
+
+                        if appState.needsCloudASRHintForTranslationSource {
+                            HStack(spacing: 5) {
+                                Image(systemName: "info.circle.fill")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(TZTheme.amber)
+                                Text("离线 SenseVoice 仅支持中/英/日/韩语音输入，说「\(appState.translationSourceOption.displayName)」建议切换超级 VIP 或云端语音识别")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(TZTheme.amber)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 13)
+
+                TZHairline(leadingInset: 16)
+
+                settingsControlRow(title: "触发方式", subtitle: "听写与翻译通用 · 录音中按 Esc 随时取消并撤回已上屏草稿") {
                     TZSegmentedBar(
                         items: [
                             .init(title: "点按启停", isSelected: appState.triggerBehavior == .tapToggle) {
@@ -157,6 +359,8 @@ struct SettingsView: View {
                     .frame(width: 210)
                 }
             }
+
+            microphoneInputSection
 
             // Appearance & Floating HUD Pickers (Refined Apple System Settings Grade Thumbnails!)
             TZGroupedSection(title: "外观与悬浮胶囊") {
@@ -220,6 +424,180 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
+            }
+        }
+    }
+
+    // MARK: - 麦克风与音频输入
+
+    @ViewBuilder
+    private var microphoneInputSection: some View {
+        let route = effectiveMicRoute
+        let activeName = route.effectiveDevice?.name ?? "系统默认麦克风"
+        let rateSuffix = route.effectiveDevice?.sampleRateLabel ?? ""
+        let isDisconnected = route.isPreferredDisconnected
+        let showPicker = effectiveShouldShowMicPicker
+        let dotColor = isDisconnected ? TZTheme.amber : Color(red: 0.07, green: 0.80, blue: 0.44)
+        let savedName = appState.llmConfig.preferredMicDeviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let subtitleText: String = {
+            if isDisconnected {
+                let offlineLabel = savedName.isEmpty ? "外接设备" : savedName
+                return "「\(offlineLabel)」已断开（等待重连）· 暂由 \(activeName) 代录"
+            }
+            if !showPicker {
+                return rateSuffix.isEmpty ? "当前使用：\(activeName)" : "当前使用：\(activeName) · \(rateSuffix)"
+            }
+            if route.reason == .bluetoothA2DPBypass {
+                return "当前使用：\(activeName)（智能保护蓝牙音质）"
+            }
+            return rateSuffix.isEmpty ? "当前使用：\(activeName)" : "当前使用：\(activeName) · \(rateSuffix)"
+        }()
+
+        TZGroupedSection(title: "麦克风与音频输入") {
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("输入设备")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(TZTheme.inkPrimary)
+
+                        HStack(spacing: 6) {
+                            ZStack {
+                                Circle()
+                                    .fill(dotColor.opacity(0.24))
+                                    .frame(width: 14, height: 14)
+                                Circle()
+                                    .fill(dotColor)
+                                    .frame(width: 8, height: 8)
+                            }
+                            Text(subtitleText)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(isDisconnected ? TZTheme.amber : TZTheme.inkMuted)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    Spacer()
+
+                    if showPicker {
+                        HStack(spacing: 5) {
+                            Image(systemName: "mic.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(TZTheme.accent)
+                            Picker("", selection: Binding(
+                                get: { appState.llmConfig.preferredMicDeviceUID },
+                                set: { newUID in
+                                    if newUID == "auto" {
+                                        appState.selectMicDevice(uid: "auto", name: "")
+                                    } else if let dev = effectiveMicDevices.first(where: { $0.uid == newUID }) {
+                                        appState.selectMicDevice(uid: dev.uid, name: dev.name)
+                                    }
+                                }
+                            )) {
+                                Text("自动（推荐）").tag("auto")
+                                if isDisconnected {
+                                    let offlineLabel = savedName.isEmpty ? "已选设备" : savedName
+                                    Text("\(offlineLabel)（离线）").tag(appState.llmConfig.preferredMicDeviceUID)
+                                }
+                                ForEach(AudioInputDeviceCategory.allCases, id: \.rawValue) { cat in
+                                    let catDevices = effectiveMicDevices.filter { $0.category == cat }
+                                    if !catDevices.isEmpty {
+                                        Section(cat.sectionTitle) {
+                                            ForEach(catDevices) { dev in
+                                                Text(dev.isBluetooth ? "\(dev.name)（通话模式）" : dev.name).tag(dev.uid)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .fixedSize()
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(TZTheme.cardElevated)
+                        .clipShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                .strokeBorder(TZTheme.accent.opacity(0.28), lineWidth: 1)
+                        )
+                    } else {
+                        HStack(spacing: 6) {
+                            Image(systemName: "mic.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color(red: 0.07, green: 0.80, blue: 0.44))
+                            Text(activeName)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(TZTheme.inkPrimary)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(TZTheme.recessedWell.opacity(0.75))
+                        .clipShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                .strokeBorder(TZTheme.hairline, lineWidth: 0.9)
+                        )
+                    }
+
+                    Button {
+                        appState.toggleMicTest()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: effectiveIsMicTesting ? "stop.circle.fill" : "waveform")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(effectiveIsMicTesting ? TZTheme.accent : TZTheme.inkSecondary)
+                            Text(effectiveIsMicTesting ? "停止测音" : "测音")
+                        }
+                    }
+                    .buttonStyle(TZSecondaryButtonStyle(compact: true))
+                }
+
+                if route.reason == .explicitUserSelection && (route.effectiveDevice?.isBluetooth == true) {
+                    Text("提示：录音期间蓝牙耳机将短暂切为通话模式（约 1~5 秒），松手后立即恢复高音质立体声。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(TZTheme.inkMuted)
+                }
+
+                if effectiveIsMicTesting {
+                    HStack(spacing: 12) {
+                        Text("正在测音 · 说话查看音量")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(TZTheme.inkSecondary)
+
+                        micSegmentedLevelMeter(level: effectiveMicTestLevel)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(TZTheme.recessedWell.opacity(0.82))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(TZTheme.hairline, lineWidth: 0.9)
+                    )
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+        }
+    }
+
+    private func micSegmentedLevelMeter(level: Float) -> some View {
+        let segmentCount = 18
+        let litCount = max(1, Int(round(Float(segmentCount) * max(0.0, min(1.0, level)))))
+        return HStack(spacing: 4) {
+            ForEach(0..<segmentCount, id: \.self) { idx in
+                let isLit = idx < litCount
+                let frac = Double(idx) / Double(max(1, segmentCount - 1))
+                let barColor: Color = frac < 0.65
+                    ? Color(red: 0.07, green: 0.80, blue: 0.44)
+                    : Color(red: 0.04, green: 0.72, blue: 0.86)
+                Capsule()
+                    .fill(isLit ? barColor : TZTheme.inkMuted.opacity(0.18))
+                    .frame(width: 5.5, height: 14)
             }
         }
     }

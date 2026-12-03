@@ -76,7 +76,9 @@ public final class FloatingPillController: @unchecked Sendable {
     private var cachedTargetOrigin: CGPoint? = nil
     private var currentOrigin: CGPoint = .zero
     private var isRequestedVisible: Bool = false
-    private let pillSize = CGSize(width: 240, height: 64)
+    private let compactPillSize = CGSize(width: 240, height: 64)
+    private let translatePillSize = CGSize(width: 440, height: 96)
+    private var activePillSize = CGSize(width: 240, height: 64)
 
     public init() {}
 
@@ -94,7 +96,7 @@ public final class FloatingPillController: @unchecked Sendable {
         let hosting = NSHostingView(rootView: contentView)
 
         let p = NSPanel(
-            contentRect: NSRect(origin: .zero, size: pillSize),
+            contentRect: NSRect(origin: .zero, size: activePillSize),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -113,6 +115,36 @@ public final class FloatingPillController: @unchecked Sendable {
     }
 
     @MainActor
+    public func updateForPhase(_ phase: PipelinePhase) {
+        let wantsTranslatePanel: Bool = {
+            switch phase {
+            case .listening(_, .translate),
+                 .polishing(_, .translate),
+                 .completed(_, _, .translate, _):
+                return true
+            default:
+                return false
+            }
+        }()
+        let targetSize = wantsTranslatePanel ? translatePillSize : compactPillSize
+        let sizeChanged = (activePillSize != targetSize)
+        activePillSize = targetSize
+
+        if sizeChanged, let panel, panel.isVisible {
+            let oldCenterX = currentOrigin.x + panel.frame.width * 0.5
+            let newOrigin = clampedOrigin(
+                CGPoint(x: oldCenterX - targetSize.width * 0.5, y: currentOrigin.y),
+                for: targetSize
+            )
+            currentOrigin = newOrigin
+            panel.setFrame(NSRect(origin: newOrigin, size: targetSize), display: true)
+            startDualLayerCaretTracking()
+        }
+
+        setVisible(phase != .idle)
+    }
+
+    @MainActor
     public func setVisible(_ visible: Bool) {
         isRequestedVisible = visible
         if visible {
@@ -120,14 +152,15 @@ public final class FloatingPillController: @unchecked Sendable {
             guard let panel else { return }
 
             if !panel.isVisible {
-                let sizeSnapshot = pillSize
+                let sizeSnapshot = activePillSize
                 var hasShown = false
                 let presentAt: @MainActor (CGPoint) -> Void = { [weak self] pos in
                     guard let self, self.isRequestedVisible, !hasShown, let panel = self.panel else { return }
                     hasShown = true
-                    self.currentOrigin = pos
+                    let safePos = self.clampedOrigin(pos, for: sizeSnapshot)
+                    self.currentOrigin = safePos
                     panel.alphaValue = 0.0
-                    panel.setFrame(NSRect(origin: pos, size: sizeSnapshot), display: true)
+                    panel.setFrame(NSRect(origin: safePos, size: sizeSnapshot), display: true)
                     panel.orderFrontRegardless()
                     NSAnimationContext.runAnimationGroup { ctx in
                         ctx.duration = 0.10
@@ -145,7 +178,7 @@ public final class FloatingPillController: @unchecked Sendable {
                     }
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated {
-                            let target = resolved ?? self?.defaultBottomOrigin() ?? .zero
+                            let target = resolved ?? self?.defaultBottomOrigin(for: sizeSnapshot) ?? .zero
                             presentAt(target)
                         }
                     }
@@ -154,7 +187,7 @@ public final class FloatingPillController: @unchecked Sendable {
                 DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(65)) { [weak self] in
                     MainActor.assumeIsolated {
                         guard let self else { return }
-                        presentAt(self.defaultBottomOrigin())
+                        presentAt(self.defaultBottomOrigin(for: sizeSnapshot))
                     }
                 }
             }
@@ -171,7 +204,7 @@ public final class FloatingPillController: @unchecked Sendable {
     @MainActor
     private func startDualLayerCaretTracking() {
         stopDualLayerCaretTracking()
-        let sizeSnapshot = pillSize
+        let sizeSnapshot = activePillSize
 
         let poll = DispatchSource.makeTimerSource(queue: axPollQueue)
         poll.schedule(deadline: .now(), repeating: .milliseconds(140), leeway: .milliseconds(15))
@@ -212,7 +245,8 @@ public final class FloatingPillController: @unchecked Sendable {
         let targetOpt = cachedTargetOrigin
         coordLock.unlock()
 
-        let target = targetOpt ?? defaultBottomOrigin()
+        let rawTarget = targetOpt ?? defaultBottomOrigin(for: activePillSize)
+        let target = clampedOrigin(rawTarget, for: activePillSize)
         let dx = target.x - currentOrigin.x
         let dy = target.y - currentOrigin.y
         let dist = hypot(dx, dy)
@@ -229,10 +263,26 @@ public final class FloatingPillController: @unchecked Sendable {
     }
 
     @MainActor
-    private func defaultBottomOrigin() -> CGPoint {
+    private func clampedOrigin(_ origin: CGPoint, for size: CGSize) -> CGPoint {
+        let screens = NSScreen.screens
+        let screen = screens.first(where: { $0.frame.contains(CGPoint(x: origin.x + size.width * 0.5, y: origin.y + size.height * 0.5)) })
+            ?? NSScreen.main
+            ?? screens.first
+        guard let vf = screen?.visibleFrame else { return origin }
+        let maxX = max(vf.minX + 10, vf.maxX - size.width - 10)
+        let maxY = max(vf.minY + 10, vf.maxY - size.height - 10)
+        return CGPoint(
+            x: max(vf.minX + 10, min(origin.x, maxX)),
+            y: max(vf.minY + 10, min(origin.y, maxY))
+        )
+    }
+
+    @MainActor
+    private func defaultBottomOrigin(for size: CGSize? = nil) -> CGPoint {
+        let s = size ?? activePillSize
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return .zero }
         let vf = screen.visibleFrame
-        return CGPoint(x: vf.midX - pillSize.width * 0.5, y: vf.minY + 22)
+        return CGPoint(x: vf.midX - s.width * 0.5, y: vf.minY + 22)
     }
 }
 
@@ -434,57 +484,103 @@ struct FloatingPillView: View {
                 EmptyView()
 
             case .listening(_, let mode):
-                let accentColor = mode == .rewriteSelection
-                    ? Color(red: 0.68, green: 0.44, blue: 1.00)
-                    : Color(red: 0.48, green: 0.45, blue: 1.00)
+                if mode == .translate {
+                    let draft = appState.liveTranslationSourceDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    translateOriginalDraftCapsule(
+                        badgeText: "译 · \(appState.translationCompactDirectionLabel)",
+                        badgeColor: Color(red: 0.14, green: 0.74, blue: 0.98),
+                        draftText: draft.isEmpty ? "正在聆听原话…" : draft,
+                        isPlaceholder: draft.isEmpty,
+                        isDark: isObsidian,
+                        showWave: true,
+                        showShimmer: false,
+                        isCompleted: false
+                    )
+                } else {
+                    let accentColor = mode == .rewriteSelection
+                        ? Color(red: 0.68, green: 0.44, blue: 1.00)
+                        : Color(red: 0.48, green: 0.45, blue: 1.00)
 
-                if appState.llmConfig.enableLiveInlineTyping || mode == .rewriteSelection {
-                    HStack(spacing: 9.5) {
-                        MobiusMarkView(size: 16, monochromeWhite: false)
-                        FluidSineWaveView(accent: accentColor, isDarkSurface: isObsidian)
-                            .frame(width: 68, height: 18)
+                    if appState.llmConfig.enableLiveInlineTyping || mode == .rewriteSelection {
+                        HStack(spacing: 9.5) {
+                            MobiusMarkView(size: 16, monochromeWhite: false)
+                            FluidSineWaveView(accent: accentColor, isDarkSurface: isObsidian)
+                                .frame(width: 68, height: 18)
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(height: 33)
+                        .modifier(FloatingPillSurfaceModifier(isObsidian: isObsidian, cornerRadius: 999))
+                    } else {
+                        VStack(spacing: 4) {
+                            MicroSymbolStreamView(accent: accentColor, isDarkSurface: isObsidian)
+                            HStack(spacing: 8.5) {
+                                MobiusMarkView(size: 14, monochromeWhite: false)
+                                FluidSineWaveView(accent: accentColor, isDarkSurface: isObsidian)
+                                    .frame(width: 86, height: 15)
+                            }
+                        }
+                        .padding(.horizontal, 15)
+                        .padding(.vertical, 7)
+                        .modifier(FloatingPillSurfaceModifier(isObsidian: isObsidian, cornerRadius: 19))
+                    }
+                }
+
+            case .polishing(let rawText, let mode):
+                if mode == .translate {
+                    let draft = appState.liveTranslationSourceDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let resolvedDraft = draft.isEmpty ? rawText : draft
+                    translateOriginalDraftCapsule(
+                        badgeText: "译 · \(appState.translationCompactDirectionLabel)",
+                        badgeColor: Color(red: 0.14, green: 0.74, blue: 0.98),
+                        draftText: resolvedDraft,
+                        isPlaceholder: false,
+                        isDark: isObsidian,
+                        showWave: false,
+                        showShimmer: true,
+                        isCompleted: false
+                    )
+                } else {
+                    HStack(spacing: 8) {
+                        MobiusMarkView(size: 15, monochromeWhite: false)
+                        ShimmerDotsView(isDarkSurface: isObsidian)
+                        Text("润色")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(isObsidian ? Color.white.opacity(0.75) : Color(red: 0.20, green: 0.21, blue: 0.27))
                     }
                     .padding(.horizontal, 14)
-                    .frame(height: 33)
-                    .modifier(FloatingPillSurfaceModifier(isObsidian: isObsidian, cornerRadius: 999))
+                    .frame(height: 32)
+                    .modifier(FloatingPillSurfaceModifier(isObsidian: isObsidian, cornerRadius: 999, accentRim: true))
+                }
+
+            case .completed(_, _, let mode, let sourceDraft):
+                if mode == .translate {
+                    let fallbackDraft = appState.liveTranslationSourceDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let displayOriginal = sourceDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? (fallbackDraft.isEmpty ? "已识别原话" : fallbackDraft)
+                        : sourceDraft
+                    translateOriginalDraftCapsule(
+                        badgeText: "原稿 · \(appState.translationSourceOption.shortBadge)",
+                        badgeColor: Color(red: 0.16, green: 0.80, blue: 0.45),
+                        draftText: displayOriginal,
+                        isPlaceholder: false,
+                        isDark: isObsidian,
+                        showWave: false,
+                        showShimmer: false,
+                        isCompleted: true
+                    )
                 } else {
-                    VStack(spacing: 4) {
-                        MicroSymbolStreamView(accent: accentColor, isDarkSurface: isObsidian)
-                        HStack(spacing: 8.5) {
-                            MobiusMarkView(size: 14, monochromeWhite: false)
-                            FluidSineWaveView(accent: accentColor, isDarkSurface: isObsidian)
-                                .frame(width: 86, height: 15)
-                        }
+                    HStack(spacing: 5.5) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.16, green: 0.80, blue: 0.45))
+                        Text("已上屏")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(isObsidian ? Color.white.opacity(0.92) : Color(red: 0.10, green: 0.11, blue: 0.14))
                     }
-                    .padding(.horizontal, 15)
-                    .padding(.vertical, 7)
-                    .modifier(FloatingPillSurfaceModifier(isObsidian: isObsidian, cornerRadius: 19))
+                    .padding(.horizontal, 12)
+                    .frame(height: 29)
+                    .modifier(FloatingPillSurfaceModifier(isObsidian: isObsidian, cornerRadius: 999))
                 }
-
-            case .polishing:
-                HStack(spacing: 8) {
-                    MobiusMarkView(size: 15, monochromeWhite: false)
-                    ShimmerDotsView(isDarkSurface: isObsidian)
-                    Text("润色")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(isObsidian ? Color.white.opacity(0.75) : Color(red: 0.20, green: 0.21, blue: 0.27))
-                }
-                .padding(.horizontal, 14)
-                .frame(height: 32)
-                .modifier(FloatingPillSurfaceModifier(isObsidian: isObsidian, cornerRadius: 999, accentRim: true))
-
-            case .completed:
-                HStack(spacing: 5.5) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(Color(red: 0.16, green: 0.80, blue: 0.45))
-                    Text("已上屏")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(isObsidian ? Color.white.opacity(0.92) : Color(red: 0.10, green: 0.11, blue: 0.14))
-                }
-                .padding(.horizontal, 12)
-                .frame(height: 29)
-                .modifier(FloatingPillSurfaceModifier(isObsidian: isObsidian, cornerRadius: 999))
 
             case .savedToClipboard(let msg):
                 HStack(spacing: 5.5) {
@@ -512,6 +608,70 @@ struct FloatingPillView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func translateOriginalDraftCapsule(
+        badgeText: String,
+        badgeColor: Color,
+        draftText: String,
+        isPlaceholder: Bool,
+        isDark: Bool,
+        showWave: Bool,
+        showShimmer: Bool,
+        isCompleted: Bool
+    ) -> some View {
+        let cyanColor = Color(red: 0.14, green: 0.74, blue: 0.98)
+        let primaryText = isDark ? Color.white.opacity(isPlaceholder ? 0.56 : 0.95) : Color(red: 0.08, green: 0.10, blue: 0.16).opacity(isPlaceholder ? 0.52 : 0.94)
+
+        VStack(alignment: .leading, spacing: 5.5) {
+            HStack(spacing: 7) {
+                MobiusMarkView(size: 14, monochromeWhite: false)
+
+                Text(badgeText)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(badgeColor)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(badgeColor.opacity(isDark ? 0.18 : 0.13))
+                    .clipShape(Capsule())
+
+                Spacer(minLength: 6)
+
+                if showWave {
+                    FluidSineWaveView(accent: cyanColor, isDarkSurface: isDark)
+                        .frame(width: 62, height: 15)
+                } else if showShimmer {
+                    HStack(spacing: 5) {
+                        ShimmerDotsView(isDarkSurface: isDark)
+                        Text("翻译中")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(cyanColor)
+                    }
+                } else if isCompleted {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.16, green: 0.80, blue: 0.45))
+                        Text("译文已上屏")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.16, green: 0.80, blue: 0.45))
+                    }
+                }
+            }
+
+            Text(draftText)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(primaryText)
+                .lineLimit(2)
+                .truncationMode(.head)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(width: 416, alignment: .leading)
+        .modifier(FloatingPillSurfaceModifier(isObsidian: isDark, cornerRadius: 17, accentRim: !isCompleted))
     }
 }
 

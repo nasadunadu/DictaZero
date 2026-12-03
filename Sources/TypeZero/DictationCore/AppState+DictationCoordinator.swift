@@ -54,12 +54,15 @@ extension AppState {
         asrEngine.cancel()
         audioDucker.restoreIfNeeded()
         AudioLevelBus.shared.reset()
-        if isTypingInsideOwnApp {
-            revertOwnAppSessionText()
-        } else if let emitted = liveInputSession?.currentText, !emitted.isEmpty {
-            ContextInjector.sendCleanBackspaces(count: emitted.count)
+        if activeMode != .translate {
+            if isTypingInsideOwnApp {
+                revertOwnAppSessionText()
+            } else if let emitted = liveInputSession?.currentText, !emitted.isEmpty {
+                ContextInjector.sendCleanBackspaces(count: emitted.count)
+            }
         }
         isRecordingStylePreviewVoice = false
+        liveTranslationSourceDraft = ""
         liveInputSession = nil
         petController.notifyDictationFinished()
         phase = .idle
@@ -69,6 +72,7 @@ extension AppState {
     public func syncASREngineConfig() {
         asrEngine.enableWhisperAGC = llmConfig.enableWhisperAGC
         asrEngine.speechLocale = llmConfig.speechLocale
+        asrEngine.preferredInputDeviceUID = llmConfig.preferredMicDeviceUID
         asrEngine.asrProvider = llmConfig.asrProvider
         asrEngine.volcSpeechAPIKey = KeychainHelper.loadEffectiveDoubaoSpeechCredential(
             voucherExhaustedOrRevoked: isDoubaoVoucherExhaustedOrRevoked
@@ -92,11 +96,15 @@ extension AppState {
         lastSyncedASREngineFingerprint = fingerprint
     }
 
-    public func beginDictationSession() {
+    public func beginDictationSession(mode requestedMode: DictationMode = .dictate) {
         guard !isSessionActive, !isFinalizingSession else {
             hotkeyMonitor.syncRecordingState(isSessionActive)
             return
         }
+
+        stopMicTest()
+        idleResetTask?.cancel()
+        idleResetTask = nil
 
         if !micAuthorized || !speechAuthorized || !accessibilityGranted {
             refreshPermissionStatus()
@@ -123,7 +131,7 @@ extension AppState {
         let frontApp = NSWorkspace.shared.frontmostApplication
         let frontBundle = frontApp?.bundleIdentifier ?? ""
         let frontName = frontApp?.localizedName ?? ""
-        let wantStylePreviewReplace = pendingStylePreviewVoiceCapture
+        let wantStylePreviewReplace = (requestedMode != .translate) && pendingStylePreviewVoiceCapture
         pendingStylePreviewVoiceCapture = false
         isTypingInsideOwnApp = (frontBundle == "io.github.typezero.macos") || wantStylePreviewReplace
         if !isTypingInsideOwnApp && !accessibilityGranted {
@@ -133,11 +141,25 @@ extension AppState {
             return
         }
 
+        if requestedMode == .translate {
+            let savedKey = KeychainHelper.loadAPIKey(for: llmConfig.selectedProvider).trimmingCharacters(in: .whitespacesAndNewlines)
+            let canTranslate = isOfficialCloudTrialActive
+                || !savedKey.isEmpty
+                || PolishEngine.isKeylessLocalEndpoint(llmConfig.baseURL)
+            if !canTranslate {
+                hotkeyMonitor.syncRecordingState(false)
+                phase = .error(message: "语音翻译需先开启超级 VIP 或配置文字大模型")
+                scheduleIdleReset(after: 2.8)
+                return
+            }
+        }
+
         // 1. 0.0ms INSTANT visual + audio feedback & immediate mic stream launch (ZERO synchronous IPC or CoreAudio stall on MainActor!)
         userSubmittedViaEnter = false
         isSessionActive = true
         hotkeyMonitor.syncRecordingState(true)
         lastOwnAppPetTypedText = ""
+        liveTranslationSourceDraft = ""
         petController.notifyDictationStarted()
         if isTypingInsideOwnApp {
             ownAppRoute = resolveOwnAppDictationRoute(forceStylePreviewReplace: wantStylePreviewReplace)
@@ -156,11 +178,13 @@ extension AppState {
             hasFocusedTextInput: frontBundle != "com.apple.finder"
         )
         activeContext = fastInitialContext
-        activeMode = .dictate
+        activeMode = requestedMode
         AudioLevelBus.shared.reset()
-        let session: LiveInputSession? = llmConfig.enableLiveInlineTyping ? LiveInputSession(context: fastInitialContext) : nil
+        let session: LiveInputSession? = (requestedMode == .dictate && llmConfig.enableLiveInlineTyping)
+            ? LiveInputSession(context: fastInitialContext)
+            : nil
         liveInputSession = session
-        phase = .listening(livePreview: "", mode: .dictate)
+        phase = .listening(livePreview: "", mode: requestedMode)
         if llmConfig.enableAutoMuteDuringDictation {
             audioDucker.muteIfNeeded()
         } else {
@@ -171,7 +195,7 @@ extension AppState {
         // Launch ASR streaming immediately (~0.5ms using in-memory lexicon + history + clipboard)
         // so the very first syllable is NEVER clipped while AXUIElement inspects heavy Electron/browser trees.
         syncASREngineConfig()
-        let localeID = llmConfig.speechLocale
+        let localeID = (requestedMode == .translate) ? translationSourceOption.asrLocale : llmConfig.speechLocale
         let entriesSnapshot = lexiconStore.entries
         let recentSnippets = Array(history.prefix(2).map(\.polishedText))
         let ownSandboxSnapshot: String = {
@@ -250,7 +274,7 @@ extension AppState {
             DispatchQueue.main.async {
                 guard let self, self.isSessionActive else { return }
                 self.activeContext = fullCtx
-                if !fullCtx.selectedText.isEmpty && !self.isStylePreviewCaptureActive {
+                if self.activeMode == .dictate && !fullCtx.selectedText.isEmpty && !self.isStylePreviewCaptureActive {
                     self.activeMode = .rewriteSelection
                     self.phase = .listening(livePreview: "", mode: .rewriteSelection)
                 }
@@ -273,6 +297,8 @@ extension AppState {
         // Prepare effective LLM config & context snapshots upfront so Speculative Parallel Polish can fire at `t = 0ms`!
         let snapshotContext = activeContext
         let snapshotMode = activeMode
+        let snapshotSourceLang = translationSourceOption
+        let snapshotTargetLang = llmConfig.translationTargetLanguage
         let recentTexts = history.prefix(3).map(\.polishedText).reversed() as [String]
         let personalBYOKKey = KeychainHelper.loadAPIKey(for: llmConfig.selectedProvider).trimmingCharacters(in: .whitespacesAndNewlines)
         let personalFallbackPair: (config: LLMConfig, apiKey: String)? = (!personalBYOKKey.isEmpty && isOfficialCloudTrialActive)
@@ -310,7 +336,7 @@ extension AppState {
             guard !clean.isEmpty else {
                 return (nil, "", "skip-empty")
             }
-            guard templateSpec.formattingStyle != .verbatimLocal else {
+            guard snapshotMode == .translate || templateSpec.formattingStyle != .verbatimLocal else {
                 return (nil, "", "skip-verbatim")
             }
             guard !frozenKey.isEmpty || PolishEngine.isKeylessLocalEndpoint(frozenConfig.baseURL) else {
@@ -361,6 +387,8 @@ extension AppState {
                     isHighAccuracyLocalASR: localSenseVoiceFlag,
                     isPunctuatedCloudASR: specIsCloudASR,
                     personalBYOKFallback: frozenPersonalFallback,
+                    translationSource: snapshotSourceLang,
+                    translationTarget: snapshotTargetLang,
                     onStreamChunk: nil
                 )
                 let tot = Int((DispatchTime.now().uptimeNanoseconds - t0.uptimeNanoseconds) / 1_000_000)
@@ -392,7 +420,7 @@ extension AppState {
         let asrSourceLabel = asrEngine.activeASRSourceLabel
         let sessionUsedPunctuatedCloudASR = asrEngine.activeSessionUsesAnyCloudASR
         if asrEngine.activeSessionUsesOpenAIASR {
-            phase = .polishing(rawText: "云端语音转写中…")
+            phase = .polishing(rawText: "云端语音转写中…", mode: snapshotMode)
         }
         let asrFinishStart = DispatchTime.now()
         // Release microphone hardware inside `finishStreaming()` first (0s teardown on Bluetooth/USB),
@@ -459,7 +487,10 @@ extension AppState {
             statusBanner = "⚠️ 当前生效的「\(frozenConfig.selectedProvider.shortName)」尚未填入 API Key，本次仅执行本地词库纠偏"
         }
 
-        phase = .polishing(rawText: tailFixed)
+        if snapshotMode == .translate {
+            liveTranslationSourceDraft = tailFixed
+        }
+        phase = .polishing(rawText: tailFixed, mode: snapshotMode)
 
         var didStreamViaSSE = false
         let finalText: String
@@ -493,6 +524,8 @@ extension AppState {
                     isHighAccuracyLocalASR: localSenseVoiceFlag,
                     isPunctuatedCloudASR: sessionUsedPunctuatedCloudASR,
                     personalBYOKFallback: frozenPersonalFallback,
+                    translationSource: snapshotSourceLang,
+                    translationTarget: snapshotTargetLang,
                     onStreamChunk: nil
                 )
                 finalText = fallbackRes.text
@@ -522,9 +555,11 @@ extension AppState {
                 isHighAccuracyLocalASR: localSenseVoiceFlag,
                 isPunctuatedCloudASR: sessionUsedPunctuatedCloudASR,
                 personalBYOKFallback: frozenPersonalFallback,
+                translationSource: snapshotSourceLang,
+                translationTarget: snapshotTargetLang,
                 onStreamChunk: { [weak self] chunk, isFirst in
                     guard let self else { return }
-                    if self.isTypingInsideOwnApp && self.llmConfig.enableLiveInlineTyping {
+                    if self.isTypingInsideOwnApp && self.llmConfig.enableLiveInlineTyping && snapshotMode != .translate {
                         if isFirst {
                             streamedOwnAppBuffer = chunk
                         } else {
@@ -552,7 +587,12 @@ extension AppState {
 
         guard !finalText.isEmpty else {
             liveInputSession = nil
-            phase = .idle
+            if snapshotMode == .translate {
+                phase = .error(message: "翻译失败，请检查超级 VIP 或大模型配置")
+                scheduleIdleReset(after: 2.6)
+            } else {
+                phase = .idle
+            }
             return
         }
 
@@ -614,7 +654,10 @@ extension AppState {
             polishLatencyMs: polishMs,
             targetAppName: isTypingInsideOwnApp ? (isHomeSandboxRoute ? "TypeZero 试音沙盒" : "TypeZero 编辑框") : activeContext.appName,
             mode: activeMode,
-            matchedTerms: recalled.prefix(5).map(\.term)
+            matchedTerms: recalled.prefix(5).map(\.term),
+            translationSummary: (snapshotMode == .translate)
+                ? "\(snapshotSourceLang.displayName) → \(snapshotTargetLang.displayName)"
+                : nil
         )
         history.insert(record, at: 0)
         if history.count > 1000 {
@@ -629,9 +672,14 @@ extension AppState {
             phase = .savedToClipboard(textPreview: "已暂存剪贴板 · Cmd+V 粘贴")
             scheduleIdleReset(after: 2.6)
         } else {
-            phase = .completed(finalText: finalText, latencyMs: polishMs)
-            scheduleIdleReset(after: 0.35)
-            if llmConfig.enableAutoLearn {
+            phase = .completed(
+                finalText: finalText,
+                latencyMs: polishMs,
+                mode: snapshotMode,
+                sourceDraft: (snapshotMode == .translate) ? tailFixed : ""
+            )
+            scheduleIdleReset(after: snapshotMode == .translate ? 2.8 : 0.35)
+            if snapshotMode != .translate && llmConfig.enableAutoLearn {
                 scheduleAutoLearnObservation(
                     injectedText: finalText,
                     expectedBundleID: activeContext.bundleID,

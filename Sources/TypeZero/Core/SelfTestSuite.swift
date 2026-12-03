@@ -1665,6 +1665,129 @@ public enum SelfTestSuite {
             "Pass-1.5 blocks poisoned terms, defers auto-learned aliases to LLM context verification, enriches IDE scene tag & protects homophone correction under custom style"
         )
 
+        // 34. Microphone Picker Visibility (Strict Single-Device Hiding Rule)
+        expect(
+            !AudioInputDeviceManager.shouldShowMicDevicePicker(availableCount: 0, hasDisconnectedPreferredDevice: false)
+                && !AudioInputDeviceManager.shouldShowMicDevicePicker(availableCount: 1, hasDisconnectedPreferredDevice: false)
+                && AudioInputDeviceManager.shouldShowMicDevicePicker(availableCount: 2, hasDisconnectedPreferredDevice: false)
+                && AudioInputDeviceManager.shouldShowMicDevicePicker(availableCount: 1, hasDisconnectedPreferredDevice: true),
+            "Mic picker hides when <= 1 device active and shows when >= 2 devices or disconnected preferred device"
+        )
+
+        // 35. CoreAudio Device Classification & Route Resolution
+        let qaBuiltIn = AudioInputDevice(deviceID: 101, uid: "uid-builtin", name: "MacBook Pro 麦克风", transportType: kAudioDeviceTransportTypeBuiltIn, sampleRate: 48_000, channelCount: 1, category: .builtIn, isSystemDefault: false)
+        let qaUSBMic = AudioInputDevice(deviceID: 102, uid: "uid-usb", name: "Shure MV7 USB Microphone", transportType: kAudioDeviceTransportTypeUSB, sampleRate: 48_000, channelCount: 2, category: .recordingMic, isSystemDefault: false)
+        let qaAirPods = AudioInputDevice(deviceID: 103, uid: "uid-bt", name: "AirPods Pro", transportType: kAudioDeviceTransportTypeBluetooth, sampleRate: 16_000, channelCount: 1, category: .headset, isSystemDefault: true)
+        let qaWebcam = AudioInputDevice(deviceID: 104, uid: "uid-cam", name: "Logitech Brio 4K 摄像头", transportType: kAudioDeviceTransportTypeUSB, sampleRate: 16_000, channelCount: 1, category: .other, isSystemDefault: false)
+        let qaDevs = [qaBuiltIn, qaUSBMic, qaAirPods, qaWebcam]
+
+        let autoBTBypass = AudioInputDeviceManager.resolveEffectiveInputDevice(preferredUID: "auto", devices: qaDevs, defaultDeviceID: 103, isClamshellClosed: false)
+        let explicitBT = AudioInputDeviceManager.resolveEffectiveInputDevice(preferredUID: "uid-bt", devices: qaDevs, defaultDeviceID: 103, isClamshellClosed: false)
+        let explicitUSB = AudioInputDeviceManager.resolveEffectiveInputDevice(preferredUID: "uid-usb", devices: qaDevs, defaultDeviceID: 103, isClamshellClosed: false)
+        let missingUSB = AudioInputDeviceManager.resolveEffectiveInputDevice(preferredUID: "uid-unplugged-mv7", devices: [qaBuiltIn, qaAirPods], defaultDeviceID: 103, isClamshellClosed: false)
+        expect(
+            AudioInputDeviceManager.classifyCategory(transportType: kAudioDeviceTransportTypeUSB, name: "Logitech Brio Webcam") == .other
+                && AudioInputDeviceManager.classifyCategory(transportType: kAudioDeviceTransportTypeUSB, name: "Shure MV7") == .recordingMic
+                && autoBTBypass.reason == .bluetoothA2DPBypass
+                && autoBTBypass.directDeviceID == 101
+                && autoBTBypass.allowsZeroImpactStandby
+                && explicitBT.reason == .explicitUserSelection
+                && explicitBT.directDeviceID == 103
+                && !explicitBT.allowsZeroImpactStandby
+                && explicitUSB.reason == .explicitUserSelection
+                && explicitUSB.directDeviceID == 102
+                && !explicitUSB.allowsZeroImpactStandby
+                && missingUSB.isPreferredDisconnected
+                && missingUSB.effectiveDevice?.uid == "uid-builtin",
+            "CoreAudio classification & routing protects A2DP in auto, honors explicit BT/USB selection, and gracefully falls back when unplugged"
+        )
+
+        // 36. Dual Hotkey Conflict Detection & Safe Default Avoidance
+        let optTSpec = CustomHotkeySpec(keyCode: 17, carbonModifiers: UInt32(optionKey), label: "⌥ + T")
+        let recForRightOpt = HotkeyMonitor.recommendedNonConflictingTranslateTrigger(for: .rightOption, dictateCustom: .default)
+        let recForFn = HotkeyMonitor.recommendedNonConflictingTranslateTrigger(for: .fnKey, dictateCustom: .default)
+        expect(
+            HotkeyMonitor.triggersConflict(optionA: .fnKey, customA: .default, optionB: .fnKey, customB: .default)
+                && !HotkeyMonitor.triggersConflict(optionA: .fnKey, customA: .default, optionB: .rightOption, customB: optTSpec)
+                && HotkeyMonitor.triggersConflict(optionA: .optionSpace, customA: .default, optionB: .custom, customB: CustomHotkeySpec(keyCode: 49, carbonModifiers: UInt32(optionKey), label: "⌥ + Space"))
+                && recForFn.0 == .rightOption
+                && recForRightOpt.0 != .rightOption,
+            "HotkeyMonitor detects same-key & Option+Space conflicts and picks non-conflicting default translation key"
+        )
+
+        // 37. Top 10 Translation Languages & SenseVoice Input Support Mapping
+        expect(
+            TranslationLanguage.allCases.count == 10
+                && TranslationLanguage.zhCN.senseVoiceSupported
+                && TranslationLanguage.ja.senseVoiceSupported
+                && TranslationLanguage.ko.senseVoiceSupported
+                && !TranslationLanguage.es.senseVoiceSupported
+                && !TranslationLanguage.pt.usesChinesePostFormatting
+                && TranslationLanguage.zhTW.usesChinesePostFormatting
+                && TranslationSourceOption.allOptions.count == 11
+                && TranslationSourceOption(rawValue: "auto") == .auto
+                && TranslationSourceOption(rawValue: "zh-CN").asrLocale == "zh-CN",
+            "Top 10 TranslationLanguage & TranslationSourceOption map cleanly to ASR locales and SenseVoice support boundaries"
+        )
+
+        // 38. Translation Prompt Relay Structure & Non-Chinese Post-Formatting Rules
+        let transSysPrompt = PolishEngine.composeTranslateSystemPrompt(source: .language(.zhCN), target: .en)
+        let transUserPrompt = PolishEngine.buildTranslateUserContent(
+            scene: "即时聊天",
+            recentContext: "无",
+            lexicon: "TypeZero",
+            source: .auto,
+            target: .en,
+            rawSpeech: "明天下午三点开个产品评审会。"
+        )
+        let nonChinesePost = PolishEngine.applyPostFormattingRules(
+            "Meet at 3 PM. Please review **UI**.",
+            context: ActiveScreenContext(appName: "Slack", bundleID: "com.tinyspeck.slackmacgap", windowTitle: "", selectedText: "", precedingText: "", hasFocusedTextInput: true),
+            config: .default,
+            applyChineseRules: false
+        )
+        let keepMultiSentenceEnglish = PolishEngine.applyPostFormattingRules(
+            "First point done. Second point ready.",
+            context: ActiveScreenContext(appName: "Slack", bundleID: "com.tinyspeck.slackmacgap", windowTitle: "", selectedText: "", precedingText: "", hasFocusedTextInput: true),
+            config: .default,
+            applyChineseRules: false
+        )
+        expect(
+            transSysPrompt.contains("English")
+                && transUserPrompt.contains("<raw_speech>明天下午三点开个产品评审会。</raw_speech>")
+                && nonChinesePost == "Meet at 3 PM. Please review UI."
+                && keepMultiSentenceEnglish == "First point done. Second point ready.",
+            "Translation prompt includes <raw_speech> purpose-lock tag and non-Chinese post-formatting preserves foreign punctuation safely"
+        )
+
+        // 39. Backward-Compatible LLMConfig & DictationRecord Decoding
+        let legacyV0615JSON = #"{"baseURL":"https://api.deepseek.com/v1","modelName":"deepseek-flash"}"#.data(using: .utf8) ?? Data()
+        let decodedLegacyNew = try? JSONDecoder().decode(LLMConfig.self, from: legacyV0615JSON)
+        let legacyRecJSON = #"{"id":"00000000-0000-0000-0000-000000000001","timestamp":0,"rawTranscript":"测试","polishedText":"测试。","durationSeconds":1.0,"polishLatencyMs":120,"targetAppName":"Notes","mode":"口述成稿","matchedTerms":[]}"#.data(using: .utf8) ?? Data()
+        let decodedLegacyRec = try? JSONDecoder().decode(DictationRecord.self, from: legacyRecJSON)
+        expect(
+            decodedLegacyNew?.preferredMicDeviceUID == "auto"
+                && decodedLegacyNew?.enableTranslationHotkey == true
+                && decodedLegacyNew?.translationSourceLanguage == "auto"
+                && decodedLegacyNew?.translationTargetLanguage == .en
+                && decodedLegacyRec?.translationSummary == nil
+                && decodedLegacyRec?.mode == .dictate,
+            "Legacy v0.6.15 config.json and history.json decode safely with mic & translation defaults"
+        )
+
+        // 40. PipelinePhase Translation Original-Draft Semantics
+        let transCompleted = PipelinePhase.completed(
+            finalText: "Let's meet tomorrow at 3 PM.",
+            latencyMs: 210,
+            mode: .translate,
+            sourceDraft: "明天下午三点见。"
+        )
+        let extractDraft: String = {
+            if case .completed(_, _, .translate, let src) = transCompleted { return src }
+            return ""
+        }()
+        expect(extractDraft == "明天下午三点见。", "Translation completed PipelinePhase carries spoken sourceDraft for single-layer original-draft capsule")
+
         print("==> Summary: \(passed) passed, \(failed) failed.")
         return failed == 0 ? 0 : 1
     }
@@ -2072,6 +2195,147 @@ public enum SelfTestSuite {
         customWin.orderOut(nil)
 
         print("Dumped engines QA PNGs to \(outDir)/engines_v2_main.png and engines_v2_custom.png")
+        return 0
+    }
+
+    @MainActor
+    public static func dumpMicTranslateQASnapshots(outDir: String) -> Int32 {
+        _ = NSApplication.shared
+        let dirURL = URL(fileURLWithPath: outDir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+
+        let state = AppState(forQAPreview: true)
+
+        let singleMic = [
+            AudioInputDevice(
+                deviceID: 101,
+                uid: "BuiltInMicrophoneDevice",
+                name: "MacBook Pro 麦克风",
+                transportType: kAudioDeviceTransportTypeBuiltIn,
+                sampleRate: 48_000,
+                channelCount: 1,
+                category: .builtIn,
+                isSystemDefault: true
+            )
+        ]
+        let multiMics = [
+            singleMic[0],
+            AudioInputDevice(
+                deviceID: 102,
+                uid: "Shure-MV7-USB",
+                name: "Shure MV7 USB Microphone",
+                transportType: kAudioDeviceTransportTypeUSB,
+                sampleRate: 48_000,
+                channelCount: 2,
+                category: .recordingMic,
+                isSystemDefault: false
+            ),
+            AudioInputDevice(
+                deviceID: 103,
+                uid: "AirPods-Pro-BT",
+                name: "AirPods Pro",
+                transportType: kAudioDeviceTransportTypeBluetooth,
+                sampleRate: 16_000,
+                channelCount: 1,
+                category: .headset,
+                isSystemDefault: true
+            )
+        ]
+
+        func renderWindow(_ view: some View, width: CGFloat, height: CGFloat, filename: String) {
+            let hosting = NSHostingView(rootView: view.frame(width: width, height: height).environment(\.colorScheme, .light))
+            hosting.frame = NSRect(x: 0, y: 0, width: width, height: height)
+            let win = NSWindow(
+                contentRect: NSRect(x: -4000, y: -4000, width: width, height: height),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false,
+                screen: NSScreen.main
+            )
+            win.appearance = NSAppearance(named: .aqua)
+            win.contentView = hosting
+            win.displayIfNeeded()
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.22))
+            win.displayIfNeeded()
+            hosting.layoutSubtreeIfNeeded()
+            if let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
+                hosting.cacheDisplay(in: hosting.bounds, to: rep)
+                if let png = rep.representation(using: .png, properties: [:]) {
+                    try? png.write(to: dirURL.appendingPathComponent(filename))
+                }
+            }
+            win.orderOut(nil)
+        }
+
+        let singleSettingsShell = SettingsCompareQAHostView(
+            appState: state,
+            micDevicesOverride: singleMic,
+            isMicTestingOverride: false,
+            micTestLevelOverride: 0.0
+        )
+        renderWindow(singleSettingsShell, width: 1120, height: 760, filename: "qa_settings_single_mic.png")
+
+        let multiSettingsShell = SettingsCompareQAHostView(
+            appState: state,
+            micDevicesOverride: multiMics,
+            isMicTestingOverride: true,
+            micTestLevelOverride: 0.68
+        )
+        renderWindow(multiSettingsShell, width: 1120, height: 760, filename: "qa_settings_multi_mic.png")
+
+        let stateListening = AppState(forQAPreview: true)
+        stateListening.liveTranslationSourceDraft = "明天下午三点开个产品评审会，重点看新版界面。"
+        stateListening.phase = .listening(livePreview: "", mode: .translate)
+        let listeningShot = HStack(spacing: 16) {
+            Text("① 开口说话（仅出原稿）")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(TZTheme.inkPrimary)
+                .frame(width: 170, alignment: .leading)
+            FloatingPillView(appState: stateListening).frame(width: 440, height: 96)
+        }
+
+        let statePolishing = AppState(forQAPreview: true)
+        statePolishing.liveTranslationSourceDraft = "明天下午三点开个产品评审会，重点看新版界面。"
+        statePolishing.phase = .polishing(rawText: "明天下午三点开个产品评审会，重点看新版界面。", mode: .translate)
+        let polishingShot = HStack(spacing: 16) {
+            Text("② 正在翻译（原稿不动）")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(TZTheme.inkPrimary)
+                .frame(width: 170, alignment: .leading)
+            FloatingPillView(appState: statePolishing).frame(width: 440, height: 96)
+        }
+
+        let stateDone = AppState(forQAPreview: true)
+        stateDone.liveTranslationSourceDraft = "明天下午三点开个产品评审会，重点看新版界面。"
+        stateDone.phase = .completed(
+            finalText: "Let's hold a product review meeting tomorrow at 3:00 PM, focusing on the new UI.",
+            latencyMs: 220,
+            mode: .translate,
+            sourceDraft: "明天下午三点开个产品评审会，重点看新版界面。"
+        )
+        let completedShot = HStack(spacing: 16) {
+            Text("③ 完成（译文进输入框，胶囊仅留原稿）")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(TZTheme.inkPrimary)
+                .frame(width: 170, alignment: .leading)
+            FloatingPillView(appState: stateDone).frame(width: 440, height: 96)
+        }
+
+        let pillBoard = VStack(alignment: .leading, spacing: 18) {
+            Text("TypeZero · 语音翻译单层原稿胶囊（实际渲染 QA）")
+                .font(TZFont.title(20))
+                .foregroundStyle(TZTheme.inkPrimary)
+            listeningShot
+            polishingShot
+            completedShot
+        }
+        .padding(28)
+        .background(TZCanvasBackdrop())
+
+        renderWindow(pillBoard, width: 690, height: 420, filename: "qa_translate_pill.png")
+
+        print("Dumped mic & translate QA PNGs to \(outDir)")
         return 0
     }
 
@@ -2554,6 +2818,97 @@ private struct StyleCompareQAHostView: View {
                 StyleView(
                     appState: appState,
                     initialExpandedCustomStyle: expandedCustomStyle
+                )
+                .padding(.horizontal, 28)
+                .padding(.top, 28)
+                .padding(.bottom, 32)
+            }
+        }
+        .background(TZCanvasBackdrop())
+    }
+}
+
+@MainActor
+private struct SettingsCompareQAHostView: View {
+    @ObservedObject var appState: AppState
+    let micDevicesOverride: [AudioInputDevice]
+    let isMicTestingOverride: Bool
+    let micTestLevelOverride: Float
+
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 11) {
+                    TZBrandEmblemView(size: 40)
+                    Text("TypeZero")
+                        .font(TZFont.brand(19))
+                        .tracking(-0.3)
+                        .foregroundStyle(TZTheme.inkPrimary)
+                    Spacer()
+                }
+                .padding(.horizontal, 6)
+                .padding(.top, 44)
+                .padding(.bottom, 20)
+
+                ForEach(SidebarTab.allCases) { tab in
+                    let isSelected = (tab == .settings)
+                    HStack(spacing: 8) {
+                        Image(systemName: isSelected ? tab.activeIcon : tab.icon)
+                            .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkSecondary)
+                            .frame(width: 19)
+                        Text(tab.rawValue)
+                            .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? TZTheme.inkPrimary : TZTheme.inkSecondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                    }
+                    .padding(.leading, 12)
+                    .padding(.trailing, 9)
+                    .padding(.vertical, 9.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(isSelected ? Color.white.opacity(0.92) : Color.clear)
+                    )
+                    .overlay(alignment: .leading) {
+                        if isSelected {
+                            Capsule()
+                                .fill(TZTheme.accent)
+                                .frame(width: 3.2, height: 18)
+                                .padding(.leading, 4.5)
+                        }
+                    }
+                }
+
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .frame(width: 232)
+            .background(
+                LinearGradient(
+                    colors: [TZTheme.sidebarTop, TZTheme.sidebarBottom],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+
+            ZStack(alignment: .trailing) {
+                Rectangle()
+                    .fill(TZTheme.cardBorder)
+                    .frame(width: 1)
+                Rectangle()
+                    .fill(Color.white.opacity(0.65))
+                    .frame(width: 1)
+                    .offset(x: 1)
+            }
+            .frame(width: 1)
+
+            ScrollView {
+                SettingsView(
+                    appState: appState,
+                    previewMicDevicesOverride: micDevicesOverride,
+                    previewIsMicTestingOverride: isMicTestingOverride,
+                    previewMicTestLevelOverride: micTestLevelOverride
                 )
                 .padding(.horizontal, 28)
                 .padding(.top, 28)
