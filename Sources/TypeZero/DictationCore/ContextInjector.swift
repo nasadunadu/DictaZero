@@ -66,6 +66,9 @@ public struct ActiveScreenContext {
             let cleanApp = appName.trimmingCharacters(in: .whitespacesAndNewlines)
             return cleanApp.isEmpty ? "代码开发与AI编程工具" : "代码开发与AI编程工具（\(cleanApp)）"
         }
+        if toneProfile == .aiPromptAndNotes {
+            return "笔记与通用文本"
+        }
         return toneProfile.rawValue
     }
 
