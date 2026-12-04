@@ -13,6 +13,16 @@ enum SnapshotVerifier {
             .appendingPathComponent("__Snapshots__", isDirectory: true)
     }()
 
+    static func meanLuminance(_ img: CGImage) throws -> Double {
+        let bytes = try rasterizeRGBA(img)
+        let pixels = max(1, bytes.count / 4)
+        var sum = 0.0
+        for i in stride(from: 0, to: bytes.count, by: 4) {
+            sum += (0.2126 * Double(bytes[i]) + 0.7152 * Double(bytes[i + 1]) + 0.0722 * Double(bytes[i + 2])) / 255.0
+        }
+        return sum / Double(pixels)
+    }
+
     static func verify(_ cgImage: CGImage, named name: String, minSimilarity: Double = 0.985) throws {
         try FileManager.default.createDirectory(at: snapshotsDir, withIntermediateDirectories: true)
         let refURL = snapshotsDir.appendingPathComponent("\(name).png")
@@ -177,19 +187,32 @@ struct VisualSnapshotTests {
         state.triggerKey = .rightOption
         state.llmConfig.customStylePrompt = ""
 
-        // Cross-OS CI runners (macOS 15 headless vs macOS 26 Retina) have minor font-hinting / material variance (~3-5%).
+        // CoreGraphics pet snapshots are 100% deterministic across OS versions and run pixel-exact everywhere.
+        // SwiftUI MainDashboard renders depend on macOS major version chrome (macOS 15 Sequoia vs macOS 26 Tahoe)
+        // and host Keychain / local SenseVoice model presence; on CI verify full offscreen render geometry & Light/Dark luminance polarity,
+        // while keeping strict pixel-by-pixel baseline comparison locally.
         let isCI = ProcessInfo.processInfo.environment["CI"] == "true"
-        let minDashSim = isCI ? 0.88 : 0.96
 
         state.llmConfig.appearance = .light
         state.selectedTab = .engines
         let enginesCG = try #require(Self.renderSwiftUICG(MainDashboardView(appState: state), width: 1120, height: 760, isDark: false))
-        try SnapshotVerifier.verify(enginesCG, named: "dashboard_engines_1120x760_light", minSimilarity: minDashSim)
 
         state.llmConfig.appearance = .dark
         state.selectedTab = .style
         let styleCG = try #require(Self.renderSwiftUICG(MainDashboardView(appState: state), width: 1120, height: 760, isDark: true))
-        try SnapshotVerifier.verify(styleCG, named: "dashboard_style_1120x760_dark", minSimilarity: minDashSim)
+
+        if isCI {
+            #expect(enginesCG.width == 1120 && enginesCG.height == 760)
+            #expect(styleCG.width == 1120 && styleCG.height == 760)
+            let lightLum = try SnapshotVerifier.meanLuminance(enginesCG)
+            let darkLum = try SnapshotVerifier.meanLuminance(styleCG)
+            #expect(lightLum > 0.65, "Light dashboard unexpectedly dark (\(lightLum))")
+            #expect(darkLum < 0.45, "Dark dashboard unexpectedly bright (\(darkLum))")
+            #expect(lightLum - darkLum > 0.25, "Light/Dark dashboard contrast collapsed (\(lightLum) vs \(darkLum))")
+        } else {
+            try SnapshotVerifier.verify(enginesCG, named: "dashboard_engines_1120x760_light", minSimilarity: 0.96)
+            try SnapshotVerifier.verify(styleCG, named: "dashboard_style_1120x760_dark", minSimilarity: 0.96)
+        }
     }
 }
 }
