@@ -6,10 +6,12 @@ public final class PolishEngine {
     /// Zero-proxy direct session bypassing system VPN/proxy for domestic mainland & local endpoints
     /// (DeepSeek, Volcengine Ark, DashScope, SiliconFlow, Ollama, etc.) -> shaves 150–350ms RTT!
     private let directSession: URLSession
+    private let customTransportSession: URLSession?
 
     private static let cloudRelayCircuitDefaultsKey = "tz_cloud_llm_circuit_open_until"
 
-    public init() {
+    public init(customTransportSession: URLSession? = nil) {
+        self.customTransportSession = customTransportSession
         let proxyConfig = URLSessionConfiguration.default
         proxyConfig.timeoutIntervalForRequest = 10.0
         proxyConfig.timeoutIntervalForResource = 15.0
@@ -54,7 +56,8 @@ public final class PolishEngine {
     }
 
     private func transportSession(for baseURL: String) -> URLSession {
-        Self.shouldUseDirectConnection(for: baseURL) ? directSession : session
+        if let customTransportSession { return customTransportSession }
+        return Self.shouldUseDirectConnection(for: baseURL) ? directSession : session
     }
 
     private let cacheWarmLock = NSLock()
@@ -831,7 +834,7 @@ public final class PolishEngine {
         guard !cleanedRaw.isEmpty else { return ("", nil, 0, true) }
 
         let fallbackKeyClean = personalBYOKFallback?.apiKey.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let hasUsableFallback = (personalBYOKFallback != nil) && (!fallbackKeyClean.isEmpty || Self.isKeylessLocalEndpoint(personalBYOKFallback!.config.baseURL))
+        let hasUsableFallback = personalBYOKFallback.map { !fallbackKeyClean.isEmpty || Self.isKeylessLocalEndpoint($0.config.baseURL) } ?? false
 
         let hasAvailableCloudLLM = !apiKey.isEmpty || Self.isKeylessLocalEndpoint(config.baseURL) || hasUsableFallback
         let willSkipCloudLLM = (mode == .dictate && config.formattingStyle == .verbatimLocal) || !hasAvailableCloudLLM
@@ -1314,7 +1317,7 @@ public final class PolishEngine {
 
         let cleanKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let fbKeyClean = personalBYOKFallback?.apiKey.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let hasUsableFallback = (personalBYOKFallback != nil) && (!fbKeyClean.isEmpty || Self.isKeylessLocalEndpoint(personalBYOKFallback!.config.baseURL))
+        let hasUsableFallback = personalBYOKFallback.map { !fbKeyClean.isEmpty || Self.isKeylessLocalEndpoint($0.config.baseURL) } ?? false
         guard !cleanKey.isEmpty || Self.isKeylessLocalEndpoint(config.baseURL) || hasUsableFallback else {
             throw NSError(domain: "TypeZero.LLM", code: 401, userInfo: [NSLocalizedDescriptionKey: "尚未配置大模型 API Key，请前往左侧「语音与引擎」填入密钥，或开启官方体验额度"])
         }

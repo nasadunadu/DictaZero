@@ -1658,8 +1658,11 @@ final class CatPhysics {
             // Keep tablet ink trail alive for Xiao Douni when drawing on the hand-drawn comic tablet!
             if isTabletActive && wantsMouse && (curLeftMouse || engine.penPressure > 0.02) {
                 let nib = tabletNib.point
-                let last = tabletTrail.last?.point
-                if last == nil || hypot(nib.x - last!.x, nib.y - last!.y) >= 1.8 {
+                let movedEnough: Bool = {
+                    guard let prev = tabletTrail.last?.point else { return true }
+                    return hypot(nib.x - prev.x, nib.y - prev.y) >= 1.8
+                }()
+                if movedEnough {
                     tabletTrail.append(TabletStrokePoint(point: nib, age: 0))
                     if tabletTrail.count > 28 { tabletTrail.removeFirst() }
                 }
@@ -1701,8 +1704,11 @@ final class CatPhysics {
                 let nib = tabletNib.point
                 leftPaw.target = usesDouniDesk ? CGPoint(x: nib.x + 6, y: nib.y - 7) : stylusPawGrip
                 if curLeftMouse || engine.penPressure > 0.02 {
-                    let last = tabletTrail.last?.point
-                    if last == nil || hypot(nib.x - last!.x, nib.y - last!.y) >= 1.8 {
+                    let movedEnough: Bool = {
+                        guard let prev = tabletTrail.last?.point else { return true }
+                        return hypot(nib.x - prev.x, nib.y - prev.y) >= 1.8
+                    }()
+                    if movedEnough {
                         tabletTrail.append(TabletStrokePoint(point: nib, age: 0))
                         if tabletTrail.count > 28 { tabletTrail.removeFirst() }
                     }
@@ -2175,7 +2181,16 @@ struct SkinSpec {
 
     // MARK: Built-in coats (exact colours of the pre-SkinSpec CoreGraphics renderer)
 
-    static func builtIn(_ coat: CatCoatTheme) -> SkinSpec { builtIns[coat] ?? builtIns[.classicBlack]! }
+    static func builtIn(_ coat: CatCoatTheme) -> SkinSpec { builtIns[coat] ?? fallbackClassicBlack }
+
+    private static let fallbackClassicBlack: SkinSpec = {
+        let black = SkinColor.rgba(0.085, 0.085, 0.095)
+        var k = SkinSpec(id: "builtin:0", name: "经典小黑猫", builtIn: true)
+        k.palette.body = black; k.palette.legs = black; k.palette.paws = black; k.palette.earOuter = black; k.palette.tail = black
+        k.palette.whiskers = .rgba(0.88, 0.90, 0.92, 0.68); k.palette.crease = .rgba(0.82, 0.92, 0.89, 0.76)
+        k.idleLegsTinted = false
+        return k
+    }()
 
     private static let builtIns: [CatCoatTheme: SkinSpec] = {
         let black = SkinColor.rgba(0.085, 0.085, 0.095)
@@ -2274,8 +2289,8 @@ struct SkinSpec {
         func numberValue(_ v: Any) -> Double? { isBool(v) ? nil : (v as? NSNumber)?.doubleValue }
         func isNull(_ v: Any?) -> Bool { v == nil || v is NSNull }
         func number(_ v: Any?, _ field: String, _ lo: Double, _ hi: Double, _ def: CGFloat) throws -> CGFloat {
-            if isNull(v) { return def }
-            guard let n = numberValue(v!), n.isFinite else { throw fail("\(field) 必须是数字") }
+            guard let rawVal = v, !(rawVal is NSNull) else { return def }
+            guard let n = numberValue(rawVal), n.isFinite else { throw fail("\(field) 必须是数字") }
             return CGFloat(min(hi, max(lo, n)))
         }
         func color(_ v: Any?, _ field: String) throws -> SkinColor? {

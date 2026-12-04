@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
+# Backward-compatible test entrypoint: delegates to the graded QA orchestrator (defaults to T1).
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT_DIR"
-
-swift build -c release
-BIN_PATH="$(swift build -c release --show-bin-path)/TypeZero"
-
-DYLD_LIBRARY_PATH="$ROOT_DIR/Vendor/sherpa-onnx-v1.13.8-osx-arm64-shared-no-tts-lib/lib" \
-    "$BIN_PATH" --self-test
+if [ $# -eq 0 ]; then
+    exec "$ROOT_DIR/scripts/qa.sh" --tier t1
+else
+    exec "$ROOT_DIR/scripts/qa.sh" "$@"
+fi

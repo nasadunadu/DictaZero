@@ -144,9 +144,8 @@ public final class VolcSeedASRClient: @unchecked Sendable {
     ) {
         stopAndReset()
         let cleanKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let targetURLString = (customEndpointURL?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-            ? customEndpointURL!.trimmingCharacters(in: .whitespacesAndNewlines)
-            : Self.endpointURLString
+        let trimmedCustomURL = customEndpointURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let targetURLString = trimmedCustomURL.isEmpty ? Self.endpointURLString : trimmedCustomURL
         guard !cleanKey.isEmpty, let wsURL = URL(string: targetURLString) else {
             onConnectionFallbackNeeded?(useBearerAuth ? "请先登录激活 TypeZero 自研云端引擎" : "未配置豆包语音 API Key")
             return
@@ -799,9 +798,8 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         useBearerAuth: Bool = false
     ) async throws -> Int {
         let cleanKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let targetURLString = (customEndpointURL?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-            ? customEndpointURL!.trimmingCharacters(in: .whitespacesAndNewlines)
-            : endpointURLString
+        let trimmedCustomURL = customEndpointURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let targetURLString = trimmedCustomURL.isEmpty ? endpointURLString : trimmedCustomURL
         guard !cleanKey.isEmpty, let wsURL = URL(string: targetURLString) else {
             throw NSError(domain: "TypeZero.SeedASR", code: -1, userInfo: [NSLocalizedDescriptionKey: "请先粘贴豆包语音 API Key 或兑换码"])
         }

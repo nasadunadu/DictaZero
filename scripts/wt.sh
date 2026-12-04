@@ -45,7 +45,8 @@ move_to_trash() {
     if command -v /usr/bin/trash >/dev/null 2>&1; then
         /usr/bin/trash "$target" 2>/dev/null && return 0
     fi
-    local fallback_dir="$HOME/.Trash/typezero-wt-$(date +%s)-$$"
+    local fallback_dir
+    fallback_dir="$HOME/.Trash/typezero-wt-$(date +%s)-$$"
     mkdir -p "$fallback_dir"
     mv "$target" "$fallback_dir/"
 }
@@ -224,12 +225,8 @@ cmd_check() {
         exit 1
     fi
 
-    echo "==> [3/3] Running isolated build & test suite inside '$wt_dir'..."
-    (cd "$wt_dir" && ./scripts/run-tests.sh)
-    if git -C "$TRUNK_DIR" diff --name-only "main...$branch" | grep -q '^cloud/'; then
-        echo "==> Cloud backend changes detected; running cloud test suite..."
-        (cd "$wt_dir/cloud" && npm test)
-    fi
+    echo "==> [3/3] Running path-aware graded QA gate (min-tier: T1, auto-escalates to T2 on core changes)..."
+    (cd "$wt_dir" && CHECK_MERGE_HYGIENE=1 CHECK_TEST_DISCIPLINE=1 ./scripts/qa.sh --auto --min-tier t1)
     echo "==> ✓ All pre-merge gates passed for '$slug' ($branch)!"
 }
 
@@ -267,7 +264,7 @@ cmd_merge() {
     git -C "$TRUNK_DIR" merge --no-ff "$branch" -m "merge($slug): integrate $branch into main"
 
     echo "==> Running post-merge trunk verification..."
-    (cd "$TRUNK_DIR" && ./scripts/run-tests.sh)
+    (cd "$TRUNK_DIR" && ./scripts/qa.sh --auto --min-tier t1)
 
     move_to_trash "$lock_file"
     trap - EXIT

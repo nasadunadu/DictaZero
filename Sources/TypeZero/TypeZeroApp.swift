@@ -1,35 +1,6 @@
 import SwiftUI
 import AppKit
 
-@main
-enum TypeZeroMain {
-    static func main() {
-        if CommandLine.arguments.contains("--self-test") {
-            exit(SelfTestSuite.runAll())
-        }
-        if CommandLine.arguments.contains("--bench-asr") {
-            exit(SelfTestSuite.runDualASRSmokeBenchmark())
-        }
-        if let idx = CommandLine.arguments.firstIndex(of: "--ab-verify"), idx + 1 < CommandLine.arguments.count {
-            exit(SelfTestSuite.runEmpiricalABVerification(wavPath: CommandLine.arguments[idx + 1]))
-        }
-        if let idx = CommandLine.arguments.firstIndex(of: "--dump-onboarding-qa"), idx + 1 < CommandLine.arguments.count {
-            exit(SelfTestSuite.dumpOnboardingQASnapshots(outDir: CommandLine.arguments[idx + 1]))
-        }
-        if let idx = CommandLine.arguments.firstIndex(of: "--dump-style-qa"), idx + 1 < CommandLine.arguments.count {
-            exit(SelfTestSuite.dumpStyleQASnapshots(outDir: CommandLine.arguments[idx + 1]))
-        }
-        if let idx = CommandLine.arguments.firstIndex(of: "--dump-engines-qa"), idx + 1 < CommandLine.arguments.count {
-            exit(SelfTestSuite.dumpEnginesQASnapshots(outDir: CommandLine.arguments[idx + 1]))
-        }
-        if let idx = CommandLine.arguments.firstIndex(of: "--dump-mic-translate-qa"), idx + 1 < CommandLine.arguments.count {
-            exit(SelfTestSuite.dumpMicTranslateQASnapshots(outDir: CommandLine.arguments[idx + 1]))
-        }
-        AppLaunchGuard.enforceSingleInstanceBeforeAppLaunch()
-        TypeZeroApp.main()
-    }
-}
-
 @MainActor
 final class TypeZeroAppDelegate: NSObject, NSApplicationDelegate {
     static var openMainWindowAction: (() -> Void)?
@@ -64,11 +35,13 @@ final class TypeZeroAppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-struct TypeZeroApp: App {
+public struct TypeZeroApp: App {
     @NSApplicationDelegateAdaptor(TypeZeroAppDelegate.self) private var appDelegate
     @StateObject private var appState = AppState()
 
-    var body: some Scene {
+    public init() {}
+
+    public var body: some Scene {
         Window("TypeZero", id: "main") {
             MainWindowHost(appState: appState)
         }

@@ -778,9 +778,17 @@ final class ClackSimulation {
                 guard let kp = ClackKeyboardMap.targetPoint(for: code) else { continue }
                 let at = latestPress[code] ?? 0
                 if kp.isLeft {
-                    if leftTarget == nil || at >= leftTarget!.at { leftTarget = (kp.pt.x, kp.pt.y - 2, at) }
+                    if let curL = leftTarget {
+                        if at >= curL.at { leftTarget = (kp.pt.x, kp.pt.y - 2, at) }
+                    } else {
+                        leftTarget = (kp.pt.x, kp.pt.y - 2, at)
+                    }
                 } else {
-                    if rightTarget == nil || at >= rightTarget!.at { rightTarget = (kp.pt.x, kp.pt.y - 2, at) }
+                    if let curR = rightTarget {
+                        if at >= curR.at { rightTarget = (kp.pt.x, kp.pt.y - 2, at) }
+                    } else {
+                        rightTarget = (kp.pt.x, kp.pt.y - 2, at)
+                    }
                 }
             }
             let leftHeld = (leftTarget != nil)
@@ -810,12 +818,13 @@ final class ClackSimulation {
         let reachLerp = 1.0 - exp(-18.0 * dt)
         pose.mouseReach += ((grippingMouse ? 1.0 : 0.0) - pose.mouseReach) * reachLerp
 
-        if leftTarget != nil || rightTarget != nil {
+        if let lt = leftTarget, let rt = rightTarget {
             readyUntilMs = nowMs + 440.0
-            let midX: CGFloat
-            if let lt = leftTarget, let rt = rightTarget { midX = (lt.x + rt.x) * 0.5 }
-            else { midX = (leftTarget ?? rightTarget)!.x }
+            let midX = (lt.x + rt.x) * 0.5
             keyDirection = max(-1.0, min(1.0, (midX - 235.0) / 115.0))
+        } else if let singleTarget = leftTarget ?? rightTarget {
+            readyUntilMs = nowMs + 440.0
+            keyDirection = max(-1.0, min(1.0, (singleTarget.x - 235.0) / 115.0))
         }
 
         let isTypingReady = !paused && nowMs < readyUntilMs
@@ -824,9 +833,11 @@ final class ClackSimulation {
             || abs(pose.headLean.x) > 0.5 || pose.petting > 0.03 || stageMove > 0.2 || handover.isPlaying
         updateIdleMotion(dt: dt, reducedMotion: reducedMotion)
 
-        let rightEffective = (grippingMouse && leftTarget != nil && (rightTarget == nil || leftTarget!.at > rightTarget!.at))
-            ? leftTarget
-            : rightTarget
+        let rightEffective: (x: CGFloat, y: CGFloat, at: Double)? = {
+            guard grippingMouse, let lt = leftTarget else { return rightTarget }
+            if let rt = rightTarget, lt.at <= rt.at { return rightTarget }
+            return lt
+        }()
 
         func slapBounce(_ target: (x: CGFloat, y: CGFloat, at: Double)) -> CGPoint {
             let lift = 16.0 * max(0, min(1, 1.0 - CGFloat(nowMs - target.at) / 55.0))
@@ -894,7 +905,7 @@ final class ClackSimulation {
         }
         let o = graspTime / dur
         let ease = o * o * (3.0 - 2.0 * o)
-        let start = graspStart!
+        let start = graspStart ?? pose.left.point
         let arc = sin(.pi * o)
         pose.left.x = start.x + (pose.mouse.x - start.x) * ease
         pose.left.y = start.y + (pose.mouse.y - 5.0 - start.y) * ease - 5.0 * arc * arc

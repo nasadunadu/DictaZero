@@ -234,7 +234,7 @@ public final class AppState: ObservableObject {
         Double(totalCharactersDictated) / 3600.0
     }
 
-    public let lexiconStore = PersonalLexiconStore()
+    public let lexiconStore: PersonalLexiconStore
     public let petController = PetCompanionController.shared
     public let micDeviceManager = AudioInputDeviceManager()
     let asrEngine = StreamingASREngine()
@@ -243,6 +243,7 @@ public final class AppState: ObservableObject {
     private let pillController = FloatingPillController()
     private let modelDownloader = OfflineModelDownloader()
     let audioDucker = SystemAudioDucker()
+    var testHooks: DictationSessionTestHooks? = nil
     private var micCancellables: Set<AnyCancellable> = []
     var idleResetTask: Task<Void, Never>? = nil
 
@@ -286,12 +287,20 @@ public final class AppState: ObservableObject {
     private let configURL: URL
     private let isQAPreviewInstance: Bool
 
-    public init(forQAPreview: Bool = false) {
+    public init(forQAPreview: Bool = false, isolatedStorageDirectory: URL? = nil) {
         self.isQAPreviewInstance = forQAPreview
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
-        let dir = appSupport.appendingPathComponent("TypeZero", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dir: URL
+        if let isolatedStorageDirectory {
+            dir = isolatedStorageDirectory
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            self.lexiconStore = PersonalLexiconStore(customStorageURL: dir.appendingPathComponent("lexicon.json"))
+        } else {
+            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+            dir = appSupport.appendingPathComponent("TypeZero", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            self.lexiconStore = PersonalLexiconStore()
+        }
         self.historyURL = dir.appendingPathComponent("history.json")
         self.configURL = dir.appendingPathComponent("config.json")
 

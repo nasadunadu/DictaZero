@@ -1,0 +1,19 @@
+# Standardized Static Website & Docs Link Checker (.lychee.toml)
+verbose = "error"
+no_progress = true
+exclude_path = [
+  "site/downloads",
+  "site/media",
+  "node_modules",
+  ".build",
+  "build.noindex",
+  "Vendor"
+]
+exclude = [
+  "^mailto:",
+  "site/downloads/.*\\.(dmg|exe|zip)$",
+  "^https://github\\.com/nasadunadu/TypeZero/releases/download/",
+  "^https://stats\\.mykkai\\.com",
+  "^http://localhost",
+  "^http://127\\.0\\.0\\.1"
+]
