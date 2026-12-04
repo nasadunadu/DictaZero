@@ -12,6 +12,7 @@ exclude_path = [
 exclude = [
   "^mailto:",
   "site/downloads/.*\\.(dmg|exe|zip)$",
+  "site/media/.*\\.(mp4|jpg|jpeg|png|webp|wav|m4a)$",
   "^https://github\\.com/nasadunadu/TypeZero/releases/download/",
   "^https://stats\\.mykkai\\.com",
   "^http://localhost",
