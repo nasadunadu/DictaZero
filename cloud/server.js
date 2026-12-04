@@ -143,6 +143,62 @@ let cachedVersionManifest = null;
 let cachedVersionFetchedAt = 0;
 let inflightVersionRefresh = null;
 
+function compareNumericSemverDesc(a, b) {
+  const pa = String(a || "").split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const pb = String(b || "").split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i += 1) {
+    const diff = (pb[i] || 0) - (pa[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+function resolveLocalWindowsFallback(downloadsDir, publicBaseUrl, githubRepo) {
+  try {
+    if (!downloadsDir || !fs.existsSync(downloadsDir)) return null;
+    const entries = fs.readdirSync(downloadsDir);
+    const candidates = [];
+    for (const name of entries) {
+      const m = /^TypeZero-v(\d+\.\d+\.\d+)-Windows-x64-setup\.exe$/i.exec(name);
+      if (m) {
+        candidates.push({ version: m[1], tag: `v${m[1]}`, fileName: name });
+      }
+    }
+    if (candidates.length === 0) return null;
+    candidates.sort((a, b) => compareNumericSemverDesc(a.version, b.version));
+    const best = candidates[0];
+    const setupPath = path.join(downloadsDir, best.fileName);
+    const sizeBytes = Number(fs.statSync(setupPath).size || 0);
+    const base = String(publicBaseUrl || "").replace(/\/+$/, "");
+    const setupUrl = `${base}/downloads/${best.fileName}`;
+    const fallbackSetupUrl = githubRepo
+      ? `https://github.com/${githubRepo}/releases/download/${best.tag}/${best.fileName}`
+      : setupUrl;
+    const portableName = `TypeZero-${best.tag}-Windows-x64-portable.zip`;
+    const portableUrl = fs.existsSync(path.join(downloadsDir, portableName))
+      ? `${base}/downloads/${portableName}`
+      : "";
+    let sha256 = "";
+    const shaPath = path.join(downloadsDir, `${best.fileName}.sha256`);
+    if (fs.existsSync(shaPath)) {
+      sha256 = extractSha256FromText(fs.readFileSync(shaPath, "utf8"));
+    }
+    return {
+      version: best.version,
+      tag: best.tag,
+      setupUrl,
+      fallbackSetupUrl,
+      portableUrl,
+      fileName: best.fileName,
+      sizeBytes,
+      sha256,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function extractSha256FromText(text) {
   const m = String(text || "").match(/\b([a-f0-9]{64})\b/i);
   return m ? m[1].toLowerCase() : "";
@@ -191,7 +247,7 @@ async function refreshReleaseManifestFromGitHub(db) {
     if (!winSetup || !macDmg) {
       try {
         const listResp = await fetchWithTimeout(
-          `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=10`,
+          `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=30`,
           {
             headers: {
               Accept: "application/vnd.github+json",
@@ -296,6 +352,10 @@ async function refreshReleaseManifestFromGitHub(db) {
             sha256: "",
           };
 
+    const localWinFallback = !winSetup
+      ? resolveLocalWindowsFallback(SITE_DOWNLOADS_DIR, PUBLIC_BASE_URL, GITHUB_REPO)
+      : null;
+
     const windowsEntry = winSetup
       ? {
           version: winTag.replace(/^v/i, ""),
@@ -309,7 +369,7 @@ async function refreshReleaseManifestFromGitHub(db) {
         }
       : prevWin && prevWin.setupUrl
         ? prevWin
-        : {
+        : localWinFallback || {
             version: winTag.replace(/^v/i, ""),
             tag: winTag,
             setupUrl: "",
@@ -1817,4 +1877,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { createApp, MICRO_PER_CNY };
+module.exports = { createApp, MICRO_PER_CNY, resolveLocalWindowsFallback };
