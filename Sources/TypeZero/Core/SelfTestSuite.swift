@@ -295,6 +295,29 @@ public enum SelfTestSuite {
                 && PolishEngine.normalizeAnthropicMessagesEndpoint("https://api.anthropic.com/v1") == "https://api.anthropic.com/v1/messages",
             "Accurately detects OpenAI, Google Gemini, and native Anthropic Claude Messages API endpoints"
         )
+        let claude55 = PolishEngine.buildAnthropicMessagesPayload(
+            model: "claude-haiku-5-5",
+            systemPrompt: "sys",
+            userContent: "hi",
+            maxTokens: 200,
+            stream: true
+        )
+        let claude45 = PolishEngine.buildAnthropicMessagesPayload(
+            model: "claude-haiku-4-5",
+            systemPrompt: "sys",
+            userContent: "hi",
+            maxTokens: 200,
+            stream: false
+        )
+        let anthropicErrJSON = Data(#"{"type":"error","error":{"type":"invalid_request_error","message":"temperature is not supported for claude-haiku-5-5"}}"#.utf8)
+        expect(
+            claude55["temperature"] == nil
+                && !PolishEngine.supportsAnthropicSamplingTemperature("claude-sonnet-5-5")
+                && !PolishEngine.supportsAnthropicSamplingTemperature("claude-opus-5-5")
+                && (claude45["temperature"] as? Double) == 0.1
+                && PolishEngine.extractAnthropicErrorMessage(from: anthropicErrJSON) == "temperature is not supported for claude-haiku-5-5",
+            "Anthropic Messages payload omits deprecated temperature on Claude 5.5+ models and surfaces exact API error messages"
+        )
         let oaiGpt5 = PolishEngine.buildOpenAICompatiblePayload(
             endpoint: "https://api.openai.com/v1/chat/completions",
             model: "gpt-5-mini",
