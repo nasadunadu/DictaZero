@@ -40,6 +40,7 @@ public final class SystemAudioDucker: @unchecked Sendable {
         private static let kMRPause: UInt32 = 1
 
         private typealias SendCommandFn = @convention(c) (UInt32, CFDictionary?) -> Bool
+        private typealias GetNowPlayingIsPlayingFn = @convention(c) (DispatchQueue, @escaping @convention(block) (Bool) -> Void) -> Void
 
         private static let handle: UnsafeMutableRawPointer? = dlopen(
             "/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote",
@@ -50,6 +51,36 @@ public final class SystemAudioDucker: @unchecked Sendable {
             guard let h = handle, let sym = dlsym(h, "MRMediaRemoteSendCommand") else { return nil }
             return unsafeBitCast(sym, to: SendCommandFn.self)
         }()
+
+        private static let getNowPlayingIsPlayingSym: GetNowPlayingIsPlayingFn? = {
+            guard let h = handle, let sym = dlsym(h, "MRMediaRemoteGetNowPlayingApplicationIsPlaying") else { return nil }
+            return unsafeBitCast(sym, to: GetNowPlayingIsPlayingFn.self)
+        }()
+
+        private static let probeQueue = DispatchQueue(label: "io.github.typezero.audio.ducker.mrprobe", qos: .userInteractive)
+
+        /// Non-blocking bounded probe (`<= 25ms`) of macOS MediaRemote NowPlaying playback state.
+        /// Returns `nil` when MediaRemote is unavailable or restricted by macOS privacy policy.
+        static func queryNowPlayingIsPlaying(timeoutMs: Int = 25) -> Bool? {
+            guard let fn = getNowPlayingIsPlayingSym else { return nil }
+            final class ResultBox: @unchecked Sendable {
+                let lock = NSLock()
+                var value: Bool?
+            }
+            let box = ResultBox()
+            let sema = DispatchSemaphore(value: 0)
+            fn(probeQueue) { playing in
+                box.lock.lock()
+                box.value = playing
+                box.lock.unlock()
+                sema.signal()
+            }
+            _ = sema.wait(timeout: .now() + .milliseconds(timeoutMs))
+            box.lock.lock()
+            let result = box.value
+            box.lock.unlock()
+            return result
+        }
 
         @discardableResult
         static func sendPause() -> Bool {
@@ -114,6 +145,37 @@ public final class SystemAudioDucker: @unchecked Sendable {
         "org.videolan.vlc"
     ]
 
+    /// Media players and web browsers that legitimately register macOS MediaRemote NowPlaying sessions.
+    /// Non-media apps (IDEs like Antigravity/VSCode, IM apps like WeChat/Slack/Feishu, system chime helpers)
+    /// are strictly excluded from `kMRPause`/`kMRPlay` so transient chimes NEVER trigger a global `kMRPlay`
+    /// that launches Apple Music! (They are still silenced cleanly via CoreAudio hardware mute/ducking.)
+    public static let mediaPausableBundleIDAllowlist: Set<String> = mediaKeyPlayerAllowlist.union([
+        "com.google.Chrome",
+        "com.apple.Safari",
+        "com.apple.WebKit",
+        "com.microsoft.edgemac",
+        "company.thebrowser.Browser",
+        "company.thebrowser.dia",
+        "org.mozilla.firefox",
+        "com.brave.Browser",
+        "com.operasoftware.Opera",
+        "com.vivaldi.Vivaldi",
+        "com.apple.QuickTimePlayerX",
+        "com.firecore.infuse",
+        "com.luna.music",
+        "com.bytedance.soda",
+        "com.kugou.mac",
+        "cn.kuwo.KuwoMusic",
+        "com.bilibili.app.mac",
+        "tv.danmaku.bili",
+        "com.douyu.mac",
+        "com.ximalaya.ting.mac",
+        "com.tidal.desktop",
+        "com.deezer.deezer-desktop",
+        "com.amazon.music",
+        "com.plexapp.plexdesktop"
+    ])
+
     private static let ownBundleFallbackID = "io.github.typezero.macos"
     private static let queueSpecificKey = DispatchSpecificKey<UInt8>()
 
@@ -175,11 +237,27 @@ public final class SystemAudioDucker: @unchecked Sendable {
         return false
     }
 
+    public static func isMediaPausableBundleID(_ bundleID: String) -> Bool {
+        let lower = bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        for allowed in mediaPausableBundleIDAllowlist {
+            let allowedLower = allowed.lowercased()
+            if lower == allowedLower || lower.hasPrefix(allowedLower + ".") {
+                return true
+            }
+        }
+        return false
+    }
+
+    public static func pausableMediaBundleIDs(from externalActiveBundleIDs: Set<String>) -> Set<String> {
+        Set(externalActiveBundleIDs.filter { isMediaPausableBundleID($0) })
+    }
+
     public static func shouldSendInitialMediaRemotePause(
         externalActiveBundleIDs: Set<String>,
         ignoreMediaPause: Bool = false
     ) -> Bool {
-        !ignoreMediaPause && !externalActiveBundleIDs.isEmpty
+        !ignoreMediaPause && !pausableMediaBundleIDs(from: externalActiveBundleIDs).isEmpty
     }
 
     public static func evaluatePostMediaRemotePause(
@@ -281,16 +359,17 @@ public final class SystemAudioDucker: @unchecked Sendable {
                 mediaPauseStrategy = .none
                 pausedBundleIDs = []
 
+                let pausableTargets = Self.pausableMediaBundleIDs(from: externalActive)
                 let willPause = Self.shouldSendInitialMediaRemotePause(
                     externalActiveBundleIDs: externalActive,
                     ignoreMediaPause: ignoreMediaPause
                 )
                 ContextInjector.appendInjectionTrace(
-                    "ducker mute gen=\(gen) extActive=\(externalActive.sorted().joined(separator: ",")) ignore=\(ignoreMediaPause) willPause=\(willPause)"
+                    "ducker mute gen=\(gen) extActive=\(externalActive.sorted().joined(separator: ",")) pausable=\(pausableTargets.sorted().joined(separator: ",")) ignore=\(ignoreMediaPause) willPause=\(willPause)"
                 )
                 if willPause {
                     duckerQueue.async { [weak self] in
-                        self?.triggerMediaPauseWithVerification(initialTargets: externalActive, generation: gen)
+                        self?.triggerMediaPauseWithVerification(initialTargets: pausableTargets, generation: gen)
                     }
                 }
             }
@@ -317,6 +396,20 @@ public final class SystemAudioDucker: @unchecked Sendable {
 
     private func triggerMediaPauseWithVerification(initialTargets: Set<String>, generation gen: UInt64) {
         guard isSessionActive, sessionGeneration == gen else { return }
+        // Secondary guard: if MediaRemote explicitly reports NO active NowPlaying playback AND no native media player
+        // is outputting audio (e.g. a browser tab played a brief notification ping), keep hardware mute only so we
+        // NEVER send a global `kMRPlay` on stop that wakes Apple Music!
+        let hasAllowlistedNativePlayer = initialTargets.contains { Self.isAllowlistedMediaPlayerBundleID($0) }
+        if !hasAllowlistedNativePlayer,
+           let nowPlayingActive = MediaRemoteBridge.queryNowPlayingIsPlaying(timeoutMs: 25),
+           !nowPlayingActive {
+            mediaPauseStrategy = .none
+            pausedBundleIDs = []
+            ContextInjector.appendInjectionTrace(
+                "ducker pauseCheck gen=\(gen) strategy=none reason=nowPlayingInactive targets=\(initialTargets.sorted().joined(separator: ","))"
+            )
+            return
+        }
         _ = MediaRemoteBridge.sendPause()
 
         // Wait 150ms for MediaRemote-compliant players to tear down or pause their CoreAudio output stream.
@@ -417,13 +510,14 @@ public final class SystemAudioDucker: @unchecked Sendable {
                     guard stillSameSession else { return }
 
                     let currentlyRunning = Self.activeExternalOutputBundleIDs()
-                    let canResume = Self.shouldResumeMedia(
+                    let targetAppStillRunning = Self.hasAnyRunningTargetApp(for: targets)
+                    let canResume = targetAppStillRunning && Self.shouldResumeMedia(
                         strategy: pauseStrategy,
                         pausedBundleIDs: targets,
                         currentlyRunningExternal: currentlyRunning
                     )
                     ContextInjector.appendInjectionTrace(
-                        "ducker restoreResume gen=\(gen) strategy=\(pauseStrategy) targets=\(targets.sorted().joined(separator: ",")) curExt=\(currentlyRunning.sorted().joined(separator: ",")) canResume=\(canResume)"
+                        "ducker restoreResume gen=\(gen) strategy=\(pauseStrategy) targets=\(targets.sorted().joined(separator: ",")) curExt=\(currentlyRunning.sorted().joined(separator: ",")) appAlive=\(targetAppStillRunning) canResume=\(canResume)"
                     )
                     guard canResume else { return }
 
@@ -457,6 +551,23 @@ public final class SystemAudioDucker: @unchecked Sendable {
     }
 
     // MARK: - CoreAudio Per-Process Output Detection (macOS 14.2+)
+
+    private static func hasAnyRunningTargetApp(for targetBundleIDs: Set<String>) -> Bool {
+        guard !targetBundleIDs.isEmpty else { return false }
+        let runningIDs: [String] = NSWorkspace.shared.runningApplications.compactMap {
+            $0.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+        for rawTarget in targetBundleIDs {
+            let target = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !target.isEmpty else { continue }
+            for running in runningIDs {
+                if running == target || target.hasPrefix(running + ".") || running.hasPrefix(target + ".") {
+                    return true
+                }
+            }
+        }
+        return false
+    }
 
     public static func activeExternalOutputBundleIDs() -> Set<String> {
         let ownPID = ProcessInfo.processInfo.processIdentifier

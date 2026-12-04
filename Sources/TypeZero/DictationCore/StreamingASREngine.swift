@@ -308,9 +308,11 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     private var isDecodingChunk: Bool = false
 
     // Polyphase CoreAudio resampler for 16kHz Int16 Seed-ASR streaming
+    private let pcmConverterLock = NSLock()
     private var pcm16Converter: AVAudioConverter?
     private var pcm16SourceFormat: AVAudioFormat?
     private let pcm16TargetFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: false)
+    private var activeSessionUsesAppleSpeechFailover: Bool = false
 
     // Lightweight inline VAD state
     private var hasDetectedSpeechInSegment: Bool = false
@@ -1070,6 +1072,8 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         let maxBackupSamples = self.activeMaxBackupSamples
         let currentlyVolcCloud = self.activeSessionUsesCloudSeedASR
         let currentlyOpenAICloud = self.activeSessionUsesOpenAIASR
+        let currentlyAppleFailover = self.activeSessionUsesAppleSpeechFailover
+        let hwSampleRate = Double(self.currentSampleRate)
         let currentlyAnyCloud = currentlyVolcCloud || currentlyOpenAICloud
         sampleLock.unlock()
 
@@ -1127,6 +1131,8 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             if !pcm16.isEmpty {
                 self.seedASRClient.appendPCM16Samples(pcm16)
             }
+        } else if currentlyAppleFailover {
+            self.appendMonoSamplesToFallbackRequest(channel0: channel0, count: count, sampleRate: hwSampleRate)
         }
     }
 
@@ -1172,15 +1178,26 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             let recordingFormat = try ensureHotMicRunning()
             let hwRate = Int32(recordingFormat.sampleRate)
 
+            // Re-verify token after potentially slow CoreAudio hardware start so a cancelled/superseded session
+            // NEVER opens an orphan Seed-ASR WebSocket!
+            sampleLock.lock()
+            guard activeSessionToken == sessionToken else {
+                sampleLock.unlock()
+                return
+            }
+            sampleLock.unlock()
+
             if wantCloudSeedASR,
                let monoFloatFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: recordingFormat.sampleRate, channels: 1, interleaved: false),
                let targetFmt = pcm16TargetFormat {
+                pcmConverterLock.lock()
                 if pcm16SourceFormat?.sampleRate != monoFloatFmt.sampleRate || pcm16Converter == nil {
                     pcm16SourceFormat = monoFloatFmt
                     pcm16Converter = AVAudioConverter(from: monoFloatFmt, to: targetFmt)
                 } else {
                     pcm16Converter?.reset()
                 }
+                pcmConverterLock.unlock()
             }
 
             let maxBackupSamples = Int(hwRate) * (wantOpenAIASR ? 180 : 90)
@@ -1226,6 +1243,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             activeMaxBackupSamples = maxBackupSamples
             activeSessionUsesCloudSeedASR = wantCloudSeedASR
             activeSessionUsesOpenAIASR = wantOpenAIASR
+            activeSessionUsesAppleSpeechFailover = false
             openAIActiveHotwords = wantOpenAIASR ? contextualStrings : []
             openAIActiveLocale = localeIdentifier
             activeSegmentSamples.removeAll(keepingCapacity: true)
@@ -1355,9 +1373,15 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         }
         sampleLock.unlock()
 
-        // Dead-Wi-Fi / Captive Portal Blackhole Guard: if >= 1.5s of voice elapsed with zero server packets, fail over to local FP32!
-        if activeVoiceSeconds >= 1.50 && !seedASRClient.hasReceivedAnyServerFrame && senseVoiceHandle != nil {
-            switchActiveSessionFromCloudToLocalFP32(reason: "弱网超时，已自动无损切回本机满血模型")
+        // Dead-Wi-Fi / Captive Portal Blackhole Guard:
+        // - With local FP32 SenseVoice installed: fail over fast at >= 1.50s of speech with zero server frames.
+        // - Without local SenseVoice: never stay silently deaf forever — trigger Apple Speech fallback or clear error at >= 2.80s!
+        let watchdogThresholdSec: Double = (senseVoiceHandle != nil) ? 1.50 : 2.80
+        if activeVoiceSeconds >= watchdogThresholdSec && !seedASRClient.hasReceivedAnyServerFrame {
+            let reason = (senseVoiceHandle != nil)
+                ? "弱网超时，已自动无损切回本机满血模型"
+                : "云端连接超时无响应"
+            switchActiveSessionFromCloudToLocalFP32(reason: reason)
             return
         }
 
@@ -1378,11 +1402,14 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
 
     private func switchActiveSessionFromCloudToLocalFP32(reason: String) {
         sampleLock.lock()
-        guard activeSessionUsesCloudSeedASR else {
+        guard activeSessionUsesCloudSeedASR, isCaptureActive else {
             sampleLock.unlock()
             return
         }
         let failedSessionToken = activeSessionToken
+        let backupCopy = cloudFailoverBackupSamples
+        let hwRate = currentSampleRate
+        let activeLocale = speechLocale
         activeSessionUsesCloudSeedASR = false
         // Restore full utterance captured so far into activeSegmentSamples so local SenseVoice FP32 loses zero syllables!
         if !cloudFailoverBackupSamples.isEmpty {
@@ -1397,10 +1424,125 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
 
         if senseVoiceHandle != nil && isHardwareCaptureRunning {
             startContinuousVADStreamingLoop()
+            DispatchQueue.main.async { [weak self] in
+                self?.onCloudFailoverNotice?(failedSessionToken, reason)
+            }
+            return
         }
+
+        // No local SenseVoice model downloaded: NEVER leave the waveform animating silently into a black hole!
+        // Try Apple native Speech live failover first; if unavailable/unauthorized, stop cleanly and surface an explicit error.
+        ContextInjector.appendInjectionTrace("asrFailoverNoLocal token=\(failedSessionToken) backupSamples=\(backupCopy.count) reason=\(reason)")
+        if activateAppleSpeechFailover(
+            sessionToken: failedSessionToken,
+            backupSamples: backupCopy,
+            sampleRate: hwRate,
+            localeIdentifier: activeLocale
+        ) {
+            DispatchQueue.main.async { [weak self] in
+                self?.onCloudFailoverNotice?(failedSessionToken, "云端连接异常（\(reason)），已切换系统听写兜底")
+            }
+            return
+        }
+
+        sampleLock.lock()
+        if activeSessionToken == failedSessionToken {
+            activeSessionToken = 0
+            isCaptureActive = false
+            activeSessionUsesAppleSpeechFailover = false
+        }
+        sampleLock.unlock()
+        audioControlQueue.async { [weak self] in
+            self?.pauseActiveTapOnly()
+        }
+        AudioLevelBus.shared.reset()
         DispatchQueue.main.async { [weak self] in
-            self?.onCloudFailoverNotice?(failedSessionToken, reason)
+            let errMsg = "云端语音连接中断，请重试（建议在引擎页下载离线模型自动兜底）"
+            self?.onTokenizedError?(failedSessionToken, errMsg)
+            self?.onError?(errMsg)
         }
+    }
+
+    private func activateAppleSpeechFailover(
+        sessionToken: UInt64,
+        backupSamples: [Float],
+        sampleRate: Int32,
+        localeIdentifier: String
+    ) -> Bool {
+        guard SFSpeechRecognizer.authorizationStatus() == .authorized else { return false }
+        let trimmedLoc = localeIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        let recognizer = (trimmedLoc.isEmpty || trimmedLoc.lowercased() == "auto")
+            ? SFSpeechRecognizer()
+            : (SFSpeechRecognizer(locale: Locale(identifier: trimmedLoc)) ?? SFSpeechRecognizer())
+        guard let recognizer, recognizer.isAvailable else { return false }
+
+        fallbackRequest?.endAudio()
+        fallbackTask?.cancel()
+        fallbackRequest = nil
+        fallbackTask = nil
+
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        self.fallbackRecognizer = recognizer
+        self.fallbackRequest = request
+
+        sampleLock.lock()
+        guard activeSessionToken == sessionToken, isCaptureActive else {
+            sampleLock.unlock()
+            return false
+        }
+        activeSessionUsesAppleSpeechFailover = true
+        sampleLock.unlock()
+
+        if !backupSamples.isEmpty && sampleRate > 0 {
+            backupSamples.withUnsafeBufferPointer { ptr in
+                if let base = ptr.baseAddress {
+                    self.appendMonoSamplesToFallbackRequest(
+                        channel0: base,
+                        count: backupSamples.count,
+                        sampleRate: Double(sampleRate)
+                    )
+                }
+            }
+        }
+
+        fallbackTask = recognizer.recognitionTask(with: request) { [weak self] result, _ in
+            guard let self, let result else { return }
+            let text = result.bestTranscription.formattedString
+            guard !text.isEmpty else { return }
+            self.sampleLock.lock()
+            let capturing = self.isCaptureActive
+            let tok = self.activeSessionToken
+            let shouldEmit = capturing && tok == sessionToken && tok != 0
+            if shouldEmit {
+                self.latestTranscript = text
+            }
+            self.sampleLock.unlock()
+            guard shouldEmit else { return }
+            DispatchQueue.main.async {
+                self.onTokenizedPartialResult?(tok, text, false)
+                self.onPartialResult?(text, false)
+            }
+        }
+        return true
+    }
+
+    private func appendMonoSamplesToFallbackRequest(
+        channel0: UnsafePointer<Float>,
+        count: Int,
+        sampleRate: Double
+    ) {
+        guard count > 0,
+              sampleRate > 0,
+              let request = fallbackRequest,
+              let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false),
+              let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(count)),
+              let dst = buf.floatChannelData?[0] else {
+            return
+        }
+        buf.frameLength = AVAudioFrameCount(count)
+        dst.update(from: channel0, count: count)
+        request.append(buf)
     }
 
     private func convertMonoFloatTo16kHzPCM16(
@@ -1409,6 +1551,8 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         rawRMS: Float,
         isVoice: Bool
     ) -> [Int16] {
+        pcmConverterLock.lock()
+        defer { pcmConverterLock.unlock() }
         guard let converter = pcm16Converter,
               let srcFmt = pcm16SourceFormat,
               let dstFmt = pcm16TargetFormat,
@@ -1517,6 +1661,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
 
         if shouldCommitAndFlushSegment {
             isDecodingChunk = true
+            let capturedToken = activeSessionToken
             let segmentToSeal = activeSegmentSamples
             let sampleRateC = currentSampleRate
             let wasLongPause = silenceSeconds >= 0.72
@@ -1537,26 +1682,29 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                 let segText = Self.runSenseVoice(handle: handle, samples: segmentToSeal, sampleRate: sampleRateC, applyWhisperAGC: agc)
 
                 self.sampleLock.lock()
-                if !segText.isEmpty {
-                    self.frozenTranscriptPrefix += segText
-                    // Preserve acoustic pause cue for downstream LLM paragraph/list structuring if SenseVoice didn't append punctuation
-                    if wasLongPause, let last = segText.last, !"。！？；，,.;!?".contains(last) {
-                        self.frozenTranscriptPrefix += "，"
+                let sameSession = (capturedToken != 0 && self.activeSessionToken == capturedToken)
+                var fullCombined = ""
+                var shouldEmit = false
+                if sameSession {
+                    if !segText.isEmpty {
+                        self.frozenTranscriptPrefix += segText
+                        // Preserve acoustic pause cue for downstream LLM paragraph/list structuring if SenseVoice didn't append punctuation
+                        if wasLongPause, let last = segText.last, !"。！？；，,.;!?".contains(last) {
+                            self.frozenTranscriptPrefix += "，"
+                        }
                     }
+                    fullCombined = self.frozenTranscriptPrefix
+                    shouldEmit = self.isCaptureActive && !fullCombined.isEmpty
+                    if shouldEmit {
+                        self.latestTranscript = fullCombined
+                    }
+                    self.isDecodingChunk = false
                 }
-                let fullCombined = self.frozenTranscriptPrefix
-                let capturing = self.isCaptureActive
-                let tok = self.activeSessionToken
-                let shouldEmit = capturing && tok != 0 && !fullCombined.isEmpty
-                if shouldEmit {
-                    self.latestTranscript = fullCombined
-                }
-                self.isDecodingChunk = false
                 self.sampleLock.unlock()
 
                 if shouldEmit {
                     DispatchQueue.main.async {
-                        self.onTokenizedPartialResult?(tok, fullCombined, true)
+                        self.onTokenizedPartialResult?(capturedToken, fullCombined, true)
                         self.onPartialResult?(fullCombined, true)
                     }
                 }
@@ -1590,6 +1738,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         }
 
         isDecodingChunk = true
+        let capturedToken = activeSessionToken
         lastDecodedSampleCount = totalSamples
         let voiceMarkSnapshot = totalVoiceSamplesInSegment
         let snapshot = activeSegmentSamples
@@ -1603,23 +1752,26 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             let activeText = Self.runSenseVoice(handle: handle, samples: snapshot, sampleRate: sampleRateC, applyWhisperAGC: agc)
 
             self.sampleLock.lock()
-            let latestFrozen = self.frozenTranscriptPrefix
-            if latestFrozen == prefixCopy {
-                self.lastDecodedVoiceSampleMark = voiceMarkSnapshot
+            let sameSession = (capturedToken != 0 && self.activeSessionToken == capturedToken)
+            var combined = ""
+            var shouldEmit = false
+            if sameSession {
+                let latestFrozen = self.frozenTranscriptPrefix
+                if latestFrozen == prefixCopy {
+                    self.lastDecodedVoiceSampleMark = voiceMarkSnapshot
+                }
+                combined = latestFrozen + activeText
+                shouldEmit = (latestFrozen == prefixCopy) && !activeText.isEmpty && self.isCaptureActive && (combined != self.latestTranscript)
+                if shouldEmit {
+                    self.latestTranscript = combined
+                }
+                self.isDecodingChunk = false
             }
-            let combined = latestFrozen + activeText
-            let capturing = self.isCaptureActive
-            let tok = self.activeSessionToken
-            let shouldEmit = (latestFrozen == prefixCopy) && !activeText.isEmpty && capturing && tok != 0 && (combined != self.latestTranscript)
-            if shouldEmit {
-                self.latestTranscript = combined
-            }
-            self.isDecodingChunk = false
             self.sampleLock.unlock()
 
             guard shouldEmit else { return }
             DispatchQueue.main.async {
-                self.onTokenizedPartialResult?(tok, combined, false)
+                self.onTokenizedPartialResult?(capturedToken, combined, false)
                 self.onPartialResult?(combined, false)
             }
         }
@@ -1852,6 +2004,8 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                 DispatchQueue.main.async { [weak self] in
                     self?.onCloudSessionSucceeded?()
                 }
+            } else {
+                ContextInjector.appendInjectionTrace("asrFinishEmptyCloudNoLocal token=\(snap.sessionToken) hadSpeech=\(hadAnySpeech) elapsed=\(String(format: "%.2f", elapsed))")
             }
             return (partialCached, elapsed)
         }
@@ -1985,6 +2139,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         cloudWatchdogTimer = nil
         sampleLock.lock()
         isCaptureActive = false
+        activeSessionUsesAppleSpeechFailover = false
         preRollSamples.removeAll(keepingCapacity: true)
         sampleLock.unlock()
         fallbackRequest?.endAudio()
@@ -2046,8 +2201,10 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             self.audioEngine = nil
         }
         isTapInstalled = false
+        pcmConverterLock.lock()
         pcm16Converter = nil
         pcm16SourceFormat = nil
+        pcmConverterLock.unlock()
     }
 
     private func clearSessionBuffers() {
@@ -2056,6 +2213,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         latestTranscript = ""
         activeSessionUsesCloudSeedASR = false
         activeSessionUsesOpenAIASR = false
+        activeSessionUsesAppleSpeechFailover = false
         openAIActiveHotwords = []
         activeSegmentSamples.removeAll(keepingCapacity: true)
         cloudFailoverBackupSamples.removeAll(keepingCapacity: false)

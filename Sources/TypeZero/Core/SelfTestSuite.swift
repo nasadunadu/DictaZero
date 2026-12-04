@@ -627,6 +627,23 @@ public enum SelfTestSuite {
                     ),
                     ignoreMediaPause: false
                 )
+                // Case 2b: Non-media helper/IM/system sound apps (Antigravity helper, WeChat chimes, system sound) MUST NOT send kMRPause/kMRPlay (prevents waking Apple Music!)
+                && !SystemAudioDucker.isMediaPausableBundleID("com.google.antigravity.helper")
+                && !SystemAudioDucker.isMediaPausableBundleID("com.tencent.xinWeChat")
+                && !SystemAudioDucker.shouldSendInitialMediaRemotePause(
+                    externalActiveBundleIDs: ["com.google.antigravity.helper", "com.tencent.xinWeChat"],
+                    ignoreMediaPause: false
+                )
+                && SystemAudioDucker.shouldSendInitialMediaRemotePause(
+                    externalActiveBundleIDs: ["com.google.Chrome"],
+                    ignoreMediaPause: false
+                )
+                && SystemAudioDucker.shouldSendInitialMediaRemotePause(
+                    externalActiveBundleIDs: ["com.apple.Music"],
+                    ignoreMediaPause: false
+                )
+                && VolcSeedASRClient.retryDelayMilliseconds(for: "HTTP 429 Too Many Requests") > 0
+                && VolcSeedASRClient.retryDelayMilliseconds(for: "Socket is not connected") == 0
                 // Case 3: Browser only -> MR stops it => resume allowed; MR fails => .giveUpMuteOnly (NEVER .fallbackToMediaKey!)
                 && !SystemAudioDucker.isAllowlistedMediaPlayerBundleID("com.google.Chrome")
                 && !SystemAudioDucker.isAllowlistedMediaPlayerBundleID("com.apple.Safari")
