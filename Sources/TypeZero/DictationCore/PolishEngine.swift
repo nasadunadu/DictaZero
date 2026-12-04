@@ -1509,6 +1509,69 @@ public final class PolishEngine {
         return (accumulated.trimmingCharacters(in: .whitespacesAndNewlines), ttftMs)
     }
 
+    /// Anthropic deprecated sampling parameters (`temperature`, `top_p`, `top_k`) starting with Claude 4.7+ / 5.5+
+    /// (`claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`, `claude-fable-5-2`, etc.).
+    /// Only legacy Claude 3.x and 4.0–4.6 models accept `temperature`; all 4.7+ / 5.x+ and unknown future models omit it.
+    public static func supportsAnthropicSamplingTemperature(_ model: String) -> Bool {
+        let lower = model.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !lower.isEmpty else { return false }
+        let legacyTokens = [
+            "claude-3",
+            "claude-2",
+            "-4-0", "-4-1", "-4-5", "-4-6",
+            "-4.0", "-4.1", "-4.5", "-4.6"
+        ]
+        return legacyTokens.contains { lower.contains($0) }
+    }
+
+    public static func buildAnthropicMessagesPayload(
+        model: String,
+        systemPrompt: String,
+        userContent: String,
+        maxTokens: Int,
+        stream: Bool,
+        includeTemperature: Bool = true
+    ) -> [String: Any] {
+        var payload: [String: Any] = [
+            "model": model,
+            "max_tokens": max(256, maxTokens),
+            "messages": [
+                ["role": "user", "content": userContent]
+            ]
+        ]
+        if stream {
+            payload["stream"] = true
+        }
+        let cleanSystem = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanSystem.isEmpty {
+            payload["system"] = systemPrompt
+        }
+        if includeTemperature && supportsAnthropicSamplingTemperature(model) {
+            payload["temperature"] = 0.1
+        }
+        return payload
+    }
+
+    public static func extractAnthropicErrorMessage(from data: Data) -> String? {
+        guard !data.isEmpty else { return nil }
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let err = json["error"] as? [String: Any],
+               let msg = err["message"] as? String {
+                let clean = msg.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty {
+                    return String(clean.prefix(240))
+                }
+            }
+            if let msg = json["message"] as? String {
+                let clean = msg.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty {
+                    return String(clean.prefix(240))
+                }
+            }
+        }
+        return nil
+    }
+
     /// Native Anthropic Messages API SSE (`https://api.anthropic.com/v1/messages`) for Claude Haiku / Sonnet.
     private func callAnthropicMessagesSSE(
         baseURL: String,
@@ -1535,22 +1598,38 @@ public final class PolishEngine {
             request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
         }
 
-        let payload: [String: Any] = [
-            "model": model,
-            "max_tokens": max(256, maxTokens),
-            "temperature": 0.1,
-            "stream": true,
-            "system": systemPrompt,
-            "messages": [
-                ["role": "user", "content": userContent]
-            ]
-        ]
+        var payload = Self.buildAnthropicMessagesPayload(
+            model: model,
+            systemPrompt: systemPrompt,
+            userContent: userContent,
+            maxTokens: maxTokens,
+            stream: true
+        )
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-        let (bytes, response) = try await transportSession(for: baseURL).bytes(for: request)
+        let activeSession = transportSession(for: baseURL)
+        var (bytes, response) = try await activeSession.bytes(for: request)
+        if let http = response as? HTTPURLResponse,
+           http.statusCode == 400,
+           payload["temperature"] != nil {
+            payload.removeValue(forKey: "temperature")
+            request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+            (bytes, response) = try await activeSession.bytes(for: request)
+        }
+
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             let code = (response as? HTTPURLResponse)?.statusCode ?? -1
-            throw NSError(domain: "TypeZero.LLM", code: code, userInfo: [NSLocalizedDescriptionKey: "Anthropic 接口返回 HTTP \(code)（请核对 Claude API Key 与模型 ID \(model)）"])
+            var errData = Data()
+            do {
+                for try await byte in bytes {
+                    errData.append(byte)
+                    if errData.count >= 4096 { break }
+                }
+            } catch {}
+            let detail = Self.extractAnthropicErrorMessage(from: errData)
+            let reason = detail.map { "Anthropic 接口返回 HTTP \(code)：\($0)" }
+                ?? "Anthropic 接口返回 HTTP \(code)（请核对 Claude API Key 与模型 ID \(model)）"
+            throw NSError(domain: "TypeZero.LLM", code: code, userInfo: [NSLocalizedDescriptionKey: reason])
         }
 
         var accumulated = ""
@@ -1701,20 +1780,30 @@ public final class PolishEngine {
         if !apiKey.isEmpty {
             request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
         }
-        let payload: [String: Any] = [
-            "model": model,
-            "max_tokens": max(256, maxTokens),
-            "temperature": 0.1,
-            "system": systemPrompt,
-            "messages": [
-                ["role": "user", "content": userContent]
-            ]
-        ]
+        var payload = Self.buildAnthropicMessagesPayload(
+            model: model,
+            systemPrompt: systemPrompt,
+            userContent: userContent,
+            maxTokens: maxTokens,
+            stream: false
+        )
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-        let (data, response) = try await transportSession(for: baseURL).data(for: request)
+        let activeSession = transportSession(for: baseURL)
+        var (data, response) = try await activeSession.data(for: request)
+        if let http = response as? HTTPURLResponse,
+           http.statusCode == 400,
+           payload["temperature"] != nil {
+            payload.removeValue(forKey: "temperature")
+            request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+            (data, response) = try await activeSession.data(for: request)
+        }
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw URLError(.badServerResponse)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            let detail = Self.extractAnthropicErrorMessage(from: data)
+            let reason = detail.map { "Anthropic 接口返回 HTTP \(code)：\($0)" }
+                ?? "Anthropic 接口返回 HTTP \(code)（请核对 Claude API Key 与模型 ID \(model)）"
+            throw NSError(domain: "TypeZero.LLM", code: code, userInfo: [NSLocalizedDescriptionKey: reason])
         }
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let blocks = json["content"] as? [[String: Any]] else {
