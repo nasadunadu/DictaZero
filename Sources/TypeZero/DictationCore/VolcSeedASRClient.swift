@@ -25,17 +25,46 @@ public final class VolcSeedASRClient: @unchecked Sendable {
     private var sentAudioChunkCount: Int = 0
 
     private var pendingPCM16Bytes = Data()
+    private var sessionGeneration: UInt64 = 0
     private var isActive: Bool = false
+    private var isRetryingSocket: Bool = false
     private var hasFailedOver: Bool = false
     private var latestServerText: String = ""
     private var isLastUtteranceDefinite: Bool = false
     private var didReceiveFinalPacket: Bool = false
     private var receivedServerFrameCount: Int = 0
     private var finalContinuation: CheckedContinuation<String?, Never>?
+    private var finalTimeoutWorkItem: DispatchWorkItem?
     private var finalizationIntermediateHandler: (@Sendable (String) -> Void)?
 
     public var onStreamingTranscript: ((_ text: String, _ isDefiniteUtterance: Bool) -> Void)?
     public var onConnectionFallbackNeeded: ((_ reason: String) -> Void)?
+
+    private var currentSessionGeneration: UInt64 {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return sessionGeneration
+    }
+
+    public static func retryDelayMilliseconds(for reason: String) -> Int {
+        let lower = reason.lowercased()
+        if lower.contains("429")
+            || lower.contains("too many requests")
+            || lower.contains("bad response")
+            || lower.contains("busy") {
+            return 180
+        }
+        return 0
+    }
+
+    private static func sanitizeTraceReason(_ raw: String) -> String {
+        let cleaned = raw
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let compact = cleaned.replacingOccurrences(of: " ", with: "_")
+        return String(compact.prefix(96))
+    }
 
     public var hasReceivedAnyServerFrame: Bool {
         stateLock.lock()
@@ -123,26 +152,6 @@ public final class VolcSeedASRClient: @unchecked Sendable {
             return
         }
 
-        let task = makeWebSocketTask(apiKey: cleanKey, resourceID: resourceID, wsURL: wsURL, useBearerAuth: useBearerAuth)
-
-        stateLock.lock()
-        isActive = true
-        hasFailedOver = false
-        latestServerText = ""
-        isLastUtteranceDefinite = false
-        didReceiveFinalPacket = false
-        receivedServerFrameCount = 0
-        sentAudioChunkCount = 0
-        activeAPIKey = cleanKey
-        activeResourceID = resourceID
-        activeEndpointURLString = targetURLString
-        activeUseBearerAuth = useBearerAuth
-        didRetryFreshSocket = false
-        replayHandshakeFrames.removeAll(keepingCapacity: true)
-        pendingPCM16Bytes.removeAll(keepingCapacity: true)
-        self.webSocketTask = task
-        stateLock.unlock()
-
         // Build hotword + dialog context JSON for Seed-ASR 2.0 acoustic biasing:
         // Keep hotwords strictly <= 65 high-signal terms (~160 tokens) so Volcengine's 200-token hotword budget never truncates!
         let hotwordObjs: [[String: String]] = hotwords.prefix(65).map { ["word": $0] }
@@ -194,28 +203,62 @@ public final class VolcSeedASRClient: @unchecked Sendable {
             "request": reqDict
         ]
 
-        sendQueue.async { [weak self] in
-            guard let self,
-                  let jsonData = try? JSONSerialization.data(withJSONObject: initPayload) else { return }
-            let frame = Self.makeBinaryFrame(
-                msgType: 0x1,
-                flags: 0x0,
-                serialization: 0x1,
-                compression: 0x1,
-                payload: Self.gzipCompress(jsonData)
-            )
-            self.stateLock.lock()
-            self.replayHandshakeFrames.append(frame)
-            self.stateLock.unlock()
+        guard let initJSONData = try? JSONSerialization.data(withJSONObject: initPayload) else {
+            onConnectionFallbackNeeded?("云端握手包编码失败")
+            return
+        }
+        // Encode initFrame synchronously BEFORE starting `listenLoop` so `replayHandshakeFrames` is ALWAYS populated
+        // even if the initial WebSocket handshake fails within 1ms!
+        let initFrame = Self.makeBinaryFrame(
+            msgType: 0x1,
+            flags: 0x0,
+            serialization: 0x1,
+            compression: 0x1,
+            payload: Self.gzipCompress(initJSONData)
+        )
 
-            task.send(.data(frame)) { [weak self] err in
+        let task = makeWebSocketTask(apiKey: cleanKey, resourceID: resourceID, wsURL: wsURL, useBearerAuth: useBearerAuth)
+
+        stateLock.lock()
+        sessionGeneration &+= 1
+        let gen = sessionGeneration
+        isActive = true
+        isRetryingSocket = false
+        hasFailedOver = false
+        latestServerText = ""
+        isLastUtteranceDefinite = false
+        didReceiveFinalPacket = false
+        receivedServerFrameCount = 0
+        sentAudioChunkCount = 0
+        activeAPIKey = cleanKey
+        activeResourceID = resourceID
+        activeEndpointURLString = targetURLString
+        activeUseBearerAuth = useBearerAuth
+        didRetryFreshSocket = false
+        replayHandshakeFrames = [initFrame]
+        pendingPCM16Bytes.removeAll(keepingCapacity: true)
+        self.webSocketTask = task
+        stateLock.unlock()
+
+        sendQueue.async { [weak self] in
+            guard let self else { return }
+            self.stateLock.lock()
+            let stillValid = (self.sessionGeneration == gen && self.webSocketTask === task && self.isActive)
+            self.stateLock.unlock()
+            guard stillValid else { return }
+
+            task.send(.data(initFrame)) { [weak self] err in
                 if let err {
-                    self?.handleEarlySocketErrorOrFailover(failedTask: task, reason: err.localizedDescription)
+                    self?.handleEarlySocketErrorOrFailover(
+                        failedTask: task,
+                        generation: gen,
+                        reason: err.localizedDescription
+                    )
                 }
             }
         }
 
-        listenLoop(for: task)
+        listenLoop(for: task, generation: gen)
     }
 
     /// Appends anti-aliased 16kHz Int16 PCM samples:
@@ -234,6 +277,13 @@ public final class VolcSeedASRClient: @unchecked Sendable {
             pendingPCM16Bytes.append(contentsOf: rawBuf)
         }
 
+        // While a replacement socket is replaying `initFrame` + early frames, hold incoming PCM safely in
+        // `pendingPCM16Bytes` so `0x2` audio frames NEVER race ahead of the `0x1` handshake frame!
+        guard !isRetryingSocket, let task = self.webSocketTask else {
+            stateLock.unlock()
+            return
+        }
+
         while true {
             let packetBytes = (sentAudioChunkCount < DictationCoreContract.volcFastStartPacketCount)
                 ? DictationCoreContract.volcFastStartPacketBytes
@@ -243,14 +293,19 @@ public final class VolcSeedASRClient: @unchecked Sendable {
             pendingPCM16Bytes.removeFirst(packetBytes)
             sentAudioChunkCount += 1
         }
-        let task = self.webSocketTask
+        let gen = self.sessionGeneration
         let keepReplay = (receivedServerFrameCount == 0 && replayHandshakeFrames.count < 16)
         stateLock.unlock()
 
-        if !chunksToSend.isEmpty, let task {
+        if !chunksToSend.isEmpty {
             sendQueue.async { [weak self] in
                 guard let self else { return }
                 for chunk in chunksToSend {
+                    self.stateLock.lock()
+                    let stillValid = (self.sessionGeneration == gen && self.webSocketTask === task && self.isActive && !self.hasFailedOver)
+                    self.stateLock.unlock()
+                    guard stillValid else { return }
+
                     let frame = Self.makeBinaryFrame(
                         msgType: 0x2,
                         flags: 0x0,
@@ -260,14 +315,18 @@ public final class VolcSeedASRClient: @unchecked Sendable {
                     )
                     if keepReplay {
                         self.stateLock.lock()
-                        if self.receivedServerFrameCount == 0 && self.replayHandshakeFrames.count < 16 {
+                        if self.sessionGeneration == gen && self.receivedServerFrameCount == 0 && self.replayHandshakeFrames.count < 16 {
                             self.replayHandshakeFrames.append(frame)
                         }
                         self.stateLock.unlock()
                     }
                     task.send(.data(frame)) { [weak self] err in
                         if let err {
-                            self?.handleEarlySocketErrorOrFailover(failedTask: task, reason: err.localizedDescription)
+                            self?.handleEarlySocketErrorOrFailover(
+                                failedTask: task,
+                                generation: gen,
+                                reason: err.localizedDescription
+                            )
                         }
                     }
                 }
@@ -276,26 +335,32 @@ public final class VolcSeedASRClient: @unchecked Sendable {
     }
 
     private enum FinalizationAction {
-        case immediate(String?)
-        case sendFinalAndAwait(task: URLSessionWebSocketTask, remainingPCM: Data)
+        case immediate(text: String?, generation: UInt64, reason: String, rxFrames: Int, txChunks: Int)
+        case sendFinalAndAwait(task: URLSessionWebSocketTask, remainingPCM: Data, generation: UInt64)
     }
 
     private func prepareFinalizationState() -> FinalizationAction {
         stateLock.lock()
         defer { stateLock.unlock() }
+        let gen = sessionGeneration
+        let rx = receivedServerFrameCount
+        let tx = sentAudioChunkCount
         guard isActive, !hasFailedOver, let task = webSocketTask else {
             let partialIfAny = hasFailedOver ? nil : (latestServerText.isEmpty ? nil : latestServerText)
+            let reason = hasFailedOver ? "failedOver" : (webSocketTask == nil ? "noSocket" : "inactive")
             isActive = false
-            return .immediate(partialIfAny)
+            isRetryingSocket = false
+            return .immediate(text: partialIfAny, generation: gen, reason: reason, rxFrames: rx, txChunks: tx)
         }
         isActive = false
+        isRetryingSocket = false
         let remainingPCM = pendingPCM16Bytes
         pendingPCM16Bytes.removeAll(keepingCapacity: false)
         if didReceiveFinalPacket {
             let ready = latestServerText
-            return .immediate(ready.isEmpty ? nil : ready)
+            return .immediate(text: ready.isEmpty ? nil : ready, generation: gen, reason: "alreadyFinalPacket", rxFrames: rx, txChunks: tx)
         }
-        return .sendFinalAndAwait(task: task, remainingPCM: remainingPCM)
+        return .sendFinalAndAwait(task: task, remainingPCM: remainingPCM, generation: gen)
     }
 
     /// Sends final trailing audio frame (`flags = 0x2`) and waits up to `timeoutMs` for Seed-ASR 2.0's definitive full-utterance result.
@@ -306,17 +371,27 @@ public final class VolcSeedASRClient: @unchecked Sendable {
     ) async -> String? {
         let task: URLSessionWebSocketTask
         let remainingPCM: Data
+        let gen: UInt64
         switch prepareFinalizationState() {
-        case .immediate(let ready):
+        case .immediate(let ready, let g, let reason, let rx, let tx):
+            if ready == nil {
+                ContextInjector.appendInjectionTrace("seedASR finishImmediate gen=\(g) outcome=nil reason=\(reason) rxFrames=\(rx) txChunks=\(tx)")
+            }
             stopAndReset()
             return ready
-        case .sendFinalAndAwait(let wsTask, let tailPCM):
+        case .sendFinalAndAwait(let wsTask, let tailPCM, let g):
             task = wsTask
             remainingPCM = tailPCM
+            gen = g
         }
 
         // Send negative/last audio packet (`flags = 0x2`)
-        sendQueue.async {
+        sendQueue.async { [weak self] in
+            guard let self else { return }
+            self.stateLock.lock()
+            let stillCurrent = (self.sessionGeneration == gen && self.webSocketTask === task)
+            self.stateLock.unlock()
+            guard stillCurrent else { return }
             let finalFrame = Self.makeBinaryFrame(
                 msgType: 0x2,
                 flags: 0x2,
@@ -329,30 +404,43 @@ public final class VolcSeedASRClient: @unchecked Sendable {
 
         let result: String? = await withCheckedContinuation { (cont: CheckedContinuation<String?, Never>) in
             stateLock.lock()
-            if didReceiveFinalPacket || hasFailedOver {
-                let txt = hasFailedOver ? nil : (latestServerText.isEmpty ? nil : latestServerText)
+            if sessionGeneration != gen || didReceiveFinalPacket || hasFailedOver {
+                let txt = (sessionGeneration != gen || hasFailedOver) ? nil : (latestServerText.isEmpty ? nil : latestServerText)
                 stateLock.unlock()
                 cont.resume(returning: txt)
                 return
             }
+            self.finalTimeoutWorkItem?.cancel()
             self.finalContinuation = cont
             self.finalizationIntermediateHandler = onIntermediateTranscript
-            stateLock.unlock()
 
-            // Hard timeout guard so a sudden Wi-Fi drop never hangs dictation finalization!
-            DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .milliseconds(Int(timeoutMs))) { [weak self] in
+            // Cancellable, generation-scoped hard timeout guard so old timers NEVER hijack a subsequent session!
+            let timeoutItem = DispatchWorkItem { [weak self] in
                 guard let self else { return }
                 self.stateLock.lock()
-                if let waiting = self.finalContinuation {
-                    self.finalContinuation = nil
-                    self.finalizationIntermediateHandler = nil
-                    let bestSoFar = self.hasFailedOver ? nil : (self.latestServerText.isEmpty ? nil : self.latestServerText)
+                guard self.sessionGeneration == gen, let waiting = self.finalContinuation else {
                     self.stateLock.unlock()
-                    waiting.resume(returning: bestSoFar)
-                } else {
-                    self.stateLock.unlock()
+                    return
                 }
+                self.finalContinuation = nil
+                self.finalTimeoutWorkItem = nil
+                self.finalizationIntermediateHandler = nil
+                let bestSoFar = self.hasFailedOver ? nil : (self.latestServerText.isEmpty ? nil : self.latestServerText)
+                let rx = self.receivedServerFrameCount
+                let tx = self.sentAudioChunkCount
+                self.stateLock.unlock()
+                if bestSoFar == nil {
+                    ContextInjector.appendInjectionTrace("seedASR finishTimeout gen=\(gen) budgetMs=\(timeoutMs) rxFrames=\(rx) txChunks=\(tx)")
+                }
+                waiting.resume(returning: bestSoFar)
             }
+            self.finalTimeoutWorkItem = timeoutItem
+            stateLock.unlock()
+
+            DispatchQueue.global(qos: .userInteractive).asyncAfter(
+                deadline: .now() + .milliseconds(Int(timeoutMs)),
+                execute: timeoutItem
+            )
         }
 
         stopAndReset()
@@ -361,10 +449,14 @@ public final class VolcSeedASRClient: @unchecked Sendable {
 
     public func stopAndReset() {
         stateLock.lock()
+        sessionGeneration &+= 1
         isActive = false
+        isRetryingSocket = false
         isLastUtteranceDefinite = false
         let task = webSocketTask
         webSocketTask = nil
+        let timeoutItem = finalTimeoutWorkItem
+        finalTimeoutWorkItem = nil
         let waiting = finalContinuation
         finalContinuation = nil
         finalizationIntermediateHandler = nil
@@ -372,15 +464,20 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         pendingPCM16Bytes.removeAll(keepingCapacity: false)
         stateLock.unlock()
 
+        timeoutItem?.cancel()
         waiting?.resume(returning: nil)
         task?.cancel(with: .normalClosure, reason: nil)
     }
 
-    /// If a pre-warmed standby WebSocket silently closed right before `startSession`, transparently swap in
-    /// a fresh WebSocket on the warm TLS pool and replay `initFrame` + early audio frames with 0 lost syllables!
-    private func handleEarlySocketErrorOrFailover(failedTask: URLSessionWebSocketTask, reason: String) {
+    /// If a pre-warmed standby WebSocket silently closed or hit a brief 429 overlap right on `startSession`,
+    /// transparently swap in a fresh WebSocket and replay `initFrame` + early audio frames IN STRICT ORDER with 0 lost syllables!
+    private func handleEarlySocketErrorOrFailover(
+        failedTask: URLSessionWebSocketTask,
+        generation: UInt64,
+        reason: String
+    ) {
         stateLock.lock()
-        guard webSocketTask === failedTask else {
+        guard sessionGeneration == generation, webSocketTask === failedTask else {
             stateLock.unlock()
             return
         }
@@ -390,83 +487,166 @@ public final class VolcSeedASRClient: @unchecked Sendable {
            !replayHandshakeFrames.isEmpty,
            let wsURL = URL(string: activeEndpointURLString) {
             didRetryFreshSocket = true
+            isRetryingSocket = true
+            webSocketTask = nil
             let key = activeAPIKey
             let resID = activeResourceID
             let useBearer = activeUseBearerAuth
             let framesToReplay = replayHandshakeFrames
             stateLock.unlock()
 
+            let retryDelayMs = Self.retryDelayMilliseconds(for: reason)
+            ContextInjector.appendInjectionTrace("seedASR earlyRetry gen=\(generation) delayMs=\(retryDelayMs) replayFrames=\(framesToReplay.count) reason=\(Self.sanitizeTraceReason(reason))")
             failedTask.cancel(with: .normalClosure, reason: nil)
-            let replacement = makeWebSocketTask(apiKey: key, resourceID: resID, wsURL: wsURL, useBearerAuth: useBearer)
-            stateLock.lock()
-            guard isActive else {
-                stateLock.unlock()
-                replacement.cancel(with: .normalClosure, reason: nil)
-                return
-            }
-            self.webSocketTask = replacement
-            stateLock.unlock()
 
-            sendQueue.async { [weak self] in
+            let performReplacement = { [weak self] in
+                guard let self else { return }
+                self.stateLock.lock()
+                guard self.sessionGeneration == generation, self.isActive, !self.hasFailedOver else {
+                    self.isRetryingSocket = false
+                    self.stateLock.unlock()
+                    return
+                }
+                self.stateLock.unlock()
+
+                let replacement = self.makeWebSocketTask(apiKey: key, resourceID: resID, wsURL: wsURL, useBearerAuth: useBearer)
+
+                // Drain any PCM accumulated during the brief retry window right behind `framesToReplay`
+                // BEFORE unlocking `isRetryingSocket`, guaranteeing `0x1` handshake ALWAYS precedes `0x2` audio!
+                var queuedChunks: [Data] = []
+                self.stateLock.lock()
+                guard self.sessionGeneration == generation, self.isActive, !self.hasFailedOver else {
+                    self.isRetryingSocket = false
+                    self.stateLock.unlock()
+                    replacement.cancel(with: .normalClosure, reason: nil)
+                    return
+                }
+                while true {
+                    let packetBytes = (self.sentAudioChunkCount < DictationCoreContract.volcFastStartPacketCount)
+                        ? DictationCoreContract.volcFastStartPacketBytes
+                        : DictationCoreContract.volcSteadyPacketBytes
+                    guard self.pendingPCM16Bytes.count >= packetBytes else { break }
+                    queuedChunks.append(Data(self.pendingPCM16Bytes.prefix(packetBytes)))
+                    self.pendingPCM16Bytes.removeFirst(packetBytes)
+                    self.sentAudioChunkCount += 1
+                }
+                self.webSocketTask = replacement
+                self.isRetryingSocket = false
+                self.stateLock.unlock()
+
                 for f in framesToReplay {
                     replacement.send(.data(f)) { [weak self] err in
                         if let err {
-                            self?.triggerFailover(reason: err.localizedDescription)
+                            self?.handleReplacementSocketSendError(
+                                replacementTask: replacement,
+                                generation: generation,
+                                reason: err.localizedDescription
+                            )
                         }
                     }
                 }
+                for chunk in queuedChunks {
+                    let frame = Self.makeBinaryFrame(
+                        msgType: 0x2,
+                        flags: 0x0,
+                        serialization: 0x0,
+                        compression: 0x1,
+                        payload: Self.gzipCompress(chunk)
+                    )
+                    replacement.send(.data(frame)) { [weak self] err in
+                        if let err {
+                            self?.handleReplacementSocketSendError(
+                                replacementTask: replacement,
+                                generation: generation,
+                                reason: err.localizedDescription
+                            )
+                        }
+                    }
+                }
+                self.listenLoop(for: replacement, generation: generation)
             }
-            listenLoop(for: replacement)
+
+            if retryDelayMs > 0 {
+                sendQueue.asyncAfter(deadline: .now() + .milliseconds(retryDelayMs), execute: performReplacement)
+            } else {
+                sendQueue.async(execute: performReplacement)
+            }
             return
         }
         stateLock.unlock()
-        triggerFailover(reason: reason)
+        triggerFailover(generation: generation, reason: reason)
     }
 
-    private func triggerFailover(reason: String) {
+    private func handleReplacementSocketSendError(
+        replacementTask: URLSessionWebSocketTask,
+        generation: UInt64,
+        reason: String
+    ) {
         stateLock.lock()
-        guard !hasFailedOver else {
+        let stillCurrent = (sessionGeneration == generation && webSocketTask === replacementTask)
+        stateLock.unlock()
+        guard stillCurrent else { return }
+        triggerFailover(generation: generation, reason: reason)
+    }
+
+    private func triggerFailover(generation: UInt64, reason: String) {
+        stateLock.lock()
+        guard sessionGeneration == generation, !hasFailedOver else {
             stateLock.unlock()
             return
         }
         hasFailedOver = true
+        isRetryingSocket = false
+        let timeoutItem = finalTimeoutWorkItem
+        finalTimeoutWorkItem = nil
         let waiting = finalContinuation
         finalContinuation = nil
+        finalizationIntermediateHandler = nil
+        let rx = receivedServerFrameCount
+        let tx = sentAudioChunkCount
+        let wasActive = isActive
         stateLock.unlock()
 
+        ContextInjector.appendInjectionTrace("seedASR failover gen=\(generation) active=\(wasActive) rxFrames=\(rx) txChunks=\(tx) reason=\(Self.sanitizeTraceReason(reason))")
+        timeoutItem?.cancel()
         waiting?.resume(returning: nil)
         DispatchQueue.main.async { [weak self] in
-            self?.onConnectionFallbackNeeded?(reason)
+            guard let self, self.currentSessionGeneration == generation else { return }
+            self.onConnectionFallbackNeeded?(reason)
         }
     }
 
-    private func listenLoop(for task: URLSessionWebSocketTask) {
+    private func listenLoop(for task: URLSessionWebSocketTask, generation: UInt64) {
         task.receive { [weak self] result in
             guard let self else { return }
             self.stateLock.lock()
-            let isCurrent = (self.webSocketTask === task)
+            let isCurrent = (self.sessionGeneration == generation && self.webSocketTask === task)
             self.stateLock.unlock()
             guard isCurrent else { return }
 
             switch result {
             case .failure(let err):
-                self.handleEarlySocketErrorOrFailover(failedTask: task, reason: err.localizedDescription)
+                self.handleEarlySocketErrorOrFailover(
+                    failedTask: task,
+                    generation: generation,
+                    reason: err.localizedDescription
+                )
 
             case .success(let message):
                 if case .data(let raw) = message {
-                    let keepReading = self.handleIncomingBinaryFrame(raw)
+                    let keepReading = self.handleIncomingBinaryFrame(raw, generation: generation)
                     if keepReading {
-                        self.listenLoop(for: task)
+                        self.listenLoop(for: task, generation: generation)
                     }
                 } else {
-                    self.listenLoop(for: task)
+                    self.listenLoop(for: task, generation: generation)
                 }
             }
         }
     }
 
     /// Returns `true` to continue reading subsequent frames, `false` when final packet or error arrived.
-    private func handleIncomingBinaryFrame(_ raw: Data) -> Bool {
+    private func handleIncomingBinaryFrame(_ raw: Data, generation: UInt64) -> Bool {
         guard raw.count >= 8 else { return true }
         let byte1 = raw[1]
         let byte2 = raw[2]
@@ -486,7 +666,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
                     errMsg = str
                 }
             }
-            triggerFailover(reason: errMsg)
+            triggerFailover(generation: generation, reason: errMsg)
             return false
         }
 
@@ -497,12 +677,16 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         let isFinalStreamPacket = (flags == 0x2 || flags == 0x3)
 
         stateLock.lock()
+        guard sessionGeneration == generation else {
+            stateLock.unlock()
+            return false
+        }
         receivedServerFrameCount += 1
         stateLock.unlock()
 
         guard raw.count >= offset + 4 else {
             if isFinalStreamPacket {
-                completeFinalPacketIfNeeded()
+                completeFinalPacketIfNeeded(generation: generation)
                 return false
             }
             return true
@@ -511,7 +695,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         offset += 4
         guard payloadSize > 0, raw.count >= offset else {
             if isFinalStreamPacket {
-                completeFinalPacketIfNeeded()
+                completeFinalPacketIfNeeded(generation: generation)
                 return false
             }
             return true
@@ -533,21 +717,34 @@ public final class VolcSeedASRClient: @unchecked Sendable {
             }
 
             stateLock.lock()
+            guard sessionGeneration == generation else {
+                stateLock.unlock()
+                return false
+            }
             if !trimmed.isEmpty {
                 latestServerText = trimmed
                 isLastUtteranceDefinite = isDefiniteClause
             }
             if isFinalStreamPacket {
                 didReceiveFinalPacket = true
+                let timeoutItem = finalTimeoutWorkItem
+                finalTimeoutWorkItem = nil
                 let waiting = finalContinuation
                 finalContinuation = nil
                 finalizationIntermediateHandler = nil
                 let finalOut = latestServerText
+                let stillRecording = isActive
                 stateLock.unlock()
 
+                timeoutItem?.cancel()
+                if stillRecording && finalOut.isEmpty {
+                    triggerFailover(generation: generation, reason: "Seed-ASR_early_empty_final")
+                    return false
+                }
                 if !trimmed.isEmpty {
                     DispatchQueue.main.async { [weak self] in
-                        self?.onStreamingTranscript?(trimmed, true)
+                        guard let self, self.currentSessionGeneration == generation else { return }
+                        self.onStreamingTranscript?(trimmed, true)
                     }
                 }
                 waiting?.resume(returning: finalOut.isEmpty ? nil : finalOut)
@@ -558,25 +755,39 @@ public final class VolcSeedASRClient: @unchecked Sendable {
 
             if !trimmed.isEmpty {
                 DispatchQueue.main.async { [weak self] in
-                    self?.onStreamingTranscript?(trimmed, isDefiniteClause)
+                    guard let self, self.currentSessionGeneration == generation else { return }
+                    self.onStreamingTranscript?(trimmed, isDefiniteClause)
                     intermediateHandler?(trimmed)
                 }
             }
         } else if isFinalStreamPacket {
-            completeFinalPacketIfNeeded()
+            completeFinalPacketIfNeeded(generation: generation)
             return false
         }
         return true
     }
 
-    private func completeFinalPacketIfNeeded() {
+    private func completeFinalPacketIfNeeded(generation: UInt64) {
         stateLock.lock()
+        guard sessionGeneration == generation else {
+            stateLock.unlock()
+            return
+        }
         didReceiveFinalPacket = true
+        let timeoutItem = finalTimeoutWorkItem
+        finalTimeoutWorkItem = nil
         let waiting = finalContinuation
         finalContinuation = nil
         finalizationIntermediateHandler = nil
         let finalOut = latestServerText
+        let stillRecording = isActive
         stateLock.unlock()
+
+        timeoutItem?.cancel()
+        if stillRecording && finalOut.isEmpty {
+            triggerFailover(generation: generation, reason: "Seed-ASR_early_empty_final_frame")
+            return
+        }
         waiting?.resume(returning: finalOut.isEmpty ? nil : finalOut)
     }
 

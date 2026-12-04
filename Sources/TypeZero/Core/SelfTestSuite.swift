@@ -112,14 +112,22 @@ public enum SelfTestSuite {
             normQ == "今天发财报会不会一样？ 太好了！",
             "Normalizes stray half-width ?/! directly after CJK characters to crisp full-width punctuation"
         )
-        let noBlankLines = PolishEngine.applyPostFormattingRules(
+        var lightCfg = LLMConfig.default
+        lightCfg.formattingStyle = .lightPolish
+        let lightNoBlankLines = PolishEngine.applyPostFormattingRules(
             "第一段说明。\n\n第二段继续。",
+            context: .empty,
+            config: lightCfg
+        )
+        let structuredBlankLines = PolishEngine.applyPostFormattingRules(
+            "第一段说明。\n\n\n第二段继续。",
             context: .empty,
             config: .default
         )
         expect(
-            noBlankLines == "第一段说明。\n第二段继续。",
-            "Collapses unwanted blank empty lines (\\n\\n) to clean single newline"
+            lightNoBlankLines == "第一段说明。\n第二段继续。"
+                && structuredBlankLines == "第一段说明。\n\n第二段继续。",
+            "Deep polish preserves semantic blank lines (\\n\\n) while light polish collapses blank lines to single newline by default"
         )
         let strippedMd = PolishEngine.applyPostFormattingRules(
             "### 核心结论\n这是**重点内容**，请确认。",
@@ -207,13 +215,19 @@ public enum SelfTestSuite {
         )
         expect(
             PolishEngine.canBypassCloudPolish(
-                locallyFixed: "好的，那你动手把这3点改上吧。",
+                locallyFixed: "好的，马上处理。",
                 recalledTerms: [],
                 formattingStyle: .structured,
                 isHighAccuracyLocalASR: true,
                 isPunctuatedCloudASR: true
+            ) && PolishEngine.canBypassCloudPolish(
+                locallyFixed: "好的，那你动手把这3点改上吧。",
+                recalledTerms: [],
+                formattingStyle: .lightPolish,
+                isHighAccuracyLocalASR: true,
+                isPunctuatedCloudASR: true
             ),
-            "Clean <=28-char Seed-ASR sentence bypasses Pass-2 LLM in 0ms"
+            "Clean <=14-char (deep polish) and <=26-char (light polish) Seed-ASR sentences bypass Pass-2 LLM in 0ms"
         )
         expect(
             !PolishEngine.canBypassCloudPolish(
@@ -627,6 +641,23 @@ public enum SelfTestSuite {
                     ),
                     ignoreMediaPause: false
                 )
+                // Case 2b: Non-media helper/IM/system sound apps (Antigravity helper, WeChat chimes, system sound) MUST NOT send kMRPause/kMRPlay (prevents waking Apple Music!)
+                && !SystemAudioDucker.isMediaPausableBundleID("com.google.antigravity.helper")
+                && !SystemAudioDucker.isMediaPausableBundleID("com.tencent.xinWeChat")
+                && !SystemAudioDucker.shouldSendInitialMediaRemotePause(
+                    externalActiveBundleIDs: ["com.google.antigravity.helper", "com.tencent.xinWeChat"],
+                    ignoreMediaPause: false
+                )
+                && SystemAudioDucker.shouldSendInitialMediaRemotePause(
+                    externalActiveBundleIDs: ["com.google.Chrome"],
+                    ignoreMediaPause: false
+                )
+                && SystemAudioDucker.shouldSendInitialMediaRemotePause(
+                    externalActiveBundleIDs: ["com.apple.Music"],
+                    ignoreMediaPause: false
+                )
+                && VolcSeedASRClient.retryDelayMilliseconds(for: "HTTP 429 Too Many Requests") > 0
+                && VolcSeedASRClient.retryDelayMilliseconds(for: "Socket is not connected") == 0
                 // Case 3: Browser only -> MR stops it => resume allowed; MR fails => .giveUpMuteOnly (NEVER .fallbackToMediaKey!)
                 && !SystemAudioDucker.isAllowlistedMediaPlayerBundleID("com.google.Chrome")
                 && !SystemAudioDucker.isAllowlistedMediaPlayerBundleID("com.apple.Safari")
@@ -1472,26 +1503,30 @@ public enum SelfTestSuite {
 
         // Test: Personalized style priority override, blank-line preservation, and AppKit in-place voice session replacement
         let blankStyle = "同一块说同一件事，一旦换话题必须用空行分成不同块"
-        var blankCfg = LLMConfig.default
-        blankCfg.customStylePrompt = blankStyle
-        blankCfg.enablePanguSpacing = true
+        var lightDefaultCfg = LLMConfig.default
+        lightDefaultCfg.formattingStyle = .lightPolish
+        var lightBlankCfg = lightDefaultCfg
+        lightBlankCfg.customStylePrompt = blankStyle
+        lightBlankCfg.enablePanguSpacing = true
         let imCtx = ActiveScreenContext(appName: "Feishu", bundleID: "com.electron.lark", windowTitle: "", selectedText: "", precedingText: "", hasFocusedTextInput: true)
-        let defaultCollapsed = PolishEngine.applyPostFormattingRules("第一块说明。\n\n第二块安排。", context: imCtx, config: .default)
-        let customBlankPreserved = PolishEngine.applyPostFormattingRules("第一块说明。\n\n\n  \n第二块安排。", context: imCtx, config: blankCfg)
-        let blankSysPrompt = PolishEngine.composeDictateSystemPrompt(formattingStyle: .structured, userStyle: blankStyle)
+        let structuredDefaultPreserved = PolishEngine.applyPostFormattingRules("第一块说明。\n\n第二块安排。", context: imCtx, config: .default)
+        let lightDefaultCollapsed = PolishEngine.applyPostFormattingRules("第一块说明。\n\n第二块安排。", context: imCtx, config: lightDefaultCfg)
+        let lightCustomBlankPreserved = PolishEngine.applyPostFormattingRules("第一块说明。\n\n\n  \n第二块安排。", context: imCtx, config: lightBlankCfg)
+        let blankSysPrompt = PolishEngine.composeDictateSystemPrompt(formattingStyle: .lightPolish, userStyle: blankStyle)
         let customUserMsg = PolishEngine.buildDictateUserContent(scene: "即时聊天", recentContext: "无", precedingText: "无", lexicon: "无", userStyle: blankStyle, rawSpeech: "测试")
         let blankPolicyOK = PolishEngine.userStyleAllowsBlankLines(blankStyle)
             && PolishEngine.userStyleAllowsBlankLines("Keep a blank line between blocks")
             && !PolishEngine.userStyleAllowsBlankLines("说话直接干练")
-            && defaultCollapsed == "第一块说明。\n第二块安排。"
-            && customBlankPreserved == "第一块说明。\n\n第二块安排。"
+            && structuredDefaultPreserved == "第一块说明。\n\n第二块安排。"
+            && lightDefaultCollapsed == "第一块说明。\n第二块安排。"
+            && lightCustomBlankPreserved == "第一块说明。\n\n第二块安排。"
             && blankSysPrompt.contains("【最高优先级覆盖指令】")
             && blankSysPrompt.contains("必须严格按语义分块输出双换行")
             && blankSysPrompt.hasSuffix("</user_style>")
             && customUserMsg.contains("与默认排版冲突时以个人风格为准")
         expect(
             blankPolicyOK,
-            "Personalized blank-line rules override default newline collapsing and inject highest-priority directive into static tail prompt"
+            "Deep polish preserves blank-line blocks by default while light polish collapses unless overridden by personalized blank-line style"
         )
 
         let voiceReplacePassed: Bool = MainActor.assumeIsolated {
@@ -1909,6 +1944,108 @@ public enum SelfTestSuite {
                 && decodedNewTrans?.rawTranscript == "让我看看能不能唱"
                 && decodedLegacyRec?.correctedSource == nil,
             "DictationRecord persists translation correctedSource while remaining 100% backward-compatible with legacy history.json"
+        )
+
+        // 45. Auto-Updater Detached Swap Script (No ~/.Trash TCC Failure) & Stale Staging Cleanup
+        let updaterScript = AppUpdater.buildSwapAndRelaunchScript(
+            stagedAppPath: "/tmp/TypeZero-Update-1234/TypeZero.app",
+            targetAppPath: "/Applications/TypeZero.app",
+            parentPID: 4242,
+            logPath: "/tmp/updater.log"
+        )
+        let tempCleanupRoot = FileManager.default.temporaryDirectory.appendingPathComponent("tz-cleanup-test-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempCleanupRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempCleanupRoot) }
+        let expiredStage = tempCleanupRoot.appendingPathComponent("TypeZero-Update-old", isDirectory: true)
+        let freshStage = tempCleanupRoot.appendingPathComponent("TypeZero-Update-fresh", isDirectory: true)
+        try? FileManager.default.createDirectory(at: expiredStage, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: freshStage, withIntermediateDirectories: true)
+        let twoDaysAgo = Date().addingTimeInterval(-48 * 3600)
+        try? FileManager.default.setAttributes([.modificationDate: twoDaysAgo], ofItemAtPath: expiredStage.path)
+        AppUpdater.cleanupStaleUpdateStagingDirectories(in: tempCleanupRoot, maxAgeSeconds: 24 * 3600)
+        expect(
+            !updaterScript.contains("$HOME/.Trash")
+                && updaterScript.contains("TypeZero-old.app")
+                && updaterScript.contains("/usr/bin/open -n")
+                && updaterScript.contains("com.apple.quarantine")
+                && !FileManager.default.fileExists(atPath: expiredStage.path)
+                && FileManager.default.fileExists(atPath: freshStage.path),
+            "Auto-updater swap script avoids ~/.Trash TCC failures, relaunches with retry, and cleans expired staging folders"
+        )
+
+        // 46. OpenAI ASR Deprecation Migration & Realtime WebSocket Protocol Contract
+        let legacy4oJSON = #"{"asrProvider":"openAIWhisper","openAIASRBaseURL":"https://api.openai.com/v1","openAIASRModel":"gpt-4o-mini-transcribe"}"#
+        let decodedLegacy4o = try? JSONDecoder().decode(LLMConfig.self, from: Data(legacy4oJSON.utf8))
+        let customRelayJSON = #"{"asrProvider":"openAIWhisper","openAIASRBaseURL":"https://relay.example.com/v1","openAIASRModel":"gpt-4o-transcribe"}"#
+        let decodedCustomRelay = try? JSONDecoder().decode(LLMConfig.self, from: Data(customRelayJSON.utf8))
+        let rtURL = OpenAIRealtimeASRClient.normalizeRealtimeEndpoint("https://api.openai.com/v1")
+        let rtPayload = OpenAIRealtimeASRClient.buildSessionUpdatePayload(
+            model: "gpt-live-transcribe",
+            languageISO: "zh",
+            keywords: OpenAIRealtimeASRClient.sanitizeKeywords(["TypeZero", "OpenAI!", "CoHear"])
+        )
+        let rtSession = rtPayload["session"] as? [String: Any]
+        let rtAudio = rtSession?["audio"] as? [String: Any]
+        let rtInput = rtAudio?["input"] as? [String: Any]
+        let rtFormat = rtInput?["format"] as? [String: Any]
+        let rtTrans = rtInput?["transcription"] as? [String: Any]
+        expect(
+            LLMConfig.default.openAIASRModel == "gpt-transcribe"
+                && decodedLegacy4o?.openAIASRModel == "gpt-transcribe"
+                && decodedCustomRelay?.openAIASRModel == "gpt-4o-transcribe"
+                && OpenAITranscriptionClient.isRealtimeStreamingModel("gpt-live-transcribe")
+                && OpenAITranscriptionClient.isRealtimeStreamingModel("gpt-realtime-whisper")
+                && !OpenAITranscriptionClient.isRealtimeStreamingModel("gpt-transcribe")
+                && rtURL == "wss://api.openai.com/v1/realtime?intent=transcription"
+                && !rtURL.contains("model=")
+                && (rtFormat?["rate"] as? Int) == 24_000
+                && (rtTrans?["model"] as? String) == "gpt-live-transcribe"
+                && (rtTrans?["languages"] as? [String]) == ["zh"]
+                && rtTrans?["language"] == nil
+                && (rtTrans?["keywords"] as? [String]) == ["TypeZero", "OpenAI", "CoHear"],
+            "OpenAI ASR auto-migrates retiring 4o models to gpt-transcribe and encodes compliant Realtime WS gpt-live-transcribe sessions"
+        )
+
+        // 47. Typeless-Grade Deep Polish Default Rules, Expanded Filler Guard & Low Temperature
+        let defaultStructuredSys = PolishEngine.composeDictateSystemPrompt(formattingStyle: .structured, userStyle: "")
+        let dsPayload = PolishEngine.buildOpenAICompatiblePayload(
+            endpoint: "https://api.deepseek.com/v1/chat/completions",
+            model: "deepseek-flash",
+            systemPrompt: defaultStructuredSys,
+            userContent: "<raw_speech>测试</raw_speech>",
+            maxTokens: 200,
+            stream: true
+        )
+        let bypassUltraShort = PolishEngine.canBypassCloudPolish(
+            locallyFixed: "好的收到",
+            recalledTerms: [],
+            formattingStyle: .structured,
+            isHighAccuracyLocalASR: true,
+            isPunctuatedCloudASR: true
+        )
+        let bypassFillerShort = PolishEngine.canBypassCloudPolish(
+            locallyFixed: "然后这块先放着嘛",
+            recalledTerms: [],
+            formattingStyle: .structured,
+            isHighAccuracyLocalASR: true,
+            isPunctuatedCloudASR: true
+        )
+        let bypassMediumSentence = PolishEngine.canBypassCloudPolish(
+            locallyFixed: "今天下午我们把接口和前端全部联调完毕",
+            recalledTerms: [],
+            formattingStyle: .structured,
+            isHighAccuracyLocalASR: true,
+            isPunctuatedCloudASR: true
+        )
+        expect(
+            defaultStructuredSys.contains("同一块说同一件事，不同事必须分开")
+                && defaultStructuredSys.contains("信息零删减，表达要收紧")
+                && defaultStructuredSys.contains("改口以后面为准")
+                && (dsPayload["temperature"] as? Double) == 0.15
+                && bypassUltraShort
+                && !bypassFillerShort
+                && !bypassMediumSentence,
+            "Deep polish defaults enforce semantic blank-line blocks, strict filler removal, tightened bypass guard, and deterministic 0.15 temperature"
         )
 
         print("==> Summary: \(passed) passed, \(failed) failed.")

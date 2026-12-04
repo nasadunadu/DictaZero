@@ -485,7 +485,7 @@ public enum FormattingStyle: String, CaseIterable, Codable, Identifiable, Sendab
 
     public var displayName: String {
         switch self {
-        case .structured: return "结构化精炼（去语病 · 自动分段/1.2.3.列点）"
+        case .structured: return "深度整理（强去口语 · 空行分块 · 结构化列点）"
         case .lightPolish: return "轻度纠错（仅删嗯啊 · 保留原句式）"
         case .verbatimLocal: return "纯本地直出（零云端 · 原声秒出）"
         }
@@ -677,7 +677,7 @@ public struct LLMConfig: Codable, Equatable {
         formattingStyle: FormattingStyle = .structured,
         asrProvider: ASRProviderOption? = nil,
         openAIASRBaseURL: String = "https://api.openai.com/v1",
-        openAIASRModel: String = "gpt-4o-mini-transcribe",
+        openAIASRModel: String = OpenAITranscriptionClient.defaultFileModel,
         enableVolcSeedASR: Bool = true,
         enableLiveInlineTyping: Bool = true,
         enableFastBypassForShortPhrases: Bool = true,
@@ -792,9 +792,11 @@ public struct LLMConfig: Codable, Equatable {
         let decodedOpenAIASRURL = (try? c.decode(String.self, forKey: .openAIASRBaseURL)) ?? "https://api.openai.com/v1"
         self.openAIASRBaseURL = decodedOpenAIASRURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? "https://api.openai.com/v1" : decodedOpenAIASRURL
-        let decodedOpenAIASRModel = (try? c.decode(String.self, forKey: .openAIASRModel)) ?? "gpt-4o-mini-transcribe"
-        self.openAIASRModel = decodedOpenAIASRModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? "gpt-4o-mini-transcribe" : decodedOpenAIASRModel
+        let decodedOpenAIASRModel = (try? c.decode(String.self, forKey: .openAIASRModel)) ?? OpenAITranscriptionClient.defaultFileModel
+        self.openAIASRModel = OpenAITranscriptionClient.migrateDeprecatedOpenAIModel(
+            decodedOpenAIASRModel,
+            baseURL: self.openAIASRBaseURL
+        )
         self.enableVolcSeedASR = (resolvedASR == .volcSeedASR)
         self.enableLiveInlineTyping = (try? c.decode(Bool.self, forKey: .enableLiveInlineTyping)) ?? true
         self.enableFastBypassForShortPhrases = (try? c.decode(Bool.self, forKey: .enableFastBypassForShortPhrases)) ?? true

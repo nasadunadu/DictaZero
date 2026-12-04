@@ -546,7 +546,9 @@ struct StyleView: View {
                     .foregroundStyle(TZTheme.inkSecondary)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    builtInSheetRow("去除口癖与改口", detail: "自动清理“嗯、啊、那个”，改口时只保留最终意图")
+                    builtInSheetRow("强去口语与改口", detail: "彻底清理“呃、嗯、那个、就是说、其实、这块”等冗余词，改口以后面为准")
+                    TZHairline()
+                    builtInSheetRow("同块同主题·空行分块", detail: "深度整理默认按主题/阶段自动空行分块，复杂口述自动拆成总起 + 编号小标题与分条")
                     TZHairline()
                     builtInSheetRow("联动个人词库", detail: "自动结合词库中的人名、项目名与术语直接纠正同音词")
                     TZHairline()

@@ -353,6 +353,10 @@ public final class AppState: ObservableObject {
 
         availableInputDevices = micDeviceManager.devices
         isMicTesting = micDeviceManager.isTestingMic
+
+        DispatchQueue.global(qos: .utility).async {
+            AppUpdater.cleanupStaleUpdateStagingDirectories()
+        }
         micTestLevel = micDeviceManager.testLevel
         micDeviceManager.$devices
             .sink { [weak self] devs in
@@ -536,8 +540,14 @@ public final class AppState: ObservableObject {
             }
             if willAutoRelaunch {
                 statusBanner = "✨ 正在重启并切换至 TypeZero \(manifest.tag)…"
-                try? await Task.sleep(nanoseconds: 350_000_000)
+                UserDefaults.standard.synchronize()
+                try? await Task.sleep(nanoseconds: 250_000_000)
                 NSApplication.shared.terminate(nil)
+                // Failsafe: SwiftUI MenuBarExtra / active windows can occasionally defer NSApplication.terminate;
+                // force exit after 0.85s so the detached updater helper always completes bundle swap & relaunch.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
+                    exit(0)
+                }
             } else {
                 isInstallingUpdate = false
                 statusBanner = "📦 已打开 TypeZero \(manifest.tag) 安装镜像，拖入 Applications 覆盖即可完成更新"
@@ -1350,17 +1360,18 @@ public final class AppState: ObservableObject {
             if llmConfig.openAIASRBaseURL.isEmpty {
                 llmConfig.openAIASRBaseURL = "https://api.openai.com/v1"
             }
-            llmConfig.openAIASRModel = llmConfig.openAIASRModel.trimmingCharacters(in: .whitespacesAndNewlines)
-            if llmConfig.openAIASRModel.isEmpty {
-                llmConfig.openAIASRModel = isGroqASRSelected ? "whisper-large-v3-turbo" : "gpt-4o-mini-transcribe"
-            }
+            llmConfig.openAIASRModel = OpenAITranscriptionClient.migrateDeprecatedOpenAIModel(
+                llmConfig.openAIASRModel,
+                baseURL: llmConfig.openAIASRBaseURL
+            )
             let typedOverride = openAIASRKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
             if !typedOverride.isEmpty {
                 KeychainHelper.saveOpenAIASRAPIKey(typedOverride)
                 openAIASRKeyInput = KeychainHelper.loadOpenAIASROverrideKey()
             }
             syncASREngineConfig()
-            let label = isGroqASRSelected ? "Groq Whisper" : "OpenAI 语音大模型"
+            let isRealtime = OpenAITranscriptionClient.isRealtimeStreamingModel(llmConfig.openAIASRModel)
+            let label = isGroqASRSelected ? "Groq Whisper" : (isRealtime ? "OpenAI 实时语音" : "OpenAI 语音大模型")
             guard hasEffectiveOpenAIASRKey else {
                 let err = isGroqASRSelected
                     ? "❌ 无法生效：缺少 Groq API Key，请先填入有效密钥（当前配置未生效）"
@@ -1371,17 +1382,28 @@ public final class AppState: ObservableObject {
             }
             let effectiveKey = effectiveOpenAIASRKey
             do {
-                let rttMs = try await OpenAITranscriptionClient.probeLatency(
-                    baseURL: llmConfig.openAIASRBaseURL,
-                    model: llmConfig.openAIASRModel,
-                    apiKey: effectiveKey
-                )
+                let rttMs: Int
+                if isRealtime {
+                    rttMs = try await OpenAIRealtimeASRClient.probeLatency(
+                        baseURL: llmConfig.openAIASRBaseURL,
+                        model: llmConfig.openAIASRModel,
+                        apiKey: effectiveKey
+                    )
+                } else {
+                    rttMs = try await OpenAITranscriptionClient.probeLatency(
+                        baseURL: llmConfig.openAIASRBaseURL,
+                        model: llmConfig.openAIASRModel,
+                        apiKey: effectiveKey
+                    )
+                }
                 llmConfig.selectASRProvider(.openAIWhisper)
                 syncASREngineConfig()
                 speechAuthorized = StreamingASREngine.isSpeechAuthorized
-                let hotCount = min(40, lexiconStore.entries.count)
+                let hotCount = min(isRealtime ? 25 : 40, lexiconStore.entries.count)
                 let keyMode = isOpenAIASRReusingLLMKey ? "自动复用 OpenAI Key" : "独立密钥"
-                lastOpenAIASRProbeSummary = "⚡ 校验通过并已生效（\(llmConfig.openAIASRModel)）：音频上传+转写 \(rttMs)ms · \(keyMode) · 将注入 Top-\(hotCount) 词库提示"
+                lastOpenAIASRProbeSummary = isRealtime
+                    ? "⚡ Realtime 流式校验通过（\(llmConfig.openAIASRModel)）：握手 \(rttMs)ms · \(keyMode) · 支持边说边出字（热词 Top-\(hotCount)）"
+                    : "⚡ 校验通过并已生效（\(llmConfig.openAIASRModel)）：音频上传+转写 \(rttMs)ms · \(keyMode) · 将注入 Top-\(hotCount) 词库提示"
                 statusBanner = "✅ \(label) 校验通过，已切换为当前唯一生效引擎"
                 return true
             } catch {
@@ -1708,10 +1730,10 @@ public final class AppState: ObservableObject {
         if llmConfig.openAIASRBaseURL.isEmpty {
             llmConfig.openAIASRBaseURL = "https://api.openai.com/v1"
         }
-        llmConfig.openAIASRModel = llmConfig.openAIASRModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        if llmConfig.openAIASRModel.isEmpty {
-            llmConfig.openAIASRModel = isGroqASRSelected ? "whisper-large-v3-turbo" : "gpt-4o-mini-transcribe"
-        }
+        llmConfig.openAIASRModel = OpenAITranscriptionClient.migrateDeprecatedOpenAIModel(
+            llmConfig.openAIASRModel,
+            baseURL: llmConfig.openAIASRBaseURL
+        )
         KeychainHelper.saveOpenAIASRAPIKey(openAIASRKeyInput)
         openAIASRKeyInput = KeychainHelper.loadOpenAIASROverrideKey()
         syncASREngineConfig()
@@ -1735,8 +1757,11 @@ public final class AppState: ObservableObject {
     public func runOpenAIASRProbe() async {
         guard !isProbingOpenAIASR else { return }
         isProbingOpenAIASR = true
-        let label = isGroqASRSelected ? "Groq Whisper" : "OpenAI 语音"
-        lastOpenAIASRProbeSummary = "正在向 \(llmConfig.openAIASRModel) 发送 0.35s 音频实测端到端延迟…"
+        let isRealtime = OpenAITranscriptionClient.isRealtimeStreamingModel(llmConfig.openAIASRModel)
+        let label = isGroqASRSelected ? "Groq Whisper" : (isRealtime ? "OpenAI 实时语音" : "OpenAI 语音")
+        lastOpenAIASRProbeSummary = isRealtime
+            ? "正在与 \(llmConfig.openAIASRModel) 建立 Realtime WebSocket 握手测速…"
+            : "正在向 \(llmConfig.openAIASRModel) 发送 0.35s 音频实测端到端延迟…"
         defer { isProbingOpenAIASR = false }
 
         KeychainHelper.saveOpenAIASRAPIKey(openAIASRKeyInput)
@@ -1745,14 +1770,25 @@ public final class AppState: ObservableObject {
         let effectiveKey = effectiveOpenAIASRKey
 
         do {
-            let rttMs = try await OpenAITranscriptionClient.probeLatency(
-                baseURL: llmConfig.openAIASRBaseURL,
-                model: llmConfig.openAIASRModel,
-                apiKey: effectiveKey
-            )
-            let hotCount = min(40, lexiconStore.entries.count)
+            let rttMs: Int
+            if isRealtime {
+                rttMs = try await OpenAIRealtimeASRClient.probeLatency(
+                    baseURL: llmConfig.openAIASRBaseURL,
+                    model: llmConfig.openAIASRModel,
+                    apiKey: effectiveKey
+                )
+            } else {
+                rttMs = try await OpenAITranscriptionClient.probeLatency(
+                    baseURL: llmConfig.openAIASRBaseURL,
+                    model: llmConfig.openAIASRModel,
+                    apiKey: effectiveKey
+                )
+            }
+            let hotCount = min(isRealtime ? 25 : 40, lexiconStore.entries.count)
             let keyMode = isOpenAIASRReusingLLMKey ? "自动复用 OpenAI Key" : "独立密钥"
-            lastOpenAIASRProbeSummary = "⚡ 实测通过（\(llmConfig.openAIASRModel)）：音频上传+转写 \(rttMs)ms · \(keyMode) · 将注入 Top-\(hotCount) 词库提示"
+            lastOpenAIASRProbeSummary = isRealtime
+                ? "⚡ 实测通过（\(llmConfig.openAIASRModel)）：Realtime 握手 \(rttMs)ms · \(keyMode) · 支持边说边出字（热词 Top-\(hotCount)）"
+                : "⚡ 实测通过（\(llmConfig.openAIASRModel)）：音频上传+转写 \(rttMs)ms · \(keyMode) · 将注入 Top-\(hotCount) 词库提示"
             statusBanner = "⚡ \(label) 连通成功：实测 \(rttMs)ms"
         } catch {
             lastOpenAIASRProbeSummary = "❌ \(label) 连通未通过：\(error.localizedDescription)"
