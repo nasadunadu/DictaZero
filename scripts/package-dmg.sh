@@ -26,7 +26,7 @@ fi
 
 echo "==> 1. Building & signing ${APP_NAME}.app v${VERSION}..."
 BUILD_DIR="$BUILD_DIR" "$ROOT_DIR/scripts/build-app.sh"
-"$BUILD_DIR/${APP_NAME}.app/Contents/MacOS/${APP_NAME}" --self-test
+"$ROOT_DIR/scripts/verify-app-bundle.sh" "$BUILD_DIR/${APP_NAME}.app"
 
 mkdir -p "$DIST_DIR"
 STAGE_DIR="$(mktemp -d -t typezero_dmg_stage)"
@@ -79,4 +79,21 @@ else
     exit 1
 fi
 
+STAPLED_SHA="$(shasum -a 256 "$DMG_PATH" | awk '{print $1}')"
+mkdir -p "$ROOT_DIR/site/downloads"
+echo "${STAPLED_SHA}  $(basename "$DMG_PATH")" > "$ROOT_DIR/site/downloads/$(basename "$DMG_PATH").sha256"
+if [ "${ALLOW_UNNOTARIZED:-0}" != "1" ] && [ -f "$ROOT_DIR/Casks/typezero.rb" ]; then
+    python3 - "$ROOT_DIR/Casks/typezero.rb" "$VERSION" "$STAPLED_SHA" <<'PY'
+import pathlib, re, sys
+p = pathlib.Path(sys.argv[1])
+ver, sha = sys.argv[2], sys.argv[3]
+t = p.read_text(encoding="utf-8")
+t = re.sub(r'(version\s+")[^"]+(")', rf'\g<1>{ver}\2', t)
+t = re.sub(r'(sha256\s+")[a-f0-9]{64}(")', rf'\g<1>{sha}\2', t)
+p.write_text(t, encoding="utf-8")
+PY
+    echo "==> 6. Auto-synced stapled SHA-256 ($STAPLED_SHA) into Casks/typezero.rb & site/downloads/"
+fi
+
+"$ROOT_DIR/scripts/verify-app-bundle.sh" "$BUILD_DIR/${APP_NAME}.app" --dmg "$DMG_PATH"
 ls -lh "$DMG_PATH"

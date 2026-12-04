@@ -16,7 +16,7 @@ excluded:
   - build.noindex
   - Vendor
   - Sources/CSherpaOnnx
-  - Sources/TypeZero/Core/SelfTestSuite.swift
+  - Tests/TypeZeroTests/LegacyCoreParitySuite.swift
 
 force_unwrapping:
   severity: error

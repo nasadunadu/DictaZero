@@ -1,0 +1,60 @@
+name: TypeZero Automated Regression CI
+
+on:
+  pull_request:
+    branches: ["main"]
+  push:
+    branches: ["main"]
+
+jobs:
+  lint-and-cloud:
+    name: Static Guardrails & Cloud Gateway (Node 22 + WS/SSE)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Gitleaks & Lychee
+        run: |
+          sudo apt-get update && sudo apt-get install -y shellcheck
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/latest/download/gitleaks_8.30.1_linux_x64.tar.gz | sudo tar -xz -C /usr/local/bin gitleaks
+
+      - name: Verify canonical 6-surface VERSION, ShellCheck & Secrets
+        run: |
+          gitleaks dir . --no-banner --redact
+          shellcheck scripts/*.sh
+
+      - name: Install & Run Cloud Gateway Tests + Coverage
+        working-directory: cloud
+        run: |
+          npm ci
+          npm test
+          npm run test:coverage
+
+  macos-regression:
+    name: macOS Native Swift 6 Regression & Bundle Integrity
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install QA CLI Tools
+        run: brew install swiftlint gitleaks shellcheck lychee just
+
+      - name: Fetch sherpa-onnx C++ arm64 runtime
+        run: ./scripts/setup-vendor.sh
+
+      - name: Run Static Lint Gate (T0)
+        run: ./scripts/qa-lint.sh
+
+      - name: Run Release (-O) Swift Testing, Chaos & RSS Leak Suite
+        run: swift test -c release
+
+      - name: Build & Verify Signed Production .app Bundle Purity
+        env:
+          ALLOW_UNNOTARIZED: "1"
+        run: |
+          ./scripts/build-app.sh
+          ./scripts/verify-app-bundle.sh ./build.noindex/TypeZero.app

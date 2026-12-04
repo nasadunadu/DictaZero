@@ -61,24 +61,52 @@ public enum AppUpdater {
         return compiledVersion
     }
 
-    /// Semantic version comparator: returns `true` iff `remote` is strictly newer than `current` (e.g. "0.5.6" > "0.5.5").
+    /// SemVer 2.0.0 §11 compliant comparator:
+    /// - Compares numeric core parts first (`0.6.10 > 0.6.9`);
+    /// - Rejects empty or non-numeric garbage strings safely (`false`);
+    /// - Honours pre-release precedence (`0.6.18 > 0.6.18-beta.1`, `0.6.18-beta.2 > 0.6.18-beta.1`).
     public static func isNewerVersion(_ remote: String, than current: String) -> Bool {
-        func parseParts(_ v: String) -> [Int] {
-            let cleaned = v.trimmingCharacters(in: .whitespacesAndNewlines)
-                .trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
-            let core = cleaned.split(separator: "-", maxSplits: 1).first.map(String.init) ?? cleaned
-            return core.split(separator: ".").map { Int($0) ?? 0 }
+        struct ParsedSemVer {
+            let numbers: [Int]
+            let preRelease: [String]
         }
-        let r = parseParts(remote)
-        let c = parseParts(current)
-        let count = max(r.count, c.count)
-        guard count > 0 else { return false }
-        for i in 0..<count {
-            let rv = i < r.count ? r[i] : 0
-            let cv = i < c.count ? c[i] : 0
-            if rv != cv {
-                return rv > cv
+        func parse(_ raw: String) -> ParsedSemVer? {
+            let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+            let withoutBuild = cleaned.split(separator: "+", maxSplits: 1).first.map(String.init) ?? cleaned
+            guard !withoutBuild.isEmpty else { return nil }
+            let dashParts = withoutBuild.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            let coreTokens = dashParts[0].split(separator: ".", omittingEmptySubsequences: false)
+            guard !coreTokens.isEmpty else { return nil }
+            var nums: [Int] = []
+            for tok in coreTokens {
+                guard let n = Int(tok), n >= 0 else { return nil }
+                nums.append(n)
             }
+            let pre = dashParts.count > 1 && !dashParts[1].isEmpty
+                ? dashParts[1].split(separator: ".").map(String.init)
+                : []
+            return ParsedSemVer(numbers: nums, preRelease: pre)
+        }
+        guard let r = parse(remote), let c = parse(current) else { return false }
+        let count = max(r.numbers.count, c.numbers.count)
+        for i in 0..<count {
+            let rv = i < r.numbers.count ? r.numbers[i] : 0
+            let cv = i < c.numbers.count ? c.numbers[i] : 0
+            if rv != cv { return rv > cv }
+        }
+        // Equal numeric core: stable release (empty preRelease) > pre-release (`0.6.18 > 0.6.18-beta.1`)
+        if r.preRelease.isEmpty && c.preRelease.isEmpty { return false }
+        if r.preRelease.isEmpty { return true }
+        if c.preRelease.isEmpty { return false }
+        let preCount = max(r.preRelease.count, c.preRelease.count)
+        for i in 0..<preCount {
+            if i >= r.preRelease.count { return false }
+            if i >= c.preRelease.count { return true }
+            let rp = r.preRelease[i], cp = c.preRelease[i]
+            if rp == cp { continue }
+            if let rn = Int(rp), let cn = Int(cp) { return rn > cn }
+            return rp > cp
         }
         return false
     }
@@ -107,6 +135,7 @@ public enum AppUpdater {
     /// (moving old `.app` into `~/.Trash`), and relaunches the updated app automatically!
     public static func downloadAndInstallMacOSUpdate(
         manifest: AppVersionManifest,
+        urlSession: URLSession? = nil,
         onProgress: @escaping @Sendable (Double, String) -> Void
     ) async throws -> Bool {
         guard let macAsset = manifest.macos else {
@@ -136,6 +165,7 @@ public enum AppUpdater {
                     from: remoteURL,
                     to: dmgURL,
                     expectedSize: macAsset.sizeBytes ?? 0,
+                    urlSession: urlSession ?? session,
                     onProgress: onProgress
                 )
                 downloaded = true
@@ -377,11 +407,12 @@ public enum AppUpdater {
         from remoteURL: URL,
         to destination: URL,
         expectedSize: Int64,
+        urlSession: URLSession = session,
         onProgress: @escaping @Sendable (Double, String) -> Void
     ) async throws {
         var req = URLRequest(url: remoteURL)
         req.timeoutInterval = 30
-        let (bytes, resp) = try await session.bytes(for: req)
+        let (bytes, resp) = try await urlSession.bytes(for: req)
         guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
             throw AppUpdaterError.downloadFailed("HTTP \(code)")

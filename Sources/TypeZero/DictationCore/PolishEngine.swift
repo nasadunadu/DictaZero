@@ -6,10 +6,12 @@ public final class PolishEngine {
     /// Zero-proxy direct session bypassing system VPN/proxy for domestic mainland & local endpoints
     /// (DeepSeek, Volcengine Ark, DashScope, SiliconFlow, Ollama, etc.) -> shaves 150–350ms RTT!
     private let directSession: URLSession
+    private let customTransportSession: URLSession?
 
     private static let cloudRelayCircuitDefaultsKey = "tz_cloud_llm_circuit_open_until"
 
-    public init() {
+    public init(customTransportSession: URLSession? = nil) {
+        self.customTransportSession = customTransportSession
         let proxyConfig = URLSessionConfiguration.default
         proxyConfig.timeoutIntervalForRequest = 10.0
         proxyConfig.timeoutIntervalForResource = 15.0
@@ -54,7 +56,8 @@ public final class PolishEngine {
     }
 
     private func transportSession(for baseURL: String) -> URLSession {
-        Self.shouldUseDirectConnection(for: baseURL) ? directSession : session
+        if let customTransportSession { return customTransportSession }
+        return Self.shouldUseDirectConnection(for: baseURL) ? directSession : session
     }
 
     private let cacheWarmLock = NSLock()

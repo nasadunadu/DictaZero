@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# Unified 4-Tier Path-Aware Automated Regression Orchestrator (Reusable across projects)
+# Usage:
+#   ./scripts/qa.sh [--auto] [--min-tier t0|t1|t2]
+#   ./scripts/qa.sh --tier <t0|t1|t2|t3> [--online-probe]
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT_DIR"
+
+MODE="auto"
+TIER="t1"
+MIN_TIER="t0"
+ONLINE_PROBE=0
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --auto) MODE="auto"; shift ;;
+        --tier) MODE="explicit"; TIER="${2:-t1}"; shift 2 ;;
+        --min-tier) MIN_TIER="${2:-t1}"; shift 2 ;;
+        --online-probe) ONLINE_PROBE=1; shift ;;
+        *) echo "Unknown argument: $1" >&2; exit 1 ;;
+    esac
+done
+
+tier_rank() {
+    case "$1" in
+        t0) echo 0 ;;
+        t1) echo 1 ;;
+        t2) echo 2 ;;
+        t3) echo 3 ;;
+        *)  echo 1 ;;
+    esac
+}
+
+rank_to_tier() {
+    case "$1" in
+        0) echo "t0" ;;
+        1) echo "t1" ;;
+        2) echo "t2" ;;
+        *) echo "t3" ;;
+    esac
+}
+
+collect_changed_paths() {
+    local dirty_paths branch_paths cur_branch
+    dirty_paths="$(git status --porcelain 2>/dev/null | awk '{print $NF}' || true)"
+    cur_branch="$(git branch --show-current 2>/dev/null || echo "")"
+    if [ -n "$cur_branch" ] && [ "$cur_branch" != "main" ] && git show-ref --verify --quiet refs/heads/main; then
+        branch_paths="$(git diff --name-only main...HEAD 2>/dev/null || true)"
+    else
+        # On main trunk (e.g. post-merge verification): inspect first-parent diff of latest merge/commit
+        branch_paths="$(git diff --name-only HEAD~1..HEAD 2>/dev/null || true)"
+    fi
+    printf "%s\n%s\n" "$dirty_paths" "$branch_paths" | sed '/^$/d' | sort -u
+}
+
+CHANGED_PATHS="$(collect_changed_paths)"
+REASON="explicit --tier $TIER"
+
+if [ "$MODE" = "auto" ]; then
+    detected_rank=0
+    REASON="docs/site static-only diff"
+    if [ -z "$CHANGED_PATHS" ]; then
+        detected_rank=1
+        REASON="clean tree default baseline"
+    elif grep -Eq '^(Sources/TypeZero/(DictationCore|Audio|System)/|Sources/CSherpaOnnx/|Sources/TypeZero/Core/(AppState|AppUpdater|CloudAuthClient)\.swift$|Package\.swift$|cloud/(server|db)\.js$)' <<< "$CHANGED_PATHS"; then
+        detected_rank=2
+        REASON="core audio/dictation/system/updater/cloud-gateway paths touched"
+    elif grep -Eq '^(Sources/|Tests/|Resources/|scripts/|cloud/)' <<< "$CHANGED_PATHS"; then
+        detected_rank=1
+        REASON="standard UI/Pet/Lexicon/script/test paths touched"
+    fi
+
+    min_rank="$(tier_rank "$MIN_TIER")"
+    if [ "$detected_rank" -lt "$min_rank" ]; then
+        detected_rank="$min_rank"
+        REASON="${REASON} (enforced --min-tier ${MIN_TIER})"
+    fi
+    TIER="$(rank_to_tier "$detected_rank")"
+fi
+
+START_EPOCH="$(python3 -c 'import time; print(int(time.time()*1000))')"
+echo "=================================================================="
+echo "  TypeZero Automated Regression Harness · Tier: $(echo "$TIER" | tr '[:lower:]' '[:upper:]')"
+echo "  Trigger Reason: $REASON"
+echo "=================================================================="
+
+# ---------------- T0: Static AST, Secrets, Links & Version SSOT ----------------
+"$ROOT_DIR/scripts/qa-lint.sh"
+
+CLOUD_TOUCHED=0
+if [ -z "$CHANGED_PATHS" ] || grep -q '^cloud/' <<< "$CHANGED_PATHS"; then
+    CLOUD_TOUCHED=1
+fi
+
+if [ "$TIER" = "t0" ]; then
+    if [ "$CLOUD_TOUCHED" -eq 1 ]; then
+        echo "==> [T0-Cloud] Running Cloud Gateway test suite..."
+        (cd "$ROOT_DIR/cloud" && npm test)
+    fi
+fi
+
+# ---------------- T1: Fast Hermetic Swift Testing + Snapshot + Cloud ----------------
+if [ "$TIER" = "t1" ]; then
+    echo "==> [T1-Swift] Running hermetic Swift Testing + Golden Corpus + Visual Snapshots..."
+    swift test --filter "GoldenCorpusTests|storageEmojiAndSemVerBoundaries|LegacyCoreParityTests/runAllHistoricalInvariants|VisualSnapshotTests"
+    if [ "$CLOUD_TOUCHED" -eq 1 ]; then
+        echo "==> [T1-Cloud] Running Cloud Gateway REST + WS test suite..."
+        (cd "$ROOT_DIR/cloud" && npm test)
+    fi
+fi
+
+# ---------------- T2 & T3: Release -O Compiler, Coordinator Races, 200x Chaos, RSS, Cloud Coverage & .app Verify ----------------
+if [ "$TIER" = "t2" ] || [ "$TIER" = "t3" ]; then
+    echo "==> [T2-Swift-Release] Running ALL 22 Swift Testing suites under Release (-O) + Live Mic AUHAL check..."
+    TZ_RUN_HARDWARE_AUDIO_TEST=1 swift test -c release
+
+    echo "==> [T2-Cloud-Coverage] Running Cloud Gateway full REST + Binary WS + SSE + Coverage suite..."
+    (cd "$ROOT_DIR/cloud" && npm test && npm run test:coverage)
+
+    echo "==> [T2-Bundle] Building signed production TypeZero.app & verifying binary/rpath/codesign purity..."
+    "$ROOT_DIR/scripts/build-app.sh"
+    "$ROOT_DIR/scripts/verify-app-bundle.sh" "$ROOT_DIR/build.noindex/TypeZero.app"
+fi
+
+# ---------------- T3: Release Gate (Live Dual-ASR SLA + Optional Post-Deploy Online Probe) ----------------
+if [ "$TIER" = "t3" ]; then
+    echo "==> [T3-Live-SLA] Running live Dual-ASR (886MB SenseVoice FP32 + Seed-ASR 2.0) benchmark..."
+    TZ_RUN_LIVE_ASR_SMOKE=1 swift test -c release --filter "liveDualASRSmoke"
+fi
+
+if [ "$ONLINE_PROBE" -eq 1 ]; then
+    echo "==> [T3-Online-Probe] Verifying live production endpoints on https://typezero.mykkai.com ..."
+    # shellcheck source=/dev/null
+    . "$ROOT_DIR/VERSION"
+    for url in \
+        "https://typezero.mykkai.com/" \
+        "https://typezero.mykkai.com/en/" \
+        "https://typezero.mykkai.com/ja/" \
+        "https://typezero.mykkai.com/guide/"; do
+        code="$(curl -sIL -o /dev/null -w '%{http_code}' --max-time 10 "$url")"
+        [ "$code" = "200" ] || { echo "  ✗ Live page $url returned HTTP $code" >&2; exit 1; }
+    done
+    manifest_json="$(curl -fsSL --max-time 10 "https://typezero.mykkai.com/api/version?refresh=1")"
+    python3 - "$manifest_json" "$VERSION" <<'PY'
+import json, sys, urllib.request
+m = json.loads(sys.argv[1])
+expected_ver = sys.argv[2]
+assert m.get("ok") is True, "api/version ok != true"
+assert m.get("version") == expected_ver, f"Live api/version ({m.get('version')}) != {expected_ver}"
+mac_url = (m.get("macos") or {}).get("dmgUrl", "")
+win_url = (m.get("windows") or {}).get("setupUrl", "")
+assert mac_url, "Missing macos.dmgUrl in live /api/version"
+assert win_url, "Missing windows.setupUrl fallback in live /api/version"
+for label, u in [("macOS DMG", mac_url), ("Windows Setup", win_url)]:
+    req = urllib.request.Request(u, method="HEAD", headers={"User-Agent": "TypeZero-QA-Probe/1.0"})
+    with urllib.request.urlopen(req, timeout=12) as resp:
+        assert 200 <= resp.status < 400, f"{label} URL {u} returned {resp.status}"
+print(f"  ✓ Live /api/version (v{m['version']}) + macOS & Windows download assets verified HTTP 200.")
+PY
+fi
+
+END_EPOCH="$(python3 -c 'import time; print(int(time.time()*1000))')"
+ELAPSED_MS=$((END_EPOCH - START_EPOCH))
+mkdir -p "$ROOT_DIR/build.noindex"
+cat > "$ROOT_DIR/build.noindex/qa-last-report.json" <<EOF
+{
+  "ok": true,
+  "tier": "${TIER}",
+  "reason": "${REASON}",
+  "elapsedMs": ${ELAPSED_MS}
+}
+EOF
+
+echo "=================================================================="
+echo "  ✅ QA PASS · Tier $(echo "$TIER" | tr '[:lower:]' '[:upper:]') completed in ${ELAPSED_MS}ms"
+echo "=================================================================="

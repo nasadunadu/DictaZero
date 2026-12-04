@@ -1,0 +1,175 @@
+{
+  "fuzzyPhoneticPairs": [
+    { "id": "zh_z_qingchen", "termA": "清晨", "termB": "亲臣", "shouldMatch": true },
+    { "id": "sh_s_shiyan", "termA": "实验", "termB": "思言", "shouldMatch": true },
+    { "id": "zh_z_zhangwei", "termA": "张伟", "termB": "赞尾", "shouldMatch": true },
+    { "id": "n_l_eng_en_linfeng", "termA": "林峰", "termB": "宁风", "shouldMatch": true },
+    { "id": "homophone_xiancheng", "termA": "线程", "termB": "县城", "shouldMatch": true },
+    { "id": "distinct_apple_banana", "termA": "苹果电脑", "termB": "火山引擎", "shouldMatch": false }
+  ],
+  "postFormattingCases": [
+    {
+      "id": "im_pangu_percent_strip_period",
+      "input": "使用DeepSeek提升百分之35速度。",
+      "appName": "Slack",
+      "bundleID": "com.tinyspeck.slackmacgap",
+      "customStyle": "",
+      "applyChineseRules": true,
+      "expected": "使用 DeepSeek 提升 35% 速度"
+    },
+    {
+      "id": "wechat_halfwidth_qmark_bang",
+      "input": "今天发财报会不会一样? 太好了!",
+      "appName": "微信",
+      "bundleID": "com.tencent.xinwechat",
+      "customStyle": "",
+      "applyChineseRules": true,
+      "expected": "今天发财报会不会一样？ 太好了！"
+    },
+    {
+      "id": "strip_markdown_in_im",
+      "input": "### 核心结论\n这是**重点内容**，请确认。",
+      "appName": "微信",
+      "bundleID": "com.tencent.xinwechat",
+      "customStyle": "",
+      "applyChineseRules": true,
+      "expected": "核心结论\n这是重点内容，请确认。"
+    },
+    {
+      "id": "preserve_custom_blank_line_style",
+      "input": "第一块说明。\n\n\n  \n第二块安排。",
+      "appName": "Feishu",
+      "bundleID": "com.electron.lark",
+      "customStyle": "一旦换话题必须用空行分成不同块",
+      "applyChineseRules": true,
+      "expected": "第一块说明。\n\n第二块安排。"
+    },
+    {
+      "id": "foreign_english_keep_punctuation",
+      "input": "First point done. Second point **ready**.",
+      "appName": "Slack",
+      "bundleID": "com.tinyspeck.slackmacgap",
+      "customStyle": "",
+      "applyChineseRules": false,
+      "expected": "First point done. Second point ready."
+    }
+  ],
+  "antiTranslationCases": [
+    {
+      "id": "reject_en_to_zh_hallucination",
+      "rawInput": "Hey team, let's push the release tomorrow afternoon after we verify the audio pipeline.",
+      "llmOutput": "嘿团队，我们在验证完音频管线后，明天下午再发布这个版本吧。",
+      "expected": "Hey team, let's push the release tomorrow afternoon after we verify the audio pipeline."
+    },
+    {
+      "id": "reject_zh_to_en_hallucination",
+      "rawInput": "我们今天下午三点开会同步一下最新的产品进展和发布计划",
+      "llmOutput": "We will have a meeting at 3 pm this afternoon to sync on the latest product progress and release plan.",
+      "expected": "我们今天下午三点开会同步一下最新的产品进展和发布计划"
+    },
+    {
+      "id": "preserve_mixed_cjk_tech_terms",
+      "rawInput": "我们用 DeepSeek 和 TypeZero 来做语音输入法",
+      "llmOutput": "我们用 DeepSeek 和 TypeZero 来做语音输入法。",
+      "expected": "我们用 DeepSeek 和 TypeZero 来做语音输入法。"
+    }
+  ],
+  "structuredTranslationCases": [
+    {
+      "id": "standard_xml_tags",
+      "rawLLM": "<source>我们现在测试一下，看看能不能成。</source>\n<translation>Let's test it now and see if it works.</translation>",
+      "fallbackSource": "我们现在测试一下看看能不能唱",
+      "expectedSource": "我们现在测试一下，看看能不能成。",
+      "expectedTranslation": "Let's test it now and see if it works."
+    },
+    {
+      "id": "fenced_uppercase_xml",
+      "rawLLM": "```xml\n<SOURCE>明天三点开会。</SOURCE>\n<TRANSLATION>Meeting at 3 PM tomorrow.</TRANSLATION>\n```",
+      "fallbackSource": "明天三点开会",
+      "expectedSource": "明天三点开会。",
+      "expectedTranslation": "Meeting at 3 PM tomorrow."
+    },
+    {
+      "id": "truncated_closing_translation_tag",
+      "rawLLM": "<source>让我看看行不行。</source>\n<translation>Let me see if it works.",
+      "fallbackSource": "让我看看能不能唱",
+      "expectedSource": "让我看看行不行。",
+      "expectedTranslation": "Let me see if it works."
+    },
+    {
+      "id": "source_only_no_translation_leak",
+      "rawLLM": "<source>让我看看行不行。</source>",
+      "fallbackSource": "让我看看能不能唱",
+      "expectedSource": "让我看看行不行。",
+      "expectedTranslation": ""
+    }
+  ],
+  "imeAntiPoisonCases": [
+    {
+      "id": "reject_uncommitted_pinyin",
+      "injected": "另外一个县城还在查一个故障，还有问题。",
+      "edited": "另外一个xianche还在查一个故障，还有问题。",
+      "expectAccepted": false,
+      "expectedWrong": null,
+      "expectedCorrected": null
+    },
+    {
+      "id": "reject_pinyin_apostrophe",
+      "injected": "这个地方我觉得还需要再看一眼。",
+      "edited": "这个ei'chang我觉得还需要再看一眼。",
+      "expectAccepted": false,
+      "expectedWrong": null,
+      "expectedCorrected": null
+    },
+    {
+      "id": "reject_single_char_alias",
+      "injected": "我们争取做到开页面不卡顿。",
+      "edited": "我们争取做到秒开页面不卡顿。",
+      "expectAccepted": false,
+      "expectedWrong": null,
+      "expectedCorrected": null
+    },
+    {
+      "id": "accept_homophone_xiancheng",
+      "injected": "另外一个县城还在查一个故障，还有问题。",
+      "edited": "另外一个线程还在查一个故障，还有问题。",
+      "expectAccepted": true,
+      "expectedWrong": "县城",
+      "expectedCorrected": "线程"
+    },
+    {
+      "id": "accept_transliteration_typezero",
+      "injected": "现在开始测试太普零的词库逻辑。",
+      "edited": "现在开始测试TypeZero的词库逻辑。",
+      "expectAccepted": true,
+      "expectedWrong": "太普零",
+      "expectedCorrected": "TypeZero"
+    }
+  ],
+  "legacyConfigs": [
+    {
+      "id": "v0_4_bare_deepseek",
+      "json": "{\"baseURL\":\"https://api.deepseek.com/v1\",\"modelName\":\"deepseek-flash\"}",
+      "expectedASR": "volcSeedASR",
+      "expectedOpenAIModel": "gpt-transcribe",
+      "expectedSpeechLocale": "auto",
+      "expectedInlineTyping": true
+    },
+    {
+      "id": "v0_4_5_retiring_4o_mini_migration",
+      "json": "{\"asrProvider\":\"openAIWhisper\",\"openAIASRBaseURL\":\"https://api.openai.com/v1\",\"openAIASRModel\":\"gpt-4o-mini-transcribe\"}",
+      "expectedASR": "openAIWhisper",
+      "expectedOpenAIModel": "gpt-transcribe",
+      "expectedSpeechLocale": "auto",
+      "expectedInlineTyping": true
+    },
+    {
+      "id": "v0_5_explicit_zh_locale",
+      "json": "{\"speechLocale\":\"zh-CN\",\"speechLocaleExplicitlySet\":true,\"enableVolcSeedASR\":false}",
+      "expectedASR": "localSenseVoice",
+      "expectedOpenAIModel": "gpt-transcribe",
+      "expectedSpeechLocale": "zh-CN",
+      "expectedInlineTyping": true
+    }
+  ]
+}

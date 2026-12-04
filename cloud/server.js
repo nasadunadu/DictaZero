@@ -669,6 +669,10 @@ setInterval(() => {
   for (const [k, exp] of recentAsrFinishGrace.entries()) {
     if (exp < now) recentAsrFinishGrace.delete(k);
   }
+  for (const [k, bucket] of rateWindows.entries()) {
+    while (bucket.length > 0 && now - bucket[0] > 120_000) bucket.shift();
+    if (bucket.length === 0) rateWindows.delete(k);
+  }
 }, 60_000).unref();
 
 function buildMailer() {
@@ -684,6 +688,10 @@ function buildMailer() {
 async function createApp(customDbPath, options = {}) {
   const db = await new CloudDB(customDbPath || DB_PATH).init();
   const mailer = buildMailer();
+  const effectiveVolcKey = String(options.volcSpeechApiKey ?? VOLC_SPEECH_API_KEY).trim();
+  const effectiveDeepseekKey = String(options.deepseekApiKey ?? DEEPSEEK_API_KEY).trim();
+  const effectiveDeepseekBaseUrl = String(options.deepseekBaseUrl || DEEPSEEK_BASE_URL).replace(/\/+$/, "");
+  const effectiveUpstreamAsrWsUrl = String(options.upstreamAsrWsUrl || "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async");
   const app = express();
   app.set("trust proxy", 1);
   app.use("/api/pet/analyze-photo", express.json({ limit: "1536kb" }));
@@ -807,9 +815,9 @@ async function createApp(customDbPath, options = {}) {
       version: "1.1.0",
       googleOAuthEnabled: Boolean(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET),
       smtpEnabled: Boolean(mailer),
-      volcAsrReady: Boolean(VOLC_SPEECH_API_KEY),
-      deepseekReady: Boolean(DEEPSEEK_API_KEY),
-      cloudEngineReady: Boolean(VOLC_SPEECH_API_KEY) && Boolean(DEEPSEEK_API_KEY),
+      volcAsrReady: Boolean(effectiveVolcKey),
+      deepseekReady: Boolean(effectiveDeepseekKey),
+      cloudEngineReady: Boolean(effectiveVolcKey) && Boolean(effectiveDeepseekKey),
       trialSignupEnabled: budget.trialSignupEnabled && budget.withinBudget,
       trialBonusCny: Number((budget.trialBonusMicroCny / MICRO_PER_CNY).toFixed(2)),
       trialDurationDays: budget.trialDurationDays,
@@ -1088,7 +1096,7 @@ async function createApp(customDbPath, options = {}) {
     res.json({
       ok: true,
       user: formatUserPublic(req.user),
-      cloudAvailable: budget.withinBudget && Boolean(VOLC_SPEECH_API_KEY) && Boolean(DEEPSEEK_API_KEY),
+      cloudAvailable: budget.withinBudget && Boolean(effectiveVolcKey) && Boolean(effectiveDeepseekKey),
     });
   });
 
@@ -1115,7 +1123,7 @@ async function createApp(customDbPath, options = {}) {
     const activatedRow = db.markVoucherActivated(row.code) || row;
     res.json({
       ok: true,
-      asrReady: Boolean(VOLC_SPEECH_API_KEY),
+      asrReady: Boolean(effectiveVolcKey),
       voucher: formatVoucherPublic(activatedRow),
     });
   });
@@ -1184,7 +1192,7 @@ async function createApp(customDbPath, options = {}) {
           error: { code: "PURPOSE_LOCKED", message: "TypeZero 云端引擎仅限语音成文调用，不支持通用对话" },
         });
       }
-      if (!DEEPSEEK_API_KEY) {
+      if (!effectiveDeepseekKey) {
         return res.status(503).json({ error: { code: "ENGINE_UNAVAILABLE", message: "TypeZero 云端成文引擎暂不可用，请稍后重试或切换自定义引擎" } });
       }
 
@@ -1201,14 +1209,16 @@ async function createApp(customDbPath, options = {}) {
         upstreamPayload.stream_options = { include_usage: true };
       }
 
-      const upstreamResp = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
+      const upstreamAbort = new AbortController();
+      const upstreamResp = await fetch(`${effectiveDeepseekBaseUrl}/chat/completions`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${DEEPSEEK_API_KEY}`,
+          Authorization: `Bearer ${effectiveDeepseekKey}`,
           ...(wantStream ? { Accept: "text/event-stream" } : {}),
         },
         body: JSON.stringify(upstreamPayload),
+        signal: upstreamAbort.signal,
       });
 
       if (!upstreamResp.ok) {
@@ -1244,31 +1254,50 @@ async function createApp(customDbPath, options = {}) {
 
       let outputChars = 0;
       let usageTokens = null;
+      let billedStream = false;
       const reader = upstreamResp.body.getReader();
       const decoder = new TextDecoder();
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        res.write(Buffer.from(value));
-        const chunkStr = decoder.decode(value, { stream: true });
-        outputChars += chunkStr.length;
-        const usageMatch = chunkStr.match(/"total_tokens"\s*:\s*(\d+)/);
-        if (usageMatch) usageTokens = Number(usageMatch[1]);
-      }
-      res.end();
+      const deductStreamIfNeeded = () => {
+        if (billedStream || outputChars <= 0) return;
+        billedStream = true;
+        const estTokens = usageTokens || Math.ceil((totalChars + outputChars * 0.25) * 0.7);
+        const costMicro = Math.max(LLM_MIN_MICRO_CNY_PER_REQ, Math.round(estTokens * 0.05));
+        db.deductUsage({
+          userId: req.user.id,
+          email: req.user.email,
+          service: "llm",
+          model: "deepseek-flash",
+          units: estTokens,
+          costMicroCny: costMicro,
+        });
+        checkAndDispatchBudgetAlerts();
+      };
 
-      const estTokens = usageTokens || Math.ceil((totalChars + outputChars * 0.25) * 0.7);
-      const costMicro = Math.max(LLM_MIN_MICRO_CNY_PER_REQ, Math.round(estTokens * 0.05));
-      db.deductUsage({
-        userId: req.user.id,
-        email: req.user.email,
-        service: "llm",
-        model: "deepseek-flash",
-        units: estTokens,
-        costMicroCny: costMicro,
-      });
-      checkAndDispatchBudgetAlerts();
+      const onClientAbort = () => {
+        if (!res.writableEnded) {
+          deductStreamIfNeeded();
+          upstreamAbort.abort();
+          reader.cancel().catch(() => {});
+        }
+      };
+      res.on("close", onClientAbort);
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const chunkStr = decoder.decode(value, { stream: true });
+          outputChars += chunkStr.length;
+          const usageMatch = chunkStr.match(/"total_tokens"\s*:\s*(\d+)/);
+          if (usageMatch) usageTokens = Number(usageMatch[1]);
+          res.write(Buffer.from(value));
+        }
+        res.end();
+      } finally {
+        res.off("close", onClientAbort);
+        deductStreamIfNeeded();
+      }
     } catch (err) {
       if (!res.headersSent) {
         res.status(502).json({ error: { code: "RELAY_ERROR", message: "TypeZero 云端连接异常，请稍候重试" } });
@@ -1331,7 +1360,7 @@ async function createApp(customDbPath, options = {}) {
       return res.json({ ok: true, dna: mockDna, photoCount: imageDataUrls.length });
     }
 
-    if (!DEEPSEEK_API_KEY) {
+    if (!effectiveDeepseekKey) {
       return res.status(503).json({ error: { code: "ENGINE_UNAVAILABLE", message: "云端视觉模型未就绪" } });
     }
 
@@ -1363,11 +1392,11 @@ async function createApp(customDbPath, options = {}) {
     ];
 
     try {
-      const upstreamResp = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
+      const upstreamResp = await fetch(`${effectiveDeepseekBaseUrl}/chat/completions`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${DEEPSEEK_API_KEY}`,
+          Authorization: `Bearer ${effectiveDeepseekKey}`,
         },
         body: JSON.stringify({
           model: "deepseek-flash",
@@ -1576,6 +1605,10 @@ async function createApp(customDbPath, options = {}) {
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
 
+  function rejectWsUpgrade(socket, code, reason) {
+    socket.end(`HTTP/1.1 ${code} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  }
+
   server.on("upgrade", (req, socket, head) => {
     const url = new URL(req.url, "http://localhost");
     if (url.pathname !== "/api/asr/ws") {
@@ -1599,27 +1632,23 @@ async function createApp(customDbPath, options = {}) {
     if (isVoucherCodeFormat(rawToken)) {
       const voucher = db.findVoucherByCode(rawToken);
       if (!voucher) {
-        socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
-        socket.destroy();
+        rejectWsUpgrade(socket, 401, "Unauthorized");
         return;
       }
       if ((voucher.status || "active") !== "active") {
-        socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
-        socket.destroy();
+        rejectWsUpgrade(socket, 403, "Forbidden");
         return;
       }
       const settings = db.getSettings();
       const remSec = Number(voucher.quota_seconds || 0) - Number(voucher.used_seconds || 0);
-      if (remSec <= 0 || !settings.relayEnabled || !VOLC_SPEECH_API_KEY) {
-        socket.write("HTTP/1.1 402 Payment Required\r\n\r\n");
-        socket.destroy();
+      if (remSec <= 0 || !settings.relayEnabled || !effectiveVolcKey) {
+        rejectWsUpgrade(socket, 402, "Payment Required");
         return;
       }
       concurrencyKey = `voucher:${voucher.code}`;
       const curAsr = activeAsrConcurrency.get(concurrencyKey) || 0;
       if (curAsr >= 2) {
-        socket.write("HTTP/1.1 429 Too Many Requests\r\n\r\n");
-        socket.destroy();
+        rejectWsUpgrade(socket, 429, "Too Many Requests");
         return;
       }
       maxSessionMs = Math.min(180_000, Math.max(5_000, Math.ceil(remSec * 1000) + 3_000));
@@ -1627,23 +1656,20 @@ async function createApp(customDbPath, options = {}) {
     } else {
       const claims = verifyJwt(rawToken);
       if (!claims || !claims.uid) {
-        socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
-        socket.destroy();
+        rejectWsUpgrade(socket, 401, "Unauthorized");
         return;
       }
       const user = db.findUserById(claims.uid);
       const budget = db.getBudgetSnapshot();
       const trial = user ? evaluateUserTrial(user) : null;
-      if (!user || user.is_banned || !trial?.canUseAsr || !budget.withinBudget || !VOLC_SPEECH_API_KEY) {
-        socket.write("HTTP/1.1 402 Payment Required\r\n\r\n");
-        socket.destroy();
+      if (!user || user.is_banned || !trial?.canUseAsr || !budget.withinBudget || !effectiveVolcKey) {
+        rejectWsUpgrade(socket, 402, "Payment Required");
         return;
       }
       concurrencyKey = `user:${user.id}`;
       const curAsr = activeAsrConcurrency.get(concurrencyKey) || 0;
       if (curAsr >= 2) {
-        socket.write("HTTP/1.1 429 Too Many Requests\r\n\r\n");
-        socket.destroy();
+        rejectWsUpgrade(socket, 429, "Too Many Requests");
         return;
       }
       sessionPrincipal = { kind: "user", user };
@@ -1657,9 +1683,9 @@ async function createApp(customDbPath, options = {}) {
       let clientFrameCount = 0;
       const pendingFrames = [];
 
-      const upstreamWs = new WebSocket("wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async", {
+      const upstreamWs = new WebSocket(effectiveUpstreamAsrWsUrl, {
         headers: {
-          "X-Api-Key": VOLC_SPEECH_API_KEY,
+          "X-Api-Key": effectiveVolcKey,
           "X-Api-Resource-Id": VOLC_RESOURCE_ID,
           "X-Api-Connect-Id": crypto.randomUUID(),
           "X-Api-Request-Id": crypto.randomUUID(),
@@ -1745,7 +1771,7 @@ async function createApp(customDbPath, options = {}) {
         clientFrameCount += 1;
         if (upstreamWs.readyState === WebSocket.OPEN) {
           upstreamWs.send(data, { binary: true });
-        } else if (upstreamWs.readyState === WebSocket.CONNECTING && pendingFrames.length < 32) {
+        } else if (upstreamWs.readyState === WebSocket.CONNECTING && pendingFrames.length < 100) {
           pendingFrames.push(data);
         }
       });

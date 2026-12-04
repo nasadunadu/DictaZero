@@ -130,11 +130,12 @@ public final class CompiledLexiconMatcher: @unchecked Sendable {
 
     private struct LiteralRule {
         let alias: String
+        let aliasLower: String
         let term: String
     }
 
     private struct RegexRule {
-        let probeAlias: String
+        let probeLower: String
         let regex: NSRegularExpression
         let term: String
     }
@@ -173,19 +174,17 @@ public final class CompiledLexiconMatcher: @unchecked Sendable {
         guard !entries.isEmpty else { return fixed }
 
         let (literals, regexes) = compiledRules(for: entries, revision: revision, includeAutoLearned: includeAutoLearned)
+        var fixedLower = fixed.lowercased()
 
-        for rule in literals {
-            if fixed.range(of: rule.alias, options: .caseInsensitive) != nil {
-                fixed = fixed.replacingOccurrences(of: rule.alias, with: rule.term, options: .caseInsensitive)
-            }
+        for rule in literals where fixedLower.contains(rule.aliasLower) {
+            fixed = fixed.replacingOccurrences(of: rule.alias, with: rule.term, options: .caseInsensitive)
+            fixedLower = fixed.lowercased()
         }
-        for rule in regexes {
-            // Fast case-insensitive substring pre-check skips 99% of regex invocations in nanoseconds.
-            if fixed.range(of: rule.probeAlias, options: .caseInsensitive) != nil {
-                let range = NSRange(fixed.startIndex..<fixed.endIndex, in: fixed)
-                let safeTemplate = NSRegularExpression.escapedTemplate(for: rule.term)
-                fixed = rule.regex.stringByReplacingMatches(in: fixed, options: [], range: range, withTemplate: safeTemplate)
-            }
+        for rule in regexes where fixedLower.contains(rule.probeLower) {
+            let range = NSRange(fixed.startIndex..<fixed.endIndex, in: fixed)
+            let safeTemplate = NSRegularExpression.escapedTemplate(for: rule.term)
+            fixed = rule.regex.stringByReplacingMatches(in: fixed, options: [], range: range, withTemplate: safeTemplate)
+            fixedLower = fixed.lowercased()
         }
         return fixed
     }
@@ -238,11 +237,11 @@ public final class CompiledLexiconMatcher: @unchecked Sendable {
             for alias in sortedAliases {
                 let isShortPureASCII = alias.count <= 5 && alias.allSatisfy({ $0.isASCII && ($0.isLetter || $0 == " ") })
                 if !isShortPureASCII {
-                    builtLiterals.append(LiteralRule(alias: alias, term: item.term))
+                    builtLiterals.append(LiteralRule(alias: alias, aliasLower: alias.lowercased(), term: item.term))
                 } else if !Self.commonShortEnglishWords.contains(alias.lowercased()) {
                     let escaped = NSRegularExpression.escapedPattern(for: alias)
                     if let regex = try? NSRegularExpression(pattern: "(?i)(?<![A-Za-z])\(escaped)(?![A-Za-z])") {
-                        builtRegexes.append(RegexRule(probeAlias: alias, regex: regex, term: item.term))
+                        builtRegexes.append(RegexRule(probeLower: alias.lowercased(), regex: regex, term: item.term))
                     }
                 }
             }
