@@ -2327,10 +2327,11 @@ enum CatRenderer {
         ) else { return nil }
         let r = color.r, g = color.g, b = color.b, a = color.a
         let colors: [CGColor] = [
-            CGColor(colorSpace: cs, components: [r, g, b, a * 0.34])!,
-            CGColor(colorSpace: cs, components: [r, g, b, a * 0.16])!,
-            CGColor(colorSpace: cs, components: [r, g, b, 0.0])!
-        ]
+            CGColor(colorSpace: cs, components: [r, g, b, a * 0.34]),
+            CGColor(colorSpace: cs, components: [r, g, b, a * 0.16]),
+            CGColor(colorSpace: cs, components: [r, g, b, 0.0])
+        ].compactMap { $0 }
+        guard colors.count == 3 else { return nil }
         if let grad = CGGradient(colorsSpace: cs, colors: colors as CFArray, locations: [0.0, 0.45, 1.0]) {
             let center = CGPoint(x: 32.0, y: 32.0)
             bctx.drawRadialGradient(grad, startCenter: center, startRadius: 0, endCenter: center, endRadius: 29.5, options: [])
@@ -6177,7 +6178,8 @@ enum CatRenderer {
     }
 
     private static func v1EarCGPath(isLeft: Bool, baseY: CGFloat, tipY: CGFloat, shiftX: CGFloat) -> CGPath {
-        let m = v1EarOpenCGPath(isLeft: isLeft, baseY: baseY, tipY: tipY, shiftX: shiftX).mutableCopy()!
+        let openPath = v1EarOpenCGPath(isLeft: isLeft, baseY: baseY, tipY: tipY, shiftX: shiftX)
+        guard let m = openPath.mutableCopy() else { return openPath }
         m.closeSubpath()
         return m
     }
@@ -6349,7 +6351,7 @@ enum CatRenderer {
         open.addCurve(to: pt(764, 566), control1: pt(726, 554), control2: pt(744, 568))
         open.addCurve(to: pt(804, 504), control1: pt(790, 564), control2: pt(804, 540))
         open.addCurve(to: pt(766, 212), control1: pt(806, 390), control2: pt(796, 286))
-        let closed = open.mutableCopy()!
+        guard let closed = open.mutableCopy() else { return (open, open) }
         closed.closeSubpath()
         return (closed, open)
     }
@@ -6366,7 +6368,7 @@ enum CatRenderer {
         open.addCurve(to: lp(CGPoint(x: 616, y: 404), CGPoint(x: 434, y: 526)),
                       control1: lp(CGPoint(x: 606, y: 476), CGPoint(x: 398, y: 600)),
                       control2: lp(CGPoint(x: 616, y: 448), CGPoint(x: 428, y: 564)))
-        let closed = open.mutableCopy()!
+        guard let closed = open.mutableCopy() else { return (open, open) }
         closed.closeSubpath()
         return (closed, open)
     }
@@ -6386,7 +6388,7 @@ enum CatRenderer {
         open.addCurve(to: lp(CGPoint(x: 756, y: 298), CGPoint(x: 836, y: 468)),
                       control1: lp(CGPoint(x: 770, y: 312), CGPoint(x: 866, y: 492)),
                       control2: lp(CGPoint(x: 762, y: 302), CGPoint(x: 848, y: 474)))
-        let closed = open.mutableCopy()!
+        guard let closed = open.mutableCopy() else { return (open, open) }
         closed.closeSubpath()
         return (closed, open)
     }
@@ -6403,7 +6405,7 @@ enum CatRenderer {
         open.addCurve(to: lp(CGPoint(x: 348, y: 376), CGPoint(x: 282, y: 484)),
                       control1: lp(CGPoint(x: 356, y: 554), CGPoint(x: 226, y: 600)),
                       control2: lp(CGPoint(x: 358, y: 478), CGPoint(x: 274, y: 544)))
-        let closed = open.mutableCopy()!
+        guard let closed = open.mutableCopy() else { return (open, open) }
         closed.closeSubpath()
         return (closed, open)
     }
@@ -6420,7 +6422,7 @@ enum CatRenderer {
         open.addCurve(to: lp(CGPoint(x: 578, y: 372), CGPoint(x: 656, y: 448)),
                       control1: lp(CGPoint(x: 564, y: 570), CGPoint(x: 696, y: 622)),
                       control2: lp(CGPoint(x: 586, y: 482), CGPoint(x: 690, y: 536)))
-        let closed = open.mutableCopy()!
+        guard let closed = open.mutableCopy() else { return (open, open) }
         closed.closeSubpath()
         return (closed, open)
     }
@@ -7082,7 +7084,7 @@ enum CatRenderer {
         let strokePath = v2UnifiedHeadStrokePath(earLagX: earLagX, earFlare: earFlare)
 
         // Closed fill path bridges cleanly across the cream neck seam
-        let fillPath = strokePath.mutableCopy()!
+        let fillPath = strokePath.mutableCopy() ?? CGMutablePath()
         fillPath.addQuadCurve(to: chin, control: CGPoint(x: 660, y: 366))
         fillPath.addLine(to: neckLeft)
         fillPath.closeSubpath()
@@ -8552,7 +8554,7 @@ enum CatRenderer {
             rim.addCurve(to: p1R, control1: pawC1, control2: pawC2)
             rim.addQuadCurve(to: p0R, control: midR)
 
-            let closed = rim.mutableCopy()!
+            let closed = rim.mutableCopy() ?? CGMutablePath()
             closed.addCurve(
                 to: p0L,
                 control1: CGPoint(x: p0R.x - ux * r0 * 0.85, y: p0R.y - uy * r0 * 0.85),

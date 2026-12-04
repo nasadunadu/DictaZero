@@ -45,7 +45,8 @@ move_to_trash() {
     if command -v /usr/bin/trash >/dev/null 2>&1; then
         /usr/bin/trash "$target" 2>/dev/null && return 0
     fi
-    local fallback_dir="$HOME/.Trash/typezero-wt-$(date +%s)-$$"
+    local fallback_dir
+    fallback_dir="$HOME/.Trash/typezero-wt-$(date +%s)-$$"
     mkdir -p "$fallback_dir"
     mv "$target" "$fallback_dir/"
 }
@@ -226,7 +227,9 @@ cmd_check() {
 
     echo "==> [3/3] Running isolated build & test suite inside '$wt_dir'..."
     (cd "$wt_dir" && ./scripts/run-tests.sh)
-    if git -C "$TRUNK_DIR" diff --name-only "main...$branch" | grep -q '^cloud/'; then
+    local changed_files
+    changed_files="$(git -C "$TRUNK_DIR" diff --name-only "main...$branch")"
+    if grep -q '^cloud/' <<< "$changed_files"; then
         echo "==> Cloud backend changes detected; running cloud test suite..."
         (cd "$wt_dir/cloud" && npm test)
     fi

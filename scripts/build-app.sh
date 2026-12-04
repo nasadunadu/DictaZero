@@ -18,7 +18,14 @@ for arg in "$@"; do
 done
 
 APP_NAME="TypeZero"
-VERSION="0.6.17"
+# Read canonical SemVer + Build number from root VERSION file
+VERSION_FILE="$ROOT_DIR/VERSION"
+if [ -f "$VERSION_FILE" ]; then
+    # shellcheck source=/dev/null
+    . "$VERSION_FILE"
+fi
+VERSION="${VERSION:-0.6.17}"
+BUILD="${BUILD:-40}"
 # Use .noindex suffix so macOS Spotlight / Apps Launcher never indexes local build artifacts as duplicate apps
 BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/build.noindex}"
 APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
@@ -92,7 +99,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <key>CFBundleShortVersionString</key>
     <string>${VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>40</string>
+    <string>${BUILD}</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>

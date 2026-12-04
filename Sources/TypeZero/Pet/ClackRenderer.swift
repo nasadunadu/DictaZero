@@ -116,8 +116,8 @@ struct ClackBreedPalette {
             tabby: isTabby,
             isSilverTabby: p.body.luminance > 0.55,
             irisRightOverride: rightIris,
-            customBib: p.belly.map(ns) ?? (dna != nil ? CatCoatCompiler.swiftUIColor(dna!.secondaryFurHex) : nil),
-            customStripe: p.stripes.map(ns) ?? (dna != nil ? CatCoatCompiler.swiftUIColor(dna!.tertiaryFurHex) : nil),
+            customBib: p.belly.map(ns) ?? dna.map { CatCoatCompiler.swiftUIColor($0.secondaryFurHex) },
+            customStripe: p.stripes.map(ns) ?? dna.map { CatCoatCompiler.swiftUIColor($0.tertiaryFurHex) },
             customTailBase: ns(p.tail),
             customTailTip: p.tailTip.map(ns),
             customNose: p.nose.map(ns),
@@ -272,7 +272,7 @@ enum ClackRenderer {
             let stageClip = CGRect(x: hf.leftEdge, y: -480, width: hf.rightEdge - hf.leftEdge, height: ClackStageConst.height * 3.0)
             ctx.saveGState()
             ctx.clip(to: stageClip)
-            let order: [ClackHandoverActor?] = (hf.resident != nil && hf.resident!.y > hf.visitor.y)
+            let order: [ClackHandoverActor?] = (hf.resident.map { $0.y > hf.visitor.y } == true)
                 ? [hf.visitor, hf.resident]
                 : [hf.resident, hf.visitor]
             for maybeActor in order {
@@ -357,7 +357,7 @@ enum ClackRenderer {
             drawShadow(in: ctx, x: actor.x, y: actor.y, rx: 72, ry: 5.5, alpha: 0.20)
         }
 
-        let order: [ClackHandoverActor?] = (hf.resident != nil && hf.resident!.y > hf.visitor.y)
+        let order: [ClackHandoverActor?] = (hf.resident.map { $0.y > hf.visitor.y } == true)
             ? [hf.visitor, hf.resident]
             : [hf.resident, hf.visitor]
         for maybeActor in order {

@@ -5,7 +5,11 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
 APP_NAME="TypeZero"
-VERSION="0.6.17"
+if [ -f "$ROOT_DIR/VERSION" ]; then
+    # shellcheck source=/dev/null
+    . "$ROOT_DIR/VERSION"
+fi
+VERSION="${VERSION:-0.6.17}"
 BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/build.noindex}"
 DIST_DIR="$ROOT_DIR/dist"
 DMG_PATH="$DIST_DIR/${APP_NAME}-v${VERSION}-macOS-arm64.dmg"

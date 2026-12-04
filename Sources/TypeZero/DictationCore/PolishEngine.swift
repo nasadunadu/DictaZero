@@ -831,7 +831,7 @@ public final class PolishEngine {
         guard !cleanedRaw.isEmpty else { return ("", nil, 0, true) }
 
         let fallbackKeyClean = personalBYOKFallback?.apiKey.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let hasUsableFallback = (personalBYOKFallback != nil) && (!fallbackKeyClean.isEmpty || Self.isKeylessLocalEndpoint(personalBYOKFallback!.config.baseURL))
+        let hasUsableFallback = personalBYOKFallback.map { !fallbackKeyClean.isEmpty || Self.isKeylessLocalEndpoint($0.config.baseURL) } ?? false
 
         let hasAvailableCloudLLM = !apiKey.isEmpty || Self.isKeylessLocalEndpoint(config.baseURL) || hasUsableFallback
         let willSkipCloudLLM = (mode == .dictate && config.formattingStyle == .verbatimLocal) || !hasAvailableCloudLLM
@@ -1314,7 +1314,7 @@ public final class PolishEngine {
 
         let cleanKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let fbKeyClean = personalBYOKFallback?.apiKey.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let hasUsableFallback = (personalBYOKFallback != nil) && (!fbKeyClean.isEmpty || Self.isKeylessLocalEndpoint(personalBYOKFallback!.config.baseURL))
+        let hasUsableFallback = personalBYOKFallback.map { !fbKeyClean.isEmpty || Self.isKeylessLocalEndpoint($0.config.baseURL) } ?? false
         guard !cleanKey.isEmpty || Self.isKeylessLocalEndpoint(config.baseURL) || hasUsableFallback else {
             throw NSError(domain: "TypeZero.LLM", code: 401, userInfo: [NSLocalizedDescriptionKey: "尚未配置大模型 API Key，请前往左侧「语音与引擎」填入密钥，或开启官方体验额度"])
         }

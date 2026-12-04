@@ -1126,9 +1126,11 @@ struct TZSparklineView: View {
             }
 
             var fillPath = linePath
-            fillPath.addLine(to: CGPoint(x: cgPts.last!.x, y: size.height))
-            fillPath.addLine(to: CGPoint(x: cgPts.first!.x, y: size.height))
-            fillPath.closeSubpath()
+            if let lastPt = cgPts.last, let firstPt = cgPts.first {
+                fillPath.addLine(to: CGPoint(x: lastPt.x, y: size.height))
+                fillPath.addLine(to: CGPoint(x: firstPt.x, y: size.height))
+                fillPath.closeSubpath()
+            }
 
             context.fill(
                 fillPath,
