@@ -48,7 +48,7 @@ public enum AppUpdaterError: LocalizedError {
 }
 
 public enum AppUpdater {
-    public static let compiledVersion = "0.6.17"
+    public static let compiledVersion = "0.6.18"
     public static let versionEndpoint = "\(CloudAuthClient.baseURL)/api/version"
 
     public static var currentAppVersion: String {
