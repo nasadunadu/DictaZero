@@ -1064,11 +1064,11 @@ struct EnginesView: View {
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(TZTheme.inkSecondary)
                     .frame(width: 56, alignment: .leading)
-                presetChip("OpenAI Mini", active: !appState.isGroqASRSelected && appState.llmConfig.openAIASRModel == "gpt-4o-mini-transcribe") {
-                    appState.applyOpenAIASRPreset(baseURL: "https://api.openai.com/v1", model: "gpt-4o-mini-transcribe")
+                presetChip("OpenAI 实时流式", active: !appState.isGroqASRSelected && appState.llmConfig.openAIASRModel == OpenAITranscriptionClient.defaultLiveModel) {
+                    appState.applyOpenAIASRPreset(baseURL: "https://api.openai.com/v1", model: OpenAITranscriptionClient.defaultLiveModel)
                 }
-                presetChip("OpenAI Full", active: !appState.isGroqASRSelected && appState.llmConfig.openAIASRModel == "gpt-4o-transcribe") {
-                    appState.applyOpenAIASRPreset(baseURL: "https://api.openai.com/v1", model: "gpt-4o-transcribe")
+                presetChip("OpenAI 高精", active: !appState.isGroqASRSelected && appState.llmConfig.openAIASRModel == OpenAITranscriptionClient.defaultFileModel) {
+                    appState.applyOpenAIASRPreset(baseURL: "https://api.openai.com/v1", model: OpenAITranscriptionClient.defaultFileModel)
                 }
                 presetChip("Groq Turbo", active: appState.isGroqASRSelected) {
                     appState.applyOpenAIASRPreset(baseURL: "https://api.groq.com/openai/v1", model: "whisper-large-v3-turbo")

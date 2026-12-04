@@ -2,10 +2,13 @@ import Foundation
 
 /// Pure-Swift OpenAI-compatible Cloud Audio Transcription Client (`/v1/audio/transcriptions`).
 /// Works natively with:
-/// - OpenAI (`https://api.openai.com/v1`, `gpt-4o-mini-transcribe`, `gpt-4o-transcribe`, `whisper-1`)
+/// - OpenAI (`https://api.openai.com/v1`, `gpt-transcribe` [HTTP], `gpt-live-transcribe` [Realtime WS])
 /// - Groq (`https://api.groq.com/openai/v1`, `whisper-large-v3-turbo`, `whisper-large-v3`)
 /// - Any OpenAI-compatible relay or local `whisper.cpp` server.
 public final class OpenAITranscriptionClient: @unchecked Sendable {
+    public static let defaultFileModel = "gpt-transcribe"
+    public static let defaultLiveModel = "gpt-live-transcribe"
+
     private let session: URLSession
 
     public init() {
@@ -38,6 +41,38 @@ public final class OpenAITranscriptionClient: @unchecked Sendable {
 
     public static func isGroqEndpoint(_ rawBaseURL: String) -> Bool {
         rawBaseURL.lowercased().contains("groq.com")
+    }
+
+    /// Returns `true` when the configured model uses OpenAI's Realtime WebSocket transcription protocol
+    /// (`gpt-live-transcribe`, `gpt-realtime-whisper`) rather than HTTP `/v1/audio/transcriptions`.
+    public static func isRealtimeStreamingModel(_ rawModel: String) -> Bool {
+        let lower = rawModel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        return lower == "gpt-live-transcribe"
+            || lower.hasPrefix("gpt-live-transcribe-")
+            || lower == "gpt-realtime-whisper"
+            || lower.hasPrefix("gpt-realtime-whisper-")
+            || lower.contains("live-transcribe")
+            || lower.contains("realtime-whisper")
+    }
+
+    /// Seamlessly migrates retired OpenAI 4o-transcribe / whisper-1 models on official `api.openai.com` endpoints
+    /// to `gpt-transcribe` while preserving custom third-party relay / Groq model IDs untouched.
+    public static func migrateDeprecatedOpenAIModel(_ rawModel: String, baseURL: String) -> String {
+        let clean = rawModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.isEmpty {
+            return isGroqEndpoint(baseURL) ? "whisper-large-v3-turbo" : defaultFileModel
+        }
+        let lowerBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let isOfficialOpenAI = lowerBase.isEmpty || lowerBase.contains("api.openai.com")
+        guard isOfficialOpenAI else { return clean }
+        let lowerModel = clean.lowercased()
+        if lowerModel == "gpt-4o-mini-transcribe"
+            || lowerModel == "gpt-4o-transcribe"
+            || lowerModel == "whisper-1" {
+            return defaultFileModel
+        }
+        return clean
     }
 
     /// Encodes 16kHz mono 16-bit signed little-endian PCM into an in-memory standard 44-byte RIFF/WAVE payload (zero disk I/O).
@@ -160,7 +195,7 @@ public final class OpenAITranscriptionClient: @unchecked Sendable {
         }
 
         let cleanModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effectiveModel = cleanModel.isEmpty ? "gpt-4o-mini-transcribe" : cleanModel
+        let effectiveModel = cleanModel.isEmpty ? Self.defaultFileModel : cleanModel
 
         let boundary = "Boundary-TypeZero-\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
         var body = Data(capacity: wavData.count + 2048)

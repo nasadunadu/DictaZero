@@ -183,8 +183,11 @@ public enum AppUpdater {
         guard attachRes.status == 0 else {
             throw AppUpdaterError.mountFailed(attachRes.stderr.isEmpty ? "exit \(attachRes.status)" : attachRes.stderr)
         }
+        var isMounted = true
         defer {
-            _ = try? runProcess("/usr/bin/hdiutil", arguments: ["detach", mountDir.path, "-quiet", "-force"])
+            if isMounted {
+                _ = try? runProcess("/usr/bin/hdiutil", arguments: ["detach", mountDir.path, "-quiet", "-force"])
+            }
         }
 
         let mountedApp = mountDir.appendingPathComponent("TypeZero.app", isDirectory: true)
@@ -199,9 +202,52 @@ public enum AppUpdater {
             throw AppUpdaterError.installFailed("解包失败（ditto exit \(dittoRes.status)）")
         }
 
+        // Detach DMG BEFORE spawning swap script so hdiutil never delays app termination or relaunch.
+        _ = try? runProcess("/usr/bin/hdiutil", arguments: ["detach", mountDir.path, "-quiet", "-force"])
+        isMounted = false
+
         onProgress(0.98, "正在切换至 \(manifest.tag) 并自动重启…")
         try launchDetachedSwapAndRelaunch(stagedApp: stagedApp, targetApp: targetAppURL, parentPID: ProcessInfo.processInfo.processIdentifier)
         return true
+    }
+
+    public static var updaterLogURL: URL? {
+        guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let dir = appSupport.appendingPathComponent("TypeZero", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("updater.log")
+    }
+
+    /// Trims `updater.log` when >64KB and cleans expired `TypeZero-Update-*` staging directories (>24h)
+    /// so repeated auto-updates never accumulate stale DMG/app copies on users' Macs.
+    public static func cleanupStaleUpdateStagingDirectories(
+        in baseDir: URL = FileManager.default.temporaryDirectory,
+        maxAgeSeconds: TimeInterval = 24 * 3600,
+        now: Date = Date()
+    ) {
+        let fm = FileManager.default
+        if let logURL = updaterLogURL,
+           let attrs = try? fm.attributesOfItem(atPath: logURL.path),
+           let size = attrs[.size] as? UInt64,
+           size > 65_536 {
+            try? Data().write(to: logURL, options: .atomic)
+        }
+        guard let items = try? fm.contentsOfDirectory(
+            at: baseDir,
+            includingPropertiesForKeys: [.contentModificationDateKey, .isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return
+        }
+        for url in items where url.lastPathComponent.hasPrefix("TypeZero-Update-") {
+            let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey])
+            let mtime = vals?.contentModificationDate ?? .distantPast
+            if now.timeIntervalSince(mtime) >= maxAgeSeconds {
+                try? fm.removeItem(at: url)
+            }
+        }
     }
 
     private static func resolveWritableTargetAppURL() -> URL? {
@@ -220,41 +266,111 @@ public enum AppUpdater {
         return nil
     }
 
-    private static func launchDetachedSwapAndRelaunch(stagedApp: URL, targetApp: URL, parentPID: Int32) throws {
-        let scriptURL = stagedApp.deletingLastPathComponent().appendingPathComponent("apply-update.sh")
-        let trashBackupName = "TypeZero-old-\(Int(Date().timeIntervalSince1970)).app"
-        let script = """
+    private static func shellSingleQuoted(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    public static func buildSwapAndRelaunchScript(
+        stagedAppPath: String,
+        targetAppPath: String,
+        parentPID: Int32,
+        logPath: String
+    ) -> String {
+        let workDirPath = (stagedAppPath as NSString).deletingLastPathComponent
+        let backupAppPath = (workDirPath as NSString).appendingPathComponent("TypeZero-old.app")
+        return """
         #!/bin/sh
         PID=\(parentPID)
-        TARGET="\(targetApp.path)"
-        STAGED="\(stagedApp.path)"
-        TRASH_DEST="$HOME/.Trash/\(trashBackupName)"
+        TARGET=\(shellSingleQuoted(targetAppPath))
+        STAGED=\(shellSingleQuoted(stagedAppPath))
+        BACKUP=\(shellSingleQuoted(backupAppPath))
+        LOG=\(shellSingleQuoted(logPath))
 
+        log() {
+          printf '[%s] %s\\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$LOG" 2>/dev/null || true
+        }
+
+        log "update helper started pid=$PID target=$TARGET"
+
+        # Wait for the running app to exit cleanly; gently escalate if SwiftUI/MenuBarExtra stalls termination.
         i=0
-        while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 60 ]; do
+        while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 80 ]; do
+          if [ "$i" -eq 16 ]; then
+            log "parent pid=$PID still alive after 4s, sending SIGTERM"
+            kill -TERM "$PID" 2>/dev/null || true
+          elif [ "$i" -eq 32 ]; then
+            log "parent pid=$PID still alive after 8s, sending SIGKILL"
+            kill -KILL "$PID" 2>/dev/null || true
+          fi
           sleep 0.25
           i=$((i + 1))
         done
 
+        # Move existing bundle into our writable staging directory (NEVER mv directly into ~/.Trash which fails macOS TCC!)
         if [ -d "$TARGET" ]; then
-          mv "$TARGET" "$TRASH_DEST" 2>/dev/null || exit 1
+          if ! mv "$TARGET" "$BACKUP" 2>>"$LOG"; then
+            log "ERROR: failed to move existing bundle to backup"
+            exit 1
+          fi
         fi
-        mv "$STAGED" "$TARGET" || {
-          if [ -d "$TRASH_DEST" ]; then mv "$TRASH_DEST" "$TARGET"; fi
+
+        if ! mv "$STAGED" "$TARGET" 2>>"$LOG"; then
+          log "ERROR: failed to install staged bundle, rolling back"
+          if [ -d "$BACKUP" ]; then
+            mv "$BACKUP" "$TARGET" 2>>"$LOG" || true
+          fi
           exit 1
-        }
-        open -n "$TARGET"
+        fi
+
+        /usr/bin/xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null || true
+        sleep 0.35
+
+        log "launching updated app: $TARGET"
+        /usr/bin/open -n "$TARGET" 2>>"$LOG" || true
+
+        sleep 1.5
+        if ! /usr/bin/pgrep -f "$TARGET/Contents/MacOS/TypeZero" >/dev/null 2>&1; then
+          log "first launch check missed running process, retrying open"
+          /usr/bin/open "$TARGET" 2>>"$LOG" || true
+        fi
+
+        # Best-effort trash of the old bundle; failure here must NEVER abort or undo the update.
+        if [ -d "$BACKUP" ]; then
+          if [ -x /usr/bin/trash ]; then
+            /usr/bin/trash "$BACKUP" 2>/dev/null || true
+          fi
+        fi
+        log "update helper finished"
         """
+    }
+
+    private static func launchDetachedSwapAndRelaunch(stagedApp: URL, targetApp: URL, parentPID: Int32) throws {
+        let scriptURL = stagedApp.deletingLastPathComponent().appendingPathComponent("apply-update.sh")
+        let logPath = updaterLogURL?.path ?? stagedApp.deletingLastPathComponent().appendingPathComponent("updater.log").path
+        let script = buildSwapAndRelaunchScript(
+            stagedAppPath: stagedApp.path,
+            targetAppPath: targetApp.path,
+            parentPID: parentPID,
+            logPath: logPath
+        )
         try script.write(to: scriptURL, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
 
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
-        proc.arguments = [scriptURL.path]
-        proc.standardInput = FileHandle.nullDevice
-        proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
-        try proc.run()
+        // Detach completely via nohup + background shell so parent app exit never delivers SIGHUP to the swap helper.
+        let launcher = Process()
+        launcher.executableURL = URL(fileURLWithPath: "/bin/sh")
+        launcher.arguments = [
+            "-c",
+            "nohup /bin/sh \"$1\" </dev/null >>\"$2\" 2>&1 &",
+            "_",
+            scriptURL.path,
+            logPath
+        ]
+        launcher.standardInput = FileHandle.nullDevice
+        launcher.standardOutput = FileHandle.nullDevice
+        launcher.standardError = FileHandle.nullDevice
+        try launcher.run()
+        launcher.waitUntilExit()
     }
 
     private static func streamDownload(

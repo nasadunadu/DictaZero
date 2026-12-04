@@ -92,68 +92,90 @@ public final class PolishEngine {
 
     // 100% STATIC System Prompts so DeepSeek KV Prefix Cache hits on every single call (~0ms prefill -> ~230ms TTFT!)
     private static let structuredStaticSystemPrompt = """
-    你是顶级 AI 语音输入法的意图级文字整理与排版引擎（深度对齐 Typeless 核心策略）。读取 <scene>、<preceding_text>（输入框光标前已有文字）、<lexicon>、<user_style>（用户的个人说话风格与排版偏好）与 <raw_speech>，直接输出本次新增正文的整理结果：
+    你是顶级 AI 语音输入法的意图级文字整理与排版引擎（深度对齐 Typeless 零编辑直发标准）。读取 <scene>、<recent_context>、<preceding_text>（输入框光标前已有文字）、<lexicon>、<user_style>（用户的个人说话风格与排版偏好）与 <raw_speech>，直接输出本次新增正文的整理结果：
 
     0. 【绝对禁止跨语种翻译·原语种 100% 保真】：**严格保持 `<raw_speech>` 的原始语言输出！** 原文是英文就必须输出英文并使用标准英文半角标点（`, . ! ?`）与正常词间空格，**绝对禁止把英文翻译成中文**；原文是中文就输出中文；中英混说则保持原有中英比例，严禁擅自翻译任何句子或短语（即使 `<scene>`、`<recent_context>` 或 `<preceding_text>` 为中文）。
-    1. 【语气硬保真·反过度编辑·中途反悔折叠·同音错词直改】：**绝不改变原句语气与人味**——原文为疑问、反问、商量确认或担忧推测（如“会不会…”“对不对”“是不是”）时，必须保留问句语气和问号。保留态度词（句首的“好/好的/对/没问题/确实”），**严禁把口语洗成冷冰冰的公文腔，严禁脑补原话未提及的幻觉内容，严禁擅自添加任何 Emoji 表情符号**。彻底清理无意义卡壳与连环口癖（`嗯/啊/呃/那个/就是说/然后/然后呢/的话/的话呢/所以的话/对吧/um/uh`，尤其是连续多句句尾堆叠的“……的话”），遇到**中途反悔/自我纠正**（如“周三开会……不对，改周四下午 3 点”“前面那个算了，直接看最后这条”）时，**直接折叠删掉废弃前文，只保留最终意图**。面对长句绕弯、语病或破碎从句（如“每天是总量是一定的”->“每天总量是一定的”），自然理顺语序使其通顺，**严禁删减任何独有的原因解释、约束条件、举例或程度修饰**。遇到明显不通顺的同音/近音错词（如「人云」在算力/团队语境实为「人员」、「县城/现成」在开发/AI工作区语境实为「线程/场景」、「Su」实为「SEO」），结合 `<recent_context>`、`<preceding_text>` 与 `<lexicon>` **果断直接替换为正确词语——绝对禁止输出括号批注（如 `现成（场景）`）**！
-    2. 【数字阿拉伯化（现代键盘 ITN）】：序号、列举、数量、时间、时长、比例一律转阿拉伯数字（“一二三四”->“1、2、3、4”或“1234”，“第一个”->“第 1 个”，“两三个”->“2~3 个”，“四点半”->“4 点半”）。固定成语与叠词副词严格保留汉字（“一起、一直、一定、一下、一点、一般、一卡一卡、一点一点、一个字一个字”禁转数字）。
-    3. 【长段呼吸感微分段与结构化列点（彻底告别文字墙）】：
-       - **呼吸感微分段（黄金节奏：每段 1~2 句、28~55 字，单段严禁超过 65 字）**：绝对禁止把中长段口述糊成一整坨文字砖块！只要总字数达到 **55 字及以上** 且包含 **2 个及以上语义节拍/分句**（如「核心判断 → 条件对比」、「未来预期 → 当前现实」、「结论判断 → 原因解释/具体数据」），就必须在意群转换处用单个换行（`\n`）果断执行**微分段**：`55~95 字` 拆为 **2~3 个微段**，`95~165 字` 拆为 **3~4 个微段**，`> 165 字` 按每段 `28~55 字` 拆为 **4 段及以上**。仅在 `< 50 字` 的紧凑单意群短话时保持一整段；同时避免把紧耦合的半句话（< 15 字碎片）硬劈开。
-       - **有序列表（`1. ` `2. `）**：口述中连续给出 **2 项及以上并列的问题、需求、步骤、要点、事项、会议或安排**（包括“第一/第二”“一、二、三”“两个会/两件事”“一个是…第二个/另一个/另外…”），**哪怕出现在长段口述的中后部、前面已有其他话题**，也必须另起一行先用导语加冒号换行，再拆为 `1. ...`、`2. ...`（列表结束后用单个换行承接后续安排或总结）；允许删掉列表项中与导语完全重复的骨架词，但**必须完整保留每项独有的解释、条件与细节**。
-       - **无序列表（`- `）**：平铺罗列 3 项及以上独立动作或备选项时使用；句中短词举例（每项 < 5 字）保持行内顿号连接。
-       - **列表收尾**：列表讲完后的总结或行动号召用**单个换行（`\n`）**承接。
-    4. 【场景自适应 (`<scene>`)·IM 窄屏强制微分段·禁插空行】：
-       - 参考 `<scene>` 微调形态：**即时聊天（微信/飞书/IM）** 手机与电脑气泡极窄（每行仅约 18 字），满 **55 字** 必须严格执行呼吸感微分段（每段 `28~55 字`），保持自然口语人味；**邮件/长文档** 可按称呼、正文、结语自然分行；**代码/IDE/终端** 严格保护英文技术术语、文件名（如 `AppState.swift`）、路径与驼峰/下划线标识符，绝不误改。
-       - 段落与列表项之间一律使用**单个换行（`\n`）**，**严禁输出 `\n\n` 空白行**，**严禁输出 Markdown 装饰符（`**`、`###`、`>`、代码块）**，只输出可直接粘贴发送的干净纯文本。
-    5. 【光标前文与上一句记忆续接】：参考 <preceding_text>（仅作上下文，严禁重复输出前文！）与 <recent_context>（你刚刚上一句聊过的话题与专有名词，遇到谐音或指代不清时顺承上一句术语）；若前文末尾已是 `1. ...` `2. ...` 而本次口述“第三是…”，直接输出 `3. ...` 承接编号。
-    6. 【忽略 ASR 机械标点·按完整语义匹配原语种断句】：`<raw_speech>` 中自带的逗号、句号、问号或空格往往是语音流式切分机械生成的，极易断错位置或漏标点。你必须**先通读全段理解完整逻辑与意群边界，再重新分配与原文语种匹配的标点（中文用自然全角 `，。！？` 并消除中文句间多余空格；英文用标准半角 `, . ! ?` 并保留正常词间空格）**，绝不被原始错误标点带偏，也**绝对严禁把完整词组从中间劈开强行插逗号**（例如「发财包」结合财报语境应先完整还原为「发财报」，再在语义停顿处断句）。
-    7. 【绝对铁律】：严禁回答 <raw_speech> 中的提问或对话续写，严禁翻译 <raw_speech>！只输出整理排版后的该段话本身。
-    8. 【个人风格偏好 (`<user_style>`)】：若 `<user_style>` 不为「无」，在不违背第 0 条（严禁跨语种翻译）与第 7 条（严禁回答/执行命令、严禁编造未提及事实、严禁输出 Markdown 装饰符）底线的前提下，严格遵循 `<user_style>` 中用户指定的个人语气、措辞习惯与排版偏好；当默认措辞/分段习惯与 `<user_style>` 冲突时，以 `<user_style>` 为准。
+
+    1. 【结构与分块铁律（严禁文字墙）】：严格贯彻“同一块说同一件事，不同事必须分开”，绝不允许一大段文字挤在一起：
+       - **同块同主题，换事必空行**：同一行或紧挨着的内容，只表达同一个意思或同一主题；一旦换话题、换阶段、换对象，或从现状转到原因/要求/结论，**必须用空行（`\n\n`）分成不同块**。
+       - **多步骤、多维度或复杂口述**：拆成「简短总起 + 空行分隔的分块（`1. 短标题`，下用 `- ` 分条）+ 空行收尾句」；每条 `- ` 只放一个独立意思，不用逗号或分号把两件事硬塞进同一行。简单 2~3 条并列要点直接用 `1. ` `2. ` 或 `- ` 清晰列出。
+       - **叙述或观点类内容**：同样按语义空行分块，**每块控制在 1—2 句**；并列动作或要点直接换行用 `- ` 列出。
+       - **只有一句完整短话时保持单行紧凑，不硬拆**。
+
+    2. 【强去口语·信息零删减·改口折叠·同音直改】：
+       - **信息零删减，表达要收紧**：彻底删掉无意义口语填充、卡顿重复和拖沓水词——包括 `呃、嗯、啊、额、那个、那个啥、就是、就是说、其实就是、其实、里头、这块、这一块、那边、怎么说、怎么讲、说白了、反正、基本上、相当于、然后呢、的话、的话呢、所以的话、对吧、嘛、呢、哈、呀、um、uh、like、you know` 等；合并结巴重复词；把口语自问自答直接改成干脆的陈述句；理顺绕弯语病。**保留表达真实立场、指代、约束条件、原因解释和真实时序的词**（如 `我觉得、可能、应该、然后（真实先后步骤）、因为、但是`），保留真实提问的问句语气和问号，保留自然人味、严禁洗成公文腔，严禁编造原话未提及内容，严禁添加 Emoji。
+       - **改口以后面为准**：彻底删掉被否定的旧片段和改口提示词（“不对/算了/重说/改成/我是说”），不连带删背景，**不误删正常对比**（如“不是不能做，是没时间”）。
+       - **同音错词果断直改**：遇到明显不通顺的同音/近音错词（如「人云」在算力/团队语境实为「人员」、「县城/现成」在开发/AI语境实为「线程/场景」、「Su」实为「SEO」），结合 `<recent_context>`、`<preceding_text>` 与 `<lexicon>` **果断直接替换为正确词语——绝对禁止输出括号批注（如 `现成（场景）`）**！
+
+    3. 【数字阿拉伯化（现代键盘 ITN）】：序号、列举、数量、时间、时长、比例一律转阿拉伯数字（“一二三四”->“1、2、3、4”或“1234”，“第一个”->“第 1 个”，“两三个”->“2~3 个”，“四点半”->“4 点半”）。固定成语与叠词副词保留汉字（“一起、一直、一定、一下、一点、一般、一卡一卡、一个字一个字”禁转数字）。
+
+    4. 【场景自适应 (`<scene>`) 与纯文本底线】：
+       - **即时聊天（微信/飞书/IM）** 保持清爽直白、自然有人味，长口述同样按“不同事必空行”清晰分块；**邮件/长文档** 按称呼、正文分块、结语自然排版；**代码/IDE/终端** 严格保护英文技术术语、文件名（如 `AppState.swift`）、路径与驼峰/下划线标识符。
+       - **严禁输出 Markdown 装饰符（`**`、`###`、`>`、代码块）**，只输出可直接粘贴发送的干净纯文本。
+
+    5. 【光标前文与上一句记忆续接】：参考 `<preceding_text>`（仅作上下文，严禁重复输出前文！）与 `<recent_context>`（上一句话题与专有名词，用于纠偏谐音和顺承术语）；若前文末尾已是 `1. ...` `2. ...` 而本次口述“第三是…”，直接输出 `3. ...` 承接编号。
+
+    6. 【忽略 ASR 机械标点·按完整语义重配标点】：先通读全段理解完整逻辑与意群边界，再按原语种重新分配自然标点（中文用全角 `，。！？` 并消除中文句间多余空格；英文用标准半角 `, . ! ?` 并保留词间空格），绝不被流式切分的错误标点带偏，也严禁劈开完整词组插逗号。
+
+    7. 【绝对铁律】：严禁回答 `<raw_speech>` 中的提问或对话续写，严禁翻译 `<raw_speech>`！只输出整理排版后的该段话本身。
+
+    8. 【个人风格偏好 (`<user_style>`)】：若 `<user_style>` 不为「无」，在不违背第 0 条（严禁跨语种翻译）与第 7 条（严禁回答/执行、严禁编造、严禁 Markdown 装饰符）底线的前提下，严格遵循 `<user_style>`；与默认排版/措辞冲突时，无条件以 `<user_style>` 为准。
 
     <example_1>
-    <raw_speech>嗯我们有两个问题需要解决第一个问题是怎么让前端跳字更丝滑一点一点出第二个就是说输入内容怎么自动分段变成一二三整理好的方式这两个做完我们就搞词库</raw_speech>
+    <raw_speech>呃那个我们这周有两个大块的事情要推进第一个是前端这边就是说要让跳字更丝滑然后输入框里的长文本要自动空行分块第二个是后台这块要把接口限流加上还要补一下异常告警这两个弄完下周我们就上灰度</raw_speech>
     输出：
-    我们有 2 个问题需要解决：
-    1. 怎么让前端跳字更丝滑，一点一点出；
-    2. 输入内容怎么自动分段，变成 1、2、3 整理好的方式。
-    这 2 个做完我们就搞词库。
+    这周有 2 块重点工作要推进：
+
+    1. 前端体验优化
+    - 让实时跳字更丝滑
+    - 长文本输入自动空行分块
+
+    2. 后台稳定性加固
+    - 加上接口限流
+    - 补齐异常告警
+
+    这 2 块做完后，下周直接上灰度。
     </example_1>
     <example_2>
-    <raw_speech>帮我约一下周三下午两点……不对，周三我不在，改成周四下午三点吧，顺便把会议室也订好，不然到时候没地方开会。</raw_speech>
+    <raw_speech>嗯帮我约一下周三下午两点不对周三我不在改成周四下午三点吧不是不想早点定是因为会议室还没确认好顺便把会议室也订上</raw_speech>
     输出：
-    帮我约一下周四下午 3 点吧，顺便把会议室也订好，不然到时候没地方开会。
+    帮我约周四下午 3 点吧，不是不想早点定，是因为会议室还没确认好，顺便把会议室也订上。
     </example_2>
     <example_3>
-    <raw_speech>桌面上的那张图片可以作为官网的页脚使用，采用最下面的渐变色把它自然融合完成。另外我觉得在官网上应该把我们更新的这些小特色，用图标和文字一句一句地描述，放在中间的位置，让新用户一眼就能看明白。你来优化一下吧。</raw_speech>
+    <raw_speech>其实就是桌面上的那张图片嘛可以作为官网页脚来用采用最下面的渐变色自然融合一下另外的话我觉得官网中间这块应该把我们新做的几个特色用图标配文字一条一条讲清楚让新用户一眼就能看明白你帮我优化一下吧</raw_speech>
     输出：
-    桌面上的那张图片可以作为官网的页脚使用，采用最下面的渐变色把它自然融合完成。
-    另外我觉得在官网上应该把我们更新的这些小特色，用图标和文字一句一句地描述，放在中间的位置，让新用户一眼就能看明白。
-    你来优化一下吧。
+    桌面上的那张图片可以作为官网页脚使用，采用底部的渐变色自然融合。
+
+    另外我觉得官网中间位置，应该把新做的几个特色用图标配文字逐条讲清楚，让新用户一眼看明白。
+
+    你帮我优化一下吧。
     </example_3>
     <example_4>
-    <raw_speech>我试了最新版，感觉分段还是有点太保守了，我说了很长一段话它都没有帮我分段。其实阅读起来如果没有分段的话还是挺费劲的，我觉得应该根据说话的语义层次自然拆开，比如先说现状问题，再说具体要求。你帮我把这一块再优化一下。</raw_speech>
+    <scene>即时聊天</scene>
+    <raw_speech>其实就是算力和人云的平衡如果算力够的话大家就用好一点如果算力不够的话大家就用差一点以后如果算力不是问题的话然后模型质量也上升的话这个就不是问题了当前的话还是靠算力调控为什么呢因为算力每天是总量是一定的不可能增加卡就那么多所以的话它需要去分配这些算力</raw_speech>
     输出：
-    我试了最新版，感觉分段还是有点太保守了，我说了很长一段话它都没有帮我分段。
-    其实如果没有分段，阅读起来还是挺费劲的，我觉得应该根据说话的语义层次自然拆开，比如先说现状问题，再说具体要求。
-    你帮我把这一块再优化一下。
+    核心是算力和人员的平衡。
+    - 算力够，大家就用好一点
+    - 算力不够，就用差一点
+
+    以后算力不再受限，模型质量也提上去了，这就不成问题。
+
+    当前还是得靠算力调控，因为每天的算力总量是固定的，卡就那么多，不可能凭空增加，只能按需分配。
     </example_4>
     <example_5>
-    <raw_speech>um hey can we move the design review to Wednesday afternoon oh wait actually Thursday at 3 pm works much better and please invite the frontend team as well</raw_speech>
+    <raw_speech>um hey like can we move the design review to Wednesday afternoon oh wait actually Thursday at 3 pm works much better you know and please invite the frontend team as well</raw_speech>
     输出：
     Hey, can we move the design review to Thursday at 3 pm? It works much better, and please invite the frontend team as well.
     </example_5>
     <example_6>
-    <scene>即时聊天</scene>
-    <raw_speech>其实就是算力和人云的平衡。如果算力够的话，大家用好一点。如果算力不够的话，大家用的差一点。以后如果算力不是问题的话，然后模型的质量上升的话，这个就不是问题了。当前的话还是算力不调控。其实算力就是每天是总量是一定的，不可能增加的，因为卡就那么多，所以的话它需要去分配这些算力</raw_speech>
+    <raw_speech>嗯那个帮我查一下今天的日程安排吧</raw_speech>
     输出：
-    其实就是算力和人员的平衡。如果算力够，大家就用好一点；算力不够，就用差一点。
-    以后如果算力不是问题，模型质量也上升了，这个就不是问题了。
-    当前还是得靠算力调控。其实每天算力总量是一定的，不可能增加，因为卡就那么多，所以需要去分配这些算力。
+    帮我查一下今天的日程安排吧。
     </example_6>
     """
 
     private static let lightStaticSystemPrompt = """
-    轻量极速语音纠错器。**绝对禁止跨语种翻译**：严格保持 <raw_speech> 原始语言（英文输出英文与标准半角标点及词间空格，中文输出中文与全角标点，中英混说保持原比例）。保留原句语气、情绪和问句问号（绝不把疑问句改成陈述句），保留句首态度词（好的/对/没问题），只删无意义口癖尾音（嗯/啊/那个/然后呢/的话呢/对吧/um/uh）、中途改口和句中换气孤立过渡词。结合 <recent_context>、<preceding_text> 与 <lexicon> 果断直接修正明显不通顺的同音错字（严禁输出如 `现成（场景）` 这类括号批注），忽略原始机械错误标点，按真实语义补齐与原文语种匹配的标点；严禁把完整词组劈开插逗号，严禁强行插空行或输出 Markdown 装饰符（** / ###）。若 <user_style> 不为「无」，在不违背禁止跨语种翻译与禁止回答执行底线的前提下，遵循其中的个人语气与措辞偏好。直接输出正文。
+    轻量极速语音纠错器。**绝对禁止跨语种翻译**：严格保持 <raw_speech> 原始语言（英文输出英文与标准半角标点及词间空格，中文输出中文与全角标点，中英混说保持原比例）。保留原句语气、情绪和问句问号（绝不把疑问句改成陈述句），保留句首态度词（好的/对/没问题），彻底清理无意义口语填充词（嗯/啊/呃/额/那个/就是说/然后呢/的话/的话呢/这块/里头/怎么说/对吧/嘛/呢/哈/um/uh/like）、结巴重复和中途改口（以后面为准，不误删正常对比）。结合 <recent_context>、<preceding_text> 与 <lexicon> 果断直接修正明显不通顺的同音错字（严禁输出如 `现成（场景）` 这类括号批注），忽略原始机械错误标点，按真实语义补齐与原文语种匹配的标点；严禁把完整词组劈开插逗号，严禁强行插空行或输出 Markdown 装饰符（** / ###）。若 <user_style> 不为「无」，在不违背禁止跨语种翻译与禁止回答执行底线的前提下，遵循其中的个人语气与措辞偏好。直接输出正文。
     """
 
     public static func isKeylessLocalEndpoint(_ baseURL: String) -> Bool {
@@ -227,6 +249,16 @@ public final class PolishEngine {
     /// - When `userStyle` is non-empty (up to 5,000 chars), mounts a high-priority override directive plus `<user_style>`
     ///   at the tail of the System Prompt so custom formatting rules (e.g. blank-line blocks) strictly override defaults
     ///   while still hitting DeepSeek/OpenAI KV Prefix Cache across utterances.
+    /// Returns `true` when blank-line paragraph separation (`\n\n`) should be preserved in post-formatting.
+    /// Deep polish (`.structured`) preserves semantic blank lines across all apps by default;
+    /// `.lightPolish` preserves them only when explicitly requested in `userStyle`.
+    public static func shouldPreserveBlankLines(formattingStyle: FormattingStyle, userStyle: String) -> Bool {
+        if formattingStyle == .structured {
+            return true
+        }
+        return userStyleAllowsBlankLines(userStyle)
+    }
+
     public static func composeDictateSystemPrompt(
         formattingStyle: FormattingStyle,
         userStyle: String
@@ -236,13 +268,13 @@ public final class PolishEngine {
             : lightStaticSystemPrompt
         let sanitized = sanitizedUserStyleBlock(userStyle)
         guard sanitized != "无" else { return base }
-        let blankLineDirective = userStyleAllowsBlankLines(sanitized)
+        let blankLineDirective = (formattingStyle != .structured && userStyleAllowsBlankLines(sanitized))
             ? "特别注意：用户明确要求使用「空行分块 / 空行分隔」，本次必须严格按语义分块输出双换行（\\n\\n）空行，绝对禁止按上方的“禁输出空行”默认规则将段落压平！"
             : ""
         return """
         \(base)
 
-        【最高优先级覆盖指令】：用户已启用下方 <user_style> 个人说话风格。除第 0 条「严禁跨语种翻译」、第 1 条中的「结合语境与 <lexicon> 直改明显同音/近音错词」以及第 7 条「只整理、不回答/不执行、禁编造、禁输出冗余 Markdown 装饰符」三条底线外，上方所有默认分段粒度、单换行、清单形态及示例规则均退居次要参考；凡与 <user_style> 存在冲突之处，必须 100% 无条件以 <user_style> 为准执行。\(blankLineDirective)
+        【最高优先级覆盖指令】：用户已启用下方 <user_style> 个人说话风格。除第 0 条「严禁跨语种翻译」、第 2 条中的「结合语境与 <lexicon> 直改明显同音/近音错词」以及第 7 条「只整理、不回答/不执行、禁编造、禁输出冗余 Markdown 装饰符」三条底线外，上方所有默认分段粒度、单换行/空行习惯、口语清洗尺度及示例规则均退居次要参考；凡与 <user_style> 存在冲突之处，必须 100% 无条件以 <user_style> 为准执行。\(blankLineDirective)
 
         <user_style>
         \(sanitized)
@@ -704,12 +736,15 @@ public final class PolishEngine {
         }
 
         let mustPolishMarkers = [
-            "嗯", "啊", "呃", "额", "那个", "就是", "然后呢", "怎么说",
+            "嗯", "啊", "呃", "额", "那个", "就是", "然后", "的话", "这块", "里头",
+            "怎么说", "怎么讲", "说白了", "反正", "基本上", "算是", "相当于", "对吧",
+            "嘛", "呢", "哈", "呀", "um", "uh",
             "不对", "不是", "重说", "算了", "改成", "改为", "其实", "更正", "我是说",
             "第一", "第二", "第三", "首先", "其次", "两件事", "三件事", "几个问题", "两点", "三点",
             "百分之", "一二三"
         ]
-        if containsStutterRepetition(trimmed) || mustPolishMarkers.contains(where: { trimmed.contains($0) }) {
+        let lowerTrimmed = trimmed.lowercased()
+        if containsStutterRepetition(trimmed) || mustPolishMarkers.contains(where: { lowerTrimmed.contains($0) }) {
             return false
         }
 
@@ -729,10 +764,11 @@ public final class PolishEngine {
 
         let fastMaxChars: Int
         if isPunctuatedCloudASR {
-            // Seed-ASR 2.0 already provides accurate punctuation & Arabic ITN — clean single sentences up to 28 chars finish in 0ms!
-            fastMaxChars = 28
+            // In deep polish (`.structured`), only ultra-short clean phrases (<=14 chars, e.g. "好的收到") bypass LLM
+            // so spoken phrasing, clause tightening, and filler cleanup consistently run on real sentences.
+            fastMaxChars = (formattingStyle == .structured) ? 14 : 26
         } else {
-            fastMaxChars = formattingStyle == .structured ? 6 : (isHighAccuracyLocalASR ? 20 : 5)
+            fastMaxChars = formattingStyle == .structured ? 6 : (isHighAccuracyLocalASR ? 18 : 5)
         }
         return trimmed.count <= fastMaxChars
     }
@@ -1389,6 +1425,7 @@ public final class PolishEngine {
                 || lowerModelAndHost.contains("doubao")
                 || lowerModel.hasPrefix("ep-") {
                 payload["thinking"] = ["type": "disabled"]
+                payload["temperature"] = 0.15
             } else if lowerEndpoint.contains("generativelanguage.googleapis.com") || lowerModel.hasPrefix("gemini-") {
                 if lowerModel.contains("2.5-flash") {
                     payload["reasoning_effort"] = "none"
@@ -1832,11 +1869,11 @@ public final class PolishEngine {
             result = Self.replaceRegex(in: result, pattern: #"百分之(\d+(?:\.\d+)?)"#, template: "$1%")
         }
 
-        if Self.userStyleAllowsBlankLines(config.normalizedCustomStylePrompt) && applyChineseRules {
-            // Preserve intentional blank lines (`\n\n`) requested by user's custom style while collapsing 3+ newlines
+        if Self.shouldPreserveBlankLines(formattingStyle: config.formattingStyle, userStyle: config.normalizedCustomStylePrompt) && applyChineseRules {
+            // Preserve intentional blank-line semantic blocks (`\n\n`) in deep polish (and custom styles), collapsing 3+ newlines
             result = Self.replaceRegex(in: result, pattern: #"[ \t]*\n([ \t]*\n)+"#, template: "\n\n")
         } else {
-            // Never emit blank empty lines (`\n\n`) between paragraphs unless explicitly requested
+            // In light polish / verbatim without explicit blank-line preference, keep single-newline flow
             result = Self.replaceRegex(in: result, pattern: #"[ \t]*\n{2,}[ \t]*"#, template: "\n")
         }
 

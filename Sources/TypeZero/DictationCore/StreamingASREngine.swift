@@ -293,6 +293,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     private var senseVoiceHandle: OpaquePointer?
     private let seedASRClient = VolcSeedASRClient()
     private let openAIASRClient = OpenAITranscriptionClient()
+    private let openAIRealtimeClient = OpenAIRealtimeASRClient()
     private let decodeQueue = DispatchQueue(label: "io.github.typezero.sensevoice.decode", qos: .userInteractive)
     private let audioControlQueue = DispatchQueue(label: "io.github.typezero.audio.control", qos: .userInteractive)
 
@@ -307,12 +308,16 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     private var lastDecodedSampleCount: Int = 0
     private var isDecodingChunk: Bool = false
 
-    // Polyphase CoreAudio resampler for 16kHz Int16 Seed-ASR streaming
+    // Polyphase CoreAudio resamplers for 16kHz Int16 (Seed-ASR) & 24kHz Int16 (OpenAI Realtime)
     private let pcmConverterLock = NSLock()
     private var pcm16Converter: AVAudioConverter?
     private var pcm16SourceFormat: AVAudioFormat?
     private let pcm16TargetFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: false)
+    private var pcm24kConverter: AVAudioConverter?
+    private var pcm24kSourceFormat: AVAudioFormat?
+    private let pcm24kTargetFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24_000, channels: 1, interleaved: false)
     private var activeSessionUsesAppleSpeechFailover: Bool = false
+    private var activeSessionUsesOpenAIRealtime: Bool = false
 
     // Lightweight inline VAD state
     private var hasDetectedSpeechInSegment: Bool = false
@@ -348,13 +353,19 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         activeSessionUsesCloudSeedASR || activeSessionUsesOpenAIASR
     }
 
-    /// Latest live streaming transcript across Seed-ASR or local SenseVoice (empty for batch OpenAI Whisper).
+    /// Latest live streaming transcript across Seed-ASR, OpenAI Realtime, or local SenseVoice (empty for batch OpenAI HTTP).
     public var currentLiveStreamingDraft: String {
         sampleLock.lock()
         let usingVolc = activeSessionUsesCloudSeedASR
         let usingOpenAI = activeSessionUsesOpenAIASR
+        let usingOpenAIRealtime = activeSessionUsesOpenAIRealtime
         let localSnap = latestTranscript
         sampleLock.unlock()
+        if usingOpenAIRealtime {
+            let liveSnap = openAIRealtimeClient.currentServerTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !liveSnap.isEmpty { return liveSnap }
+            return localSnap.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         if usingOpenAI { return "" }
         if usingVolc {
             let serverSnap = seedASRClient.currentServerTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -391,7 +402,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     public var useCloudTrialRelay: Bool = false
     public var cloudTrialJWT: String = ""
     public var openAIASRBaseURL: String = "https://api.openai.com/v1"
-    public var openAIASRModel: String = "gpt-4o-mini-transcribe"
+    public var openAIASRModel: String = OpenAITranscriptionClient.defaultFileModel
     public var openAIASRAPIKey: String = ""
     public var enableWhisperAGC: Bool = true
     public var speechLocale: String = "auto"
@@ -440,6 +451,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     public override init() {
         super.init()
         setupSeedASRCallbacks()
+        setupOpenAIRealtimeCallbacks()
         NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange,
             object: nil,
@@ -508,6 +520,48 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             audioControlQueue,
             devBlock
         )
+    }
+
+    private func setupOpenAIRealtimeCallbacks() {
+        openAIRealtimeClient.onTranscriptUpdate = { [weak self] text, isDefinite in
+            guard let self, !text.isEmpty else { return }
+            self.sampleLock.lock()
+            let usingRealtime = self.activeSessionUsesOpenAIRealtime
+            let capturing = self.isCaptureActive
+            let tok = self.activeSessionToken
+            var shouldEmit = false
+            if usingRealtime && capturing && tok != 0 {
+                self.didFlushMicroPauseTail = isDefinite
+                if text != self.latestTranscript || isDefinite {
+                    self.latestTranscript = text
+                    shouldEmit = true
+                }
+            }
+            self.sampleLock.unlock()
+            if shouldEmit {
+                AudioLevelBus.shared.pushRecognizedCount(text.count)
+                DispatchQueue.main.async {
+                    self.onTokenizedPartialResult?(tok, text, isDefinite)
+                    self.onPartialResult?(text, isDefinite)
+                }
+            }
+        }
+
+        openAIRealtimeClient.onConnectionError = { [weak self] errMsg in
+            guard let self else { return }
+            self.sampleLock.lock()
+            let wasRealtime = self.activeSessionUsesOpenAIRealtime
+            let tok = self.activeSessionToken
+            if wasRealtime {
+                // Keep `activeSessionUsesOpenAIASR = true` so `finishStreaming` seamlessly falls back
+                // to HTTP `gpt-transcribe` (and local SenseVoice FP32) on the full lossless backup buffer.
+                self.activeSessionUsesOpenAIRealtime = false
+            }
+            self.sampleLock.unlock()
+            if wasRealtime {
+                ContextInjector.appendInjectionTrace("openaiRealtime fallbackToBatch token=\(tok) reason=\(errMsg.prefix(80))")
+            }
+        }
     }
 
     private func setupSeedASRCallbacks() {
@@ -1072,6 +1126,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         let maxBackupSamples = self.activeMaxBackupSamples
         let currentlyVolcCloud = self.activeSessionUsesCloudSeedASR
         let currentlyOpenAICloud = self.activeSessionUsesOpenAIASR
+        let currentlyOpenAIRealtime = self.activeSessionUsesOpenAIRealtime
         let currentlyAppleFailover = self.activeSessionUsesAppleSpeechFailover
         let hwSampleRate = Double(self.currentSampleRate)
         let currentlyAnyCloud = currentlyVolcCloud || currentlyOpenAICloud
@@ -1102,7 +1157,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             self.didFlushMicroPauseTail = false
             self.totalVoiceSamplesInSegment += count
             self.consecutiveSilentSamples = 0
-            if currentlyOpenAICloud {
+            if currentlyOpenAICloud && !currentlyOpenAIRealtime {
                 // Drive subtle rhythmic progress indicator in the floating capsule while recording for batch cloud ASR
                 let stepSamples = max(1, Int(self.currentSampleRate) / 5) // ~200ms of speech per rhythm pulse
                 virtualOpenAICount = max(1, self.totalVoiceSamplesInSegment / stepSamples)
@@ -1130,6 +1185,11 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             let pcm16 = self.convertMonoFloatTo16kHzPCM16(channel0: channel0, count: count, rawRMS: rawRMS, isVoice: isVoiceFrame)
             if !pcm16.isEmpty {
                 self.seedASRClient.appendPCM16Samples(pcm16)
+            }
+        } else if currentlyOpenAIRealtime {
+            let pcm24k = self.convertMonoFloatTo24kHzPCM16(channel0: channel0, count: count, rawRMS: rawRMS, isVoice: isVoiceFrame)
+            if !pcm24k.isEmpty {
+                self.openAIRealtimeClient.appendPCM16Samples24k(pcm24k)
             }
         } else if currentlyAppleFailover {
             self.appendMonoSamplesToFallbackRequest(channel0: channel0, count: count, sampleRate: hwSampleRate)
@@ -1187,6 +1247,8 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             }
             sampleLock.unlock()
 
+            let wantOpenAIRealtime = wantOpenAIASR && OpenAITranscriptionClient.isRealtimeStreamingModel(openAIASRModel)
+
             if wantCloudSeedASR,
                let monoFloatFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: recordingFormat.sampleRate, channels: 1, interleaved: false),
                let targetFmt = pcm16TargetFormat {
@@ -1196,6 +1258,17 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                     pcm16Converter = AVAudioConverter(from: monoFloatFmt, to: targetFmt)
                 } else {
                     pcm16Converter?.reset()
+                }
+                pcmConverterLock.unlock()
+            } else if wantOpenAIRealtime,
+                      let monoFloatFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: recordingFormat.sampleRate, channels: 1, interleaved: false),
+                      let target24kFmt = pcm24kTargetFormat {
+                pcmConverterLock.lock()
+                if pcm24kSourceFormat?.sampleRate != monoFloatFmt.sampleRate || pcm24kConverter == nil {
+                    pcm24kSourceFormat = monoFloatFmt
+                    pcm24kConverter = AVAudioConverter(from: monoFloatFmt, to: target24kFmt)
+                } else {
+                    pcm24kConverter?.reset()
                 }
                 pcmConverterLock.unlock()
             }
@@ -1227,6 +1300,14 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                         dialogContext: dialogContext
                     )
                 }
+            } else if wantOpenAIRealtime {
+                openAIRealtimeClient.startSession(
+                    baseURL: openAIASRBaseURL,
+                    model: openAIASRModel,
+                    apiKey: cleanOpenAIKey,
+                    hotwords: contextualStrings,
+                    languageLocale: localeIdentifier
+                )
             } else if wantOpenAIASR {
                 openAIASRClient.prewarmConnection(baseURL: openAIASRBaseURL, apiKey: cleanOpenAIKey)
             }
@@ -1243,6 +1324,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             activeMaxBackupSamples = maxBackupSamples
             activeSessionUsesCloudSeedASR = wantCloudSeedASR
             activeSessionUsesOpenAIASR = wantOpenAIASR
+            activeSessionUsesOpenAIRealtime = wantOpenAIRealtime
             activeSessionUsesAppleSpeechFailover = false
             openAIActiveHotwords = wantOpenAIASR ? contextualStrings : []
             openAIActiveLocale = localeIdentifier
@@ -1277,6 +1359,11 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                 let prePCM16 = Self.resampleFloatTo16kHzInt16(preRollToInject, sourceRate: Double(hwRate))
                 if !prePCM16.isEmpty {
                     seedASRClient.appendPCM16Samples(prePCM16)
+                }
+            } else if wantOpenAIRealtime && !preRollToInject.isEmpty {
+                let prePCM24k = Self.resampleFloatTo24kHzInt16(preRollToInject, sourceRate: Double(hwRate))
+                if !prePCM24k.isEmpty {
+                    openAIRealtimeClient.appendPCM16Samples24k(prePCM24k)
                 }
             }
 
@@ -1591,6 +1678,84 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         return Array(UnsafeBufferPointer(start: int16Ptr, count: Int(dstBuf.frameLength)))
     }
 
+    private func convertMonoFloatTo24kHzPCM16(
+        channel0: UnsafePointer<Float>,
+        count: Int,
+        rawRMS: Float,
+        isVoice: Bool
+    ) -> [Int16] {
+        pcmConverterLock.lock()
+        defer { pcmConverterLock.unlock() }
+        guard let converter = pcm24kConverter,
+              let srcFmt = pcm24kSourceFormat,
+              let dstFmt = pcm24kTargetFormat,
+              let srcBuf = AVAudioPCMBuffer(pcmFormat: srcFmt, frameCapacity: AVAudioFrameCount(count)),
+              let srcData = srcBuf.floatChannelData?[0] else {
+            return []
+        }
+        srcBuf.frameLength = AVAudioFrameCount(count)
+        if enableWhisperAGC && isVoice && rawRMS > 0.0018 && rawRMS < 0.045 {
+            let gain = min(4.5, max(1.0, 0.065 / rawRMS))
+            for i in 0..<count {
+                let v = channel0[i] * gain
+                srcData[i] = (v > 0.65 || v < -0.65) ? tanh(v) : v
+            }
+        } else {
+            srcData.update(from: channel0, count: count)
+        }
+
+        let outCap = AVAudioFrameCount(ceil(Double(count) * 24_000.0 / srcFmt.sampleRate) + 16)
+        guard let dstBuf = AVAudioPCMBuffer(pcmFormat: dstFmt, frameCapacity: outCap) else { return [] }
+
+        var didSupply = false
+        var convErr: NSError?
+        converter.convert(to: dstBuf, error: &convErr) { _, outStatus in
+            if !didSupply {
+                didSupply = true
+                outStatus.pointee = .haveData
+                return srcBuf
+            }
+            outStatus.pointee = .noDataNow
+            return nil
+        }
+        guard convErr == nil, dstBuf.frameLength > 0, let int16Ptr = dstBuf.int16ChannelData?[0] else {
+            return []
+        }
+        return Array(UnsafeBufferPointer(start: int16Ptr, count: Int(dstBuf.frameLength)))
+    }
+
+    public static func resampleFloatTo24kHzInt16(_ samples: [Float], sourceRate: Double) -> [Int16] {
+        guard !samples.isEmpty,
+              let srcFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sourceRate, channels: 1, interleaved: false),
+              let dstFmt = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24_000, channels: 1, interleaved: false),
+              let converter = AVAudioConverter(from: srcFmt, to: dstFmt),
+              let srcBuf = AVAudioPCMBuffer(pcmFormat: srcFmt, frameCapacity: AVAudioFrameCount(samples.count)),
+              let srcData = srcBuf.floatChannelData?[0] else {
+            return []
+        }
+        srcBuf.frameLength = AVAudioFrameCount(samples.count)
+        samples.withUnsafeBufferPointer { ptr in
+            if let base = ptr.baseAddress {
+                srcData.update(from: base, count: samples.count)
+            }
+        }
+        let outCap = AVAudioFrameCount(ceil(Double(samples.count) * 24_000.0 / sourceRate) + 32)
+        guard let dstBuf = AVAudioPCMBuffer(pcmFormat: dstFmt, frameCapacity: outCap) else { return [] }
+        var supplied = false
+        var err: NSError?
+        converter.convert(to: dstBuf, error: &err) { _, outStatus in
+            if !supplied {
+                supplied = true
+                outStatus.pointee = .haveData
+                return srcBuf
+            }
+            outStatus.pointee = .endOfStream
+            return nil
+        }
+        guard err == nil, dstBuf.frameLength > 0, let int16Ptr = dstBuf.int16ChannelData?[0] else { return [] }
+        return Array(UnsafeBufferPointer(start: int16Ptr, count: Int(dstBuf.frameLength)))
+    }
+
     public static func resampleFloatTo16kHzInt16(_ samples: [Float], sourceRate: Double) -> [Int16] {
         guard !samples.isEmpty,
               let srcFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sourceRate, channels: 1, interleaved: false),
@@ -1781,6 +1946,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         let sessionToken: UInt64
         let wasVolcCloud: Bool
         let wasOpenAICloud: Bool
+        let wasOpenAIRealtime: Bool
         let hadSpeech: Bool
         let trailingSilenceSec: Double
         let backup: [Float]
@@ -1796,8 +1962,10 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         let tok = activeSessionToken
         let wasVolc = activeSessionUsesCloudSeedASR
         let wasOpenAI = activeSessionUsesOpenAIASR
+        let wasOpenAIRealtime = activeSessionUsesOpenAIRealtime
         activeSessionUsesCloudSeedASR = false
         activeSessionUsesOpenAIASR = false
+        activeSessionUsesOpenAIRealtime = false
         activeSessionToken = 0
         let hadAnySpeech = hasDetectedSpeechOverall
         let silenceSec = hadAnySpeech ? (Double(consecutiveSilentSamples) / Double(max(1, Int(currentSampleRate)))) : 0.0
@@ -1812,6 +1980,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             sessionToken: tok,
             wasVolcCloud: wasVolc,
             wasOpenAICloud: wasOpenAI,
+            wasOpenAIRealtime: wasOpenAIRealtime,
             hadSpeech: hadAnySpeech,
             trailingSilenceSec: silenceSec,
             backup: backupSamples,
@@ -1862,6 +2031,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
 
         let wasUsingVolcCloud = snap.wasVolcCloud
         let wasUsingOpenAICloud = snap.wasOpenAICloud
+        let wasUsingOpenAIRealtime = snap.wasOpenAIRealtime
         let hadAnySpeech = snap.hadSpeech
         let backupSamples = snap.backup
         let backupSR = snap.sr
@@ -1870,13 +2040,35 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         let elapsed = snap.elapsed
 
         if wasUsingOpenAICloud {
+            if wasUsingOpenAIRealtime {
+                if !hadAnySpeech && openAIRealtimeClient.currentServerTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    openAIRealtimeClient.stopAndReset()
+                    clearSessionBuffers()
+                    return ("", elapsed)
+                }
+                if let liveFinal = await openAIRealtimeClient.finishAndAwaitFinalTranscript(timeoutMs: 3600),
+                   !liveFinal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    clearSessionBuffers()
+                    DispatchQueue.main.async { [weak self] in
+                        self?.onCloudSessionSucceeded?()
+                    }
+                    return (liveFinal.trimmingCharacters(in: .whitespacesAndNewlines), elapsed)
+                }
+                openAIRealtimeClient.stopAndReset()
+            }
+
             guard hadAnySpeech, backupSamples.count > Int(backupSR) / 8 else {
                 clearSessionBuffers()
                 return ("", elapsed)
             }
 
             let baseURL = self.openAIASRBaseURL
-            let model = self.openAIASRModel
+            // If Realtime streaming model dropped/timed out, transparently fail over to HTTP `gpt-transcribe`
+            // because Realtime-only models (`gpt-live-transcribe`) are rejected by `/v1/audio/transcriptions`.
+            let configuredModel = self.openAIASRModel
+            let model = OpenAITranscriptionClient.isRealtimeStreamingModel(configuredModel)
+                ? OpenAITranscriptionClient.defaultFileModel
+                : configuredModel
             let apiKey = self.openAIASRAPIKey
             let agc = self.enableWhisperAGC
 
@@ -2125,6 +2317,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         cloudWatchdogTimer?.cancel()
         cloudWatchdogTimer = nil
         seedASRClient.stopAndReset()
+        openAIRealtimeClient.stopAndReset()
         AudioLevelBus.shared.reset()
         clearSessionBuffers()
         audioControlQueue.async { [weak self] in
@@ -2204,6 +2397,8 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         pcmConverterLock.lock()
         pcm16Converter = nil
         pcm16SourceFormat = nil
+        pcm24kConverter = nil
+        pcm24kSourceFormat = nil
         pcmConverterLock.unlock()
     }
 
@@ -2213,6 +2408,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         latestTranscript = ""
         activeSessionUsesCloudSeedASR = false
         activeSessionUsesOpenAIASR = false
+        activeSessionUsesOpenAIRealtime = false
         activeSessionUsesAppleSpeechFailover = false
         openAIActiveHotwords = []
         activeSegmentSamples.removeAll(keepingCapacity: true)

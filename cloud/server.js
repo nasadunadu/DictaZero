@@ -1192,6 +1192,7 @@ async function createApp(customDbPath, options = {}) {
       const upstreamPayload = {
         model: "deepseek-flash",
         stream: wantStream,
+        temperature: 0.15,
         max_tokens: Math.min(Number(req.body?.max_tokens || 600), 800),
         thinking: { type: "disabled" },
         messages,
