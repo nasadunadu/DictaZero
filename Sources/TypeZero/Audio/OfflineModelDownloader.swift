@@ -136,6 +136,7 @@ public final class OfflineModelDownloader: NSObject, URLSessionDownloadDelegate,
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
+            let bgFM = FileManager.default
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
             proc.arguments = ["-xjf", archiveDest.path, "-C", modelsRoot.path]
@@ -143,13 +144,13 @@ public final class OfflineModelDownloader: NSObject, URLSessionDownloadDelegate,
             do {
                 try proc.run()
                 proc.waitUntilExit()
-                try? fm.trashItem(at: archiveDest, resultingItemURL: nil)
+                try? bgFM.trashItem(at: archiveDest, resultingItemURL: nil)
                 self.cleanupSession(session)
 
                 let modelPath = modelsRoot
                     .appendingPathComponent("sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2025-09-09/model.onnx")
                     .path
-                if proc.terminationStatus == 0 && fm.fileExists(atPath: modelPath) {
+                if proc.terminationStatus == 0 && bgFM.fileExists(atPath: modelPath) {
                     Task { @MainActor in
                         self.onProgress?(1.0, "离线满血底座安装完成")
                         self.onCompletion?(true, "✅ 本机 886MB SenseVoice FP32 离线满血底座已安装并激活")
@@ -160,7 +161,7 @@ public final class OfflineModelDownloader: NSObject, URLSessionDownloadDelegate,
                     }
                 }
             } catch {
-                try? fm.trashItem(at: archiveDest, resultingItemURL: nil)
+                try? bgFM.trashItem(at: archiveDest, resultingItemURL: nil)
                 self.cleanupSession(session)
                 Task { @MainActor in
                     self.onCompletion?(false, "❌ 解压失败：\(error.localizedDescription)")
