@@ -166,7 +166,7 @@ private struct CloudErrorResponse: Codable {
     let message: String?
 }
 
-public enum CloudAuthError: LocalizedError {
+public enum CloudAuthError: LocalizedError, Sendable {
     case invalidURL
     case serverError(String)
 
