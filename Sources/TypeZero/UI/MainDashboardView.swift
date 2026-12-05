@@ -493,7 +493,7 @@ public struct MainDashboardView: View {
         let badges: [(lang: ResolvedAppLanguage, glyph: String)] = [
             (.en, "E"),
             (.zhHans, "中"),
-            (.ja, "日")
+            (.ja, "あ")
         ]
 
         return HStack(spacing: 2) {

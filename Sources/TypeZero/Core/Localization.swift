@@ -23,7 +23,7 @@ public enum ResolvedAppLanguage: String, CaseIterable, Codable, Identifiable, Se
         switch self {
         case .zhHans: return "中"
         case .en: return "EN"
-        case .ja: return "日"
+        case .ja: return "あ"
         }
     }
 
