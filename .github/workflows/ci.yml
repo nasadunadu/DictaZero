@@ -47,6 +47,8 @@ jobs:
         run: ./scripts/setup-vendor.sh
 
       - name: Run Static Lint Gate (T0)
+        env:
+          CHECK_TEST_DISCIPLINE: ${{ github.event_name == 'pull_request' && '1' || '0' }}
         run: ./scripts/qa-lint.sh
 
       - name: Run Release (-O) Swift Testing, Chaos & RSS Leak Suite

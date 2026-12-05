@@ -341,4 +341,9 @@ struct ErrorAndBoundaryTests {
         #expect(!res.text.contains("建议如下") && !res.text.contains("区分材质"))
         #expect(!streamedToScreen.contains("建议如下") && !streamedToScreen.contains("区分材质"))
     }
+
+    @Test("Synthetic hardware event marker stays pinned to TZSY (0x545A_5359)")
+    func syntheticEventMarkerInvariant() {
+        #expect(HotkeyMonitor.syntheticEventMarker == 0x545A_5359)
+    }
 }

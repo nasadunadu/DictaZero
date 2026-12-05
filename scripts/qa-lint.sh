@@ -8,7 +8,7 @@ cd "$ROOT_DIR"
 
 MODE="${1:---all}"
 
-echo "==> [QA-Lint 1/6] Checking canonical VERSION consistency across all 6 surfaces..."
+echo "==> [QA-Lint 1/7] Checking canonical VERSION consistency across all 6 surfaces..."
 if [ ! -f "$ROOT_DIR/VERSION" ]; then
     echo "  ✗ Missing root VERSION file!" >&2
     exit 1
@@ -78,16 +78,16 @@ if errors:
 print(f"  ✓ All 6 version surfaces aligned on v{ver} (Build {build}).")
 PY
 
-echo "==> [QA-Lint 2/6] Running Gitleaks secret & credential scan..."
+echo "==> [QA-Lint 2/7] Running Gitleaks secret & credential scan..."
 gitleaks dir . --no-banner --redact
 echo "  ✓ Zero leaked credentials."
 
-echo "==> [QA-Lint 3/6] Running ShellCheck on automation scripts..."
+echo "==> [QA-Lint 3/7] Running ShellCheck on automation scripts..."
 chmod +x scripts/*.sh
 shellcheck scripts/*.sh
 echo "  ✓ All shell scripts clean."
 
-echo "==> [QA-Lint 4/6] Checking Node.js syntax (cloud & hooks)..."
+echo "==> [QA-Lint 4/7] Checking Node.js syntax (cloud & hooks)..."
 for js in cloud/*.js .agents/hooks/*.mjs; do
     [ -f "$js" ] || continue
     node --check "$js"
@@ -100,17 +100,53 @@ if [ -d "cloud/tests" ]; then
 fi
 echo "  ✓ Node.js syntax valid."
 
-echo "==> [QA-Lint 5/6] Running Lychee offline static link & asset check..."
+echo "==> [QA-Lint 5/7] Running Lychee offline static link & asset check..."
 lychee --config "$ROOT_DIR/.lychee.toml" --offline --root-dir "$ROOT_DIR/site" \
     site/*.html site/en/*.html site/ja/*.html site/guide/*.html \
     site/vs-typeless/*.html site/vs-shandianshuo/*.html
 echo "  ✓ All website HTML internal links & assets resolved."
 
 if [ "$MODE" != "--site-only" ]; then
-    echo "==> [QA-Lint 6/6] Running SwiftLint AST safety gate (--strict)..."
+    echo "==> [QA-Lint 6/7] Running SwiftLint AST safety gate (--strict)..."
     swiftlint lint --strict --quiet
     echo "  ✓ SwiftLint strict AST gate passed (0 force-unwraps / 0 force-try / 0 force-cast)."
 fi
+
+echo "==> [QA-Lint 7/7] Checking architecture & policy invariants..."
+python3 - "$ROOT_DIR" <<'PY'
+import pathlib, re, sys
+
+root = pathlib.Path(sys.argv[1])
+errors = []
+
+# 1. Windows CI must stay manual/PR-scoped (never auto-triggered on macOS v* tags)
+win_wf = root / ".github/workflows/build-windows.yml"
+if win_wf.exists():
+    wf_txt = win_wf.read_text(encoding="utf-8")
+    if re.search(r"^\s*tags\s*:", wf_txt, re.M):
+        errors.append(".github/workflows/build-windows.yml must not auto-trigger on git tags (keep workflow_dispatch + PR windows/**)")
+
+# 2. Prevent monolithic bloat in AppState.swift (extract new subsystems into AppState+<Feature>.swift extensions)
+app_state = root / "Sources/TypeZero/Core/AppState.swift"
+if app_state.exists():
+    line_count = len(app_state.read_text(encoding="utf-8").splitlines())
+    max_lines = 2350
+    if line_count > max_lines:
+        errors.append(f"Sources/TypeZero/Core/AppState.swift has {line_count} lines (budget <= {max_lines}); extract new logic into AppState+<Feature>.swift")
+
+# 3. Keep DeepSeek thinking disabled in PolishEngine to protect sub-300ms TTFT
+polish = root / "Sources/TypeZero/DictationCore/PolishEngine.swift"
+if polish.exists():
+    p_txt = polish.read_text(encoding="utf-8")
+    if 'payload["thinking"] = ["type": "disabled"]' not in p_txt:
+        errors.append('PolishEngine.swift missing payload["thinking"] = ["type": "disabled"] latency guard')
+
+if errors:
+    for e in errors:
+        print(f"  ✗ {e}", file=sys.stderr)
+    sys.exit(1)
+print("  ✓ Architecture & policy invariants verified (Windows CI cadence, AppState line budget, DeepSeek thinking guard).")
+PY
 
 if [ "${CHECK_MERGE_HYGIENE:-0}" = "1" ] && [ -f "$ROOT_DIR/.unlock-dictation-core" ]; then
     echo "  ✗ .unlock-dictation-core temporary lock-override file still exists! Move it to Trash before merging." >&2
