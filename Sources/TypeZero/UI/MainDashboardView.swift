@@ -159,13 +159,7 @@ public struct MainDashboardView: View {
                         .background(TZTheme.emeraldSoft)
                         .clipShape(Capsule())
                 } else if tab == .language {
-                    Text(appState.resolvedAppLanguage.shortBadge)
-                        .font(TZFont.mono(9.5, weight: .bold))
-                        .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkSecondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(isSelected ? TZTheme.accentSoft : TZTheme.recessedWell.opacity(0.8))
-                        .clipShape(Capsule())
+                    sidebarLanguageTriBadges(isSelected: isSelected)
                 }
             }
             .padding(.leading, 12)
@@ -492,6 +486,39 @@ public struct MainDashboardView: View {
 
     private var effectiveScheme: ColorScheme {
         appState.llmConfig.appearance.colorScheme ?? systemScheme
+    }
+
+    private func sidebarLanguageTriBadges(isSelected: Bool) -> some View {
+        let activeLang = appState.resolvedAppLanguage
+        let badges: [(lang: ResolvedAppLanguage, glyph: String)] = [
+            (.en, "E"),
+            (.zhHans, "中"),
+            (.ja, "日")
+        ]
+
+        return HStack(spacing: 2) {
+            ForEach(badges, id: \.lang.id) { item in
+                let active = (activeLang == item.lang)
+                Text(item.glyph)
+                    .font(.system(size: 8.8, weight: active ? .bold : .medium, design: .rounded))
+                    .foregroundStyle(active ? Color.white : TZTheme.inkMuted.opacity(0.85))
+                    .frame(width: 15.5, height: 14.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(active ? TZTheme.accent : Color.clear)
+                    )
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isSelected ? TZTheme.accentSoft.opacity(0.75) : TZTheme.recessedWell.opacity(0.85))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(isSelected ? TZTheme.accent.opacity(0.26) : TZTheme.cardBorder.opacity(0.7), lineWidth: 0.7)
+        )
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func sidebarEnginesTabPill(isSelected: Bool) -> some View {
