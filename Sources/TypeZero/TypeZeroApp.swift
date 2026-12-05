@@ -99,7 +99,7 @@ private struct TypeZeroMenuBarPopover: View {
                             Circle()
                                 .fill(ready ? TZTheme.emerald : TZTheme.amber)
                                 .frame(width: 6, height: 6)
-                            Text(ready ? "就绪" : "待授权")
+                            Text(ready ? L10n.t("status.ready") : L10n.t("status.needsPermission"))
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(ready ? TZTheme.emerald : TZTheme.amber)
                         }
@@ -109,7 +109,7 @@ private struct TypeZeroMenuBarPopover: View {
                         .clipShape(Capsule())
                     }
                     HStack(spacing: 4) {
-                        Text("按")
+                        Text(L10n.t("menubar.pressPrefix"))
                             .font(.system(size: 10.5))
                             .foregroundStyle(TZTheme.inkMuted)
                         Text(appState.activeTriggerCompactLabel)
@@ -123,7 +123,7 @@ private struct TypeZeroMenuBarPopover: View {
                                 RoundedRectangle(cornerRadius: 4.5, style: .continuous)
                                     .strokeBorder(TZTheme.cardBorder, lineWidth: 0.7)
                             )
-                        Text("随时开口 · \(activeEngineShortText)")
+                        Text(L10n.f("menubar.speakAnytime", activeEngineShortText))
                             .font(.system(size: 10.5))
                             .foregroundStyle(TZTheme.inkMuted)
                             .lineLimit(1)
@@ -134,8 +134,8 @@ private struct TypeZeroMenuBarPopover: View {
 
             // 2. Compact Today & Total Telemetry Strip
             HStack(spacing: 8) {
-                statMiniTile(label: "今日口述", value: formatNum(appState.todayCharactersDictated), unit: "字")
-                statMiniTile(label: "累计成稿", value: formatNum(appState.totalCharactersDictated), unit: "字")
+                statMiniTile(label: L10n.t("menubar.stat.today"), value: formatNum(appState.todayCharactersDictated), unit: L10n.t("unit.chars"))
+                statMiniTile(label: L10n.t("menubar.stat.total"), value: formatNum(appState.totalCharactersDictated), unit: L10n.t("unit.chars"))
             }
 
             if let upd = appState.availableUpdate {
@@ -146,7 +146,7 @@ private struct TypeZeroMenuBarPopover: View {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.down.circle.fill")
                             .font(.system(size: 11.5))
-                        Text("发现新版本 \(upd.tag) · 点击升级")
+                        Text(L10n.f("menubar.updateAvailable", upd.tag))
                             .font(.system(size: 12, weight: .semibold))
                         Spacer()
                         Image(systemName: "chevron.right")
@@ -170,7 +170,7 @@ private struct TypeZeroMenuBarPopover: View {
                     Image(systemName: "macwindow")
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(.white)
-                    Text("打开 TypeZero 主界面")
+                    Text(L10n.t("menubar.openMainWindow"))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
                     Spacer()
@@ -241,8 +241,8 @@ private struct TypeZeroMenuBarPopover: View {
                     icon: "clock.fill",
                     tint: TZTheme.accent,
                     tintSoft: TZTheme.accentSoft,
-                    title: "口述历史",
-                    subtitle: "\(appState.history.count) 条"
+                    title: L10n.t("menubar.quick.history"),
+                    subtitle: L10n.f("menubar.quick.historyCount", appState.history.count)
                 ) {
                     presentMainWindow(tab: .history)
                 }
@@ -251,8 +251,8 @@ private struct TypeZeroMenuBarPopover: View {
                     icon: "book.closed.fill",
                     tint: TZTheme.emerald,
                     tintSoft: TZTheme.emeraldSoft,
-                    title: "个人词库",
-                    subtitle: "\(appState.lexiconStore.entries.count) 词"
+                    title: L10n.t("menubar.quick.dictionary"),
+                    subtitle: L10n.f("menubar.quick.dictionaryCount", appState.lexiconStore.entries.count)
                 ) {
                     presentMainWindow(tab: .dictionary)
                 }
@@ -261,8 +261,8 @@ private struct TypeZeroMenuBarPopover: View {
                     icon: "gearshape.fill",
                     tint: TZTheme.cyan,
                     tintSoft: TZTheme.cyanSoft,
-                    title: "偏好设置",
-                    subtitle: "快捷键 · 外观"
+                    title: L10n.t("menubar.quick.settings"),
+                    subtitle: L10n.t("menubar.quick.settingsSubtitle")
                 ) {
                     presentMainWindow(tab: .settings)
                 }
@@ -277,7 +277,7 @@ private struct TypeZeroMenuBarPopover: View {
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(TZTheme.cyan)
                                 .frame(width: 18)
-                            Text("翻译")
+                            Text(L10n.t("menubar.translate"))
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(TZTheme.inkPrimary)
                             Text("Beta")
@@ -350,15 +350,15 @@ private struct TypeZeroMenuBarPopover: View {
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(TZTheme.accent)
                                 .frame(width: 18)
-                            Text("麦克风")
+                            Text(L10n.t("menubar.microphone"))
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(TZTheme.inkPrimary)
                             Circle()
                                 .fill(appState.resolvedMicRoute.isPreferredDisconnected ? TZTheme.amber : Color(red: 0.07, green: 0.80, blue: 0.44))
                                 .frame(width: 6.5, height: 6.5)
                             Spacer(minLength: 4)
-                            Menu(appState.llmConfig.preferredMicDeviceUID == "auto" ? "自动 · \(appState.activeResolvedMicName)" : appState.activeResolvedMicName) {
-                                Button("自动（推荐）") { appState.selectMicDevice(uid: "auto", name: "") }
+                            Menu(appState.llmConfig.preferredMicDeviceUID == "auto" ? "\(L10n.t("common.auto")) · \(appState.activeResolvedMicName)" : appState.activeResolvedMicName) {
+                                Button(L10n.t("menubar.micAutoRecommended")) { appState.selectMicDevice(uid: "auto", name: "") }
                                 ForEach(AudioInputDeviceCategory.allCases, id: \.rawValue) { cat in
                                     let catDevs = appState.availableInputDevices.filter { $0.category == cat }
                                     if !catDevs.isEmpty {
@@ -400,7 +400,7 @@ private struct TypeZeroMenuBarPopover: View {
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(TZTheme.inkSecondary)
                         .frame(width: 18)
-                    Text("在程序坞显示图标")
+                    Text(L10n.t("menubar.showInDock"))
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(TZTheme.inkPrimary)
                     Spacer()
@@ -420,7 +420,7 @@ private struct TypeZeroMenuBarPopover: View {
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(TZTheme.inkSecondary)
                         .frame(width: 18)
-                    Text("听写时自动静音")
+                    Text(L10n.t("menubar.autoMute"))
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(TZTheme.inkPrimary)
                     Spacer()
@@ -451,7 +451,7 @@ private struct TypeZeroMenuBarPopover: View {
                         Image(systemName: "arrow.triangle.2.circlepath")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(updateHovered ? TZTheme.accent : TZTheme.inkSecondary)
-                        Text(appState.isCheckingForUpdate ? "检查中…" : "检查更新")
+                        Text(appState.isCheckingForUpdate ? L10n.t("update.checking") : L10n.t("update.check"))
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(TZTheme.inkSecondary)
                         Text("v\(appState.currentAppVersion)")
@@ -481,7 +481,7 @@ private struct TypeZeroMenuBarPopover: View {
                     HStack(spacing: 4.5) {
                         Image(systemName: "power")
                             .font(.system(size: 11, weight: .semibold))
-                        Text("退出")
+                        Text(L10n.t("menubar.quit"))
                             .font(.system(size: 11.5, weight: .semibold))
                         Text("⌘Q")
                             .font(TZFont.mono(9.5))
@@ -572,11 +572,11 @@ private struct TypeZeroMenuBarPopover: View {
     }
 
     private var activeEngineShortText: String {
-        if appState.isOfficialCloudTrialActive { return "自研云端引擎" }
+        if appState.isOfficialCloudTrialActive { return L10n.t("menubar.engine.official") }
         switch appState.llmConfig.asrProvider {
-        case .volcSeedASR: return "豆包 2.0"
+        case .volcSeedASR: return L10n.t("asr.volcSeedASR.pill")
         case .openAIWhisper: return appState.isGroqASRSelected ? "Groq" : "OpenAI"
-        case .localSenseVoice: return "本地离线"
+        case .localSenseVoice: return L10n.t("sidebar.badge.offline")
         }
     }
 

@@ -13,14 +13,14 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 13) {
-                Text("设置")
+                Text(L10n.t("sidebar.settings"))
                     .font(TZFont.title(24))
                     .foregroundStyle(TZTheme.inkPrimary)
 
                 TZSegmentedBar(
                     items: SettingsSectionTab.allCases.map { tab in
                         TZSegmentedBar.Item(
-                            title: tab.rawValue,
+                            title: tab.title,
                             icon: tab.icon,
                             isSelected: appState.selectedSettingsTab == tab
                         ) {
@@ -82,14 +82,14 @@ struct SettingsView: View {
 
     private var generalTabContent: some View {
         VStack(alignment: .leading, spacing: 18) {
-            TZGroupedSection(title: "快捷键与交互") {
+            TZGroupedSection(title: L10n.t("settings.section.hotkeys")) {
                 // Row 1: Primary Dictation Hotkey
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("语音听写快捷键")
+                        Text(L10n.t("settings.hotkey.dictateTitle"))
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(TZTheme.inkPrimary)
-                        Text("在任意输入框按下原语种听写上屏")
+                        Text(L10n.t("settings.hotkey.dictateSubtitle"))
                             .font(.system(size: 11.5))
                             .foregroundStyle(TZTheme.inkMuted)
                     }
@@ -98,19 +98,19 @@ struct SettingsView: View {
 
                     if appState.isRecordingShortcut {
                         HStack(spacing: 7) {
-                            Text("按下任意修饰键或组合键…")
+                            Text(L10n.t("settings.hotkey.pressAny"))
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 11)
                                 .padding(.vertical, 5.5)
                                 .background(Capsule().fill(TZTheme.accent))
-                            Button("取消") { appState.cancelShortcutCapture() }
+                            Button(L10n.t("common.cancel")) { appState.cancelShortcutCapture() }
                                 .buttonStyle(TZSecondaryButtonStyle(compact: true))
                         }
                     } else {
                         TZKeycapView(label: appState.activeTriggerCompactLabel, size: .medium, highlighted: true)
 
-                        Menu("切换预设") {
+                        Menu(L10n.t("settings.hotkey.presets")) {
                             ForEach(TriggerKeyOption.presetMatrixOrder) { opt in
                                 Button {
                                     appState.setDictateTriggerKey(opt)
@@ -141,7 +141,7 @@ struct SettingsView: View {
                                 Image(systemName: "record.circle")
                                     .font(.system(size: 10.5))
                                     .foregroundStyle(TZTheme.accent)
-                                Text("录制")
+                                Text(L10n.t("settings.hotkey.record"))
                             }
                         }
                         .buttonStyle(TZSecondaryButtonStyle(compact: true))
@@ -152,13 +152,13 @@ struct SettingsView: View {
 
                 TZHairline(leadingInset: 16)
 
-                settingsControlRow(title: "触发方式", subtitle: "听写与双语翻译通用 · 录音中按 Esc 随时取消并撤回已上屏草稿") {
+                settingsControlRow(title: L10n.t("settings.trigger.title"), subtitle: L10n.t("settings.trigger.subtitle")) {
                     TZSegmentedBar(
                         items: [
-                            .init(title: "点按启停", isSelected: appState.triggerBehavior == .tapToggle) {
+                            .init(title: L10n.t("settings.trigger.tap"), isSelected: appState.triggerBehavior == .tapToggle) {
                                 appState.triggerBehavior = .tapToggle
                             },
-                            .init(title: "按住说话", isSelected: appState.triggerBehavior == .holdToTalk) {
+                            .init(title: L10n.t("settings.trigger.hold"), isSelected: appState.triggerBehavior == .holdToTalk) {
                                 appState.triggerBehavior = .holdToTalk
                             }
                         ],
@@ -169,13 +169,13 @@ struct SettingsView: View {
 
                 TZHairline(leadingInset: 16)
 
-                settingsControlRow(title: "上屏方式", subtitle: "支持前端实时逐字跳出或说完瞬间贴入") {
+                settingsControlRow(title: L10n.t("settings.output.title"), subtitle: L10n.t("settings.output.subtitle")) {
                     TZSegmentedBar(
                         items: [
-                            .init(title: "逐字流式", isSelected: appState.llmConfig.enableLiveInlineTyping) {
+                            .init(title: L10n.t("settings.output.streaming"), isSelected: appState.llmConfig.enableLiveInlineTyping) {
                                 appState.llmConfig.enableLiveInlineTyping = true
                             },
-                            .init(title: "松手瞬贴", isSelected: !appState.llmConfig.enableLiveInlineTyping) {
+                            .init(title: L10n.t("settings.output.instantPaste"), isSelected: !appState.llmConfig.enableLiveInlineTyping) {
                                 appState.llmConfig.enableLiveInlineTyping = false
                             }
                         ],
@@ -188,10 +188,10 @@ struct SettingsView: View {
             microphoneInputSection
 
             // Appearance & Floating HUD Pickers (Refined Apple System Settings Grade Thumbnails!)
-            TZGroupedSection(title: "外观与悬浮胶囊") {
+            TZGroupedSection(title: L10n.t("settings.section.appearance")) {
                 VStack(alignment: .leading, spacing: 15) {
                     VStack(alignment: .leading, spacing: 9) {
-                        Text("界面外观")
+                        Text(L10n.t("settings.appearance.theme"))
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(TZTheme.inkPrimary)
                         HStack(spacing: 11) {
@@ -204,7 +204,7 @@ struct SettingsView: View {
                     TZHairline()
 
                     VStack(alignment: .leading, spacing: 9) {
-                        Text("悬浮听写胶囊")
+                        Text(L10n.t("settings.appearance.pill"))
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(TZTheme.inkPrimary)
                         HStack(spacing: 11) {
@@ -218,33 +218,33 @@ struct SettingsView: View {
             }
 
             // Smart Switches
-            TZGroupedSection(title: "智能体验") {
-                settingsSwitchRow(icon: "pause.circle.fill", tint: TZTheme.accent, title: "听写时自动暂停媒体并静音", subtitle: "开始说话暂停音乐/视频并防漏音，结束自动续播", isOn: $appState.llmConfig.enableAutoMuteDuringDictation)
+            TZGroupedSection(title: L10n.t("settings.section.smart")) {
+                settingsSwitchRow(icon: "pause.circle.fill", tint: TZTheme.accent, title: L10n.t("settings.switch.autoMute.title"), subtitle: L10n.t("settings.switch.autoMute.subtitle"), isOn: $appState.llmConfig.enableAutoMuteDuringDictation)
                 TZHairline(leadingInset: 54)
-                settingsSwitchRow(icon: "hare.fill", tint: TZTheme.emerald, title: "28 字内短句免检直通", subtitle: "干净短句跳过云端排版，极速落字", isOn: $appState.llmConfig.enableFastBypassForShortPhrases)
+                settingsSwitchRow(icon: "hare.fill", tint: TZTheme.emerald, title: L10n.t("settings.switch.fastBypass.title"), subtitle: L10n.t("settings.switch.fastBypass.subtitle"), isOn: $appState.llmConfig.enableFastBypassForShortPhrases)
                 TZHairline(leadingInset: 54)
-                settingsSwitchRow(icon: "waveform.and.mic", tint: TZTheme.cyan, title: "气声耳语自动增益 (25dB)", subtitle: "办公室小声说话也能清晰识别", isOn: $appState.llmConfig.enableWhisperAGC)
+                settingsSwitchRow(icon: "waveform.and.mic", tint: TZTheme.cyan, title: L10n.t("settings.switch.whisperAGC.title"), subtitle: L10n.t("settings.switch.whisperAGC.subtitle"), isOn: $appState.llmConfig.enableWhisperAGC)
                 TZHairline(leadingInset: 54)
-                settingsSwitchRow(icon: "textformat.abc", tint: TZTheme.accent, title: "中英文盘古留白与数字规整", subtitle: "自动在中文与英文数字间补齐空格", isOn: $appState.llmConfig.enablePanguSpacing)
+                settingsSwitchRow(icon: "textformat.abc", tint: TZTheme.accent, title: L10n.t("settings.switch.pangu.title"), subtitle: L10n.t("settings.switch.pangu.subtitle"), isOn: $appState.llmConfig.enablePanguSpacing)
                 TZHairline(leadingInset: 54)
-                settingsSwitchRow(icon: "brain.head.profile", tint: TZTheme.amber, title: "改字无感自学习词库", subtitle: "监测到手动修正专有名词时自动沉淀", isOn: $appState.llmConfig.enableAutoLearn)
+                settingsSwitchRow(icon: "brain.head.profile", tint: TZTheme.amber, title: L10n.t("settings.switch.autoLearn.title"), subtitle: L10n.t("settings.switch.autoLearn.subtitle"), isOn: $appState.llmConfig.enableAutoLearn)
                 TZHairline(leadingInset: 54)
-                settingsSwitchRow(icon: "bubble.left.fill", tint: TZTheme.cyan, title: "聊天与终端去句末句号", subtitle: "在飞书、微信与终端中输出更自然", isOn: $appState.llmConfig.stripTrailingPeriodInChatApps)
+                settingsSwitchRow(icon: "bubble.left.fill", tint: TZTheme.cyan, title: L10n.t("settings.switch.stripPeriod.title"), subtitle: L10n.t("settings.switch.stripPeriod.subtitle"), isOn: $appState.llmConfig.stripTrailingPeriodInChatApps)
                 TZHairline(leadingInset: 54)
-                settingsSwitchRow(icon: "dock.rectangle", tint: TZTheme.inkSecondary, title: "在程序坞 (Dock) 显示图标", subtitle: "关闭后仅静默常驻顶部菜单栏", isOn: $appState.llmConfig.showInDock)
+                settingsSwitchRow(icon: "dock.rectangle", tint: TZTheme.inkSecondary, title: L10n.t("settings.switch.showInDock.title"), subtitle: L10n.t("settings.switch.showInDock.subtitle"), isOn: $appState.llmConfig.showInDock)
             }
 
             // Permissions & Maintenance
-            TZGroupedSection(title: "系统权限与维护") {
+            TZGroupedSection(title: L10n.t("settings.section.permissions")) {
                 HStack(spacing: 8) {
-                    TZPermissionPill(title: "麦克风", ok: appState.micAuthorized)
-                    TZPermissionPill(title: "辅助功能上屏", ok: appState.accessibilityGranted)
+                    TZPermissionPill(title: L10n.t("menubar.microphone"), ok: appState.micAuthorized)
+                    TZPermissionPill(title: L10n.t("settings.perm.accessibility"), ok: appState.accessibilityGranted)
                     Spacer()
-                    Button("请求权限") { appState.requestAllPermissions() }
+                    Button(L10n.t("settings.perm.request")) { appState.requestAllPermissions() }
                         .buttonStyle(TZSecondaryButtonStyle(compact: true))
-                    Button("重置缓存") { appState.resetStaleTCCAndOpenSettings() }
+                    Button(L10n.t("settings.perm.resetTCC")) { appState.resetStaleTCCAndOpenSettings() }
                         .buttonStyle(TZSecondaryButtonStyle(compact: true))
-                    Button("新手引导") { appState.showOnboardingSheet = true }
+                    Button(L10n.t("settings.perm.onboarding")) { appState.showOnboardingSheet = true }
                         .buttonStyle(TZSecondaryButtonStyle(compact: true))
                 }
                 .padding(.horizontal, 16)
@@ -258,7 +258,7 @@ struct SettingsView: View {
     @ViewBuilder
     private var microphoneInputSection: some View {
         let route = effectiveMicRoute
-        let activeName = route.effectiveDevice?.name ?? "系统默认麦克风"
+        let activeName = route.effectiveDevice?.name ?? L10n.t("settings.mic.systemDefault")
         let rateSuffix = route.effectiveDevice?.sampleRateLabel ?? ""
         let isDisconnected = route.isPreferredDisconnected
         let showPicker = effectiveShouldShowMicPicker
@@ -267,23 +267,23 @@ struct SettingsView: View {
 
         let subtitleText: String = {
             if isDisconnected {
-                let offlineLabel = savedName.isEmpty ? "外接设备" : savedName
-                return "「\(offlineLabel)」已断开（等待重连）· 暂由 \(activeName) 代录"
+                let offlineLabel = savedName.isEmpty ? L10n.t("settings.mic.externalDevice") : savedName
+                return L10n.f("settings.mic.disconnectedFallback", offlineLabel, activeName)
             }
             if !showPicker {
-                return rateSuffix.isEmpty ? "当前使用：\(activeName)" : "当前使用：\(activeName) · \(rateSuffix)"
+                return rateSuffix.isEmpty ? L10n.f("settings.mic.using", activeName) : L10n.f("settings.mic.usingWithRate", activeName, rateSuffix)
             }
             if route.reason == .bluetoothA2DPBypass {
-                return "当前使用：\(activeName)（智能保护蓝牙音质）"
+                return L10n.f("settings.mic.usingBluetoothSafe", activeName)
             }
-            return rateSuffix.isEmpty ? "当前使用：\(activeName)" : "当前使用：\(activeName) · \(rateSuffix)"
+            return rateSuffix.isEmpty ? L10n.f("settings.mic.using", activeName) : L10n.f("settings.mic.usingWithRate", activeName, rateSuffix)
         }()
 
-        TZGroupedSection(title: "麦克风与音频输入") {
+        TZGroupedSection(title: L10n.t("settings.mic.sectionTitle")) {
             VStack(alignment: .leading, spacing: 11) {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("输入设备")
+                        Text(L10n.t("settings.mic.inputDevice"))
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(TZTheme.inkPrimary)
 
@@ -320,17 +320,17 @@ struct SettingsView: View {
                                     }
                                 }
                             )) {
-                                Text("自动（推荐）").tag("auto")
+                                Text(L10n.t("menubar.micAutoRecommended")).tag("auto")
                                 if isDisconnected {
-                                    let offlineLabel = savedName.isEmpty ? "已选设备" : savedName
-                                    Text("\(offlineLabel)（离线）").tag(appState.llmConfig.preferredMicDeviceUID)
+                                    let offlineLabel = savedName.isEmpty ? L10n.t("settings.mic.selectedDevice") : savedName
+                                    Text(L10n.f("settings.mic.offlineTag", offlineLabel)).tag(appState.llmConfig.preferredMicDeviceUID)
                                 }
                                 ForEach(AudioInputDeviceCategory.allCases, id: \.rawValue) { cat in
                                     let catDevices = effectiveMicDevices.filter { $0.category == cat }
                                     if !catDevices.isEmpty {
                                         Section(cat.sectionTitle) {
                                             ForEach(catDevices) { dev in
-                                                Text(dev.isBluetooth ? "\(dev.name)（通话模式）" : dev.name).tag(dev.uid)
+                                                Text(dev.isBluetooth ? L10n.f("settings.mic.bluetoothHFP", dev.name) : dev.name).tag(dev.uid)
                                             }
                                         }
                                     }
@@ -375,21 +375,21 @@ struct SettingsView: View {
                             Image(systemName: effectiveIsMicTesting ? "stop.circle.fill" : "waveform")
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(effectiveIsMicTesting ? TZTheme.accent : TZTheme.inkSecondary)
-                            Text(effectiveIsMicTesting ? "停止测音" : "测音")
+                            Text(effectiveIsMicTesting ? L10n.t("settings.mic.stopTest") : L10n.t("settings.mic.test"))
                         }
                     }
                     .buttonStyle(TZSecondaryButtonStyle(compact: true))
                 }
 
                 if route.reason == .explicitUserSelection && (route.effectiveDevice?.isBluetooth == true) {
-                    Text("提示：录音期间蓝牙耳机将短暂切为通话模式（约 1~5 秒），松手后立即恢复高音质立体声。")
+                    Text(L10n.t("settings.mic.bluetoothNotice"))
                         .font(.system(size: 11))
                         .foregroundStyle(TZTheme.inkMuted)
                 }
 
                 if effectiveIsMicTesting {
                     HStack(spacing: 12) {
-                        Text("正在测音 · 说话查看音量")
+                        Text(L10n.t("settings.mic.testingHint"))
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(TZTheme.inkSecondary)
 
@@ -681,7 +681,7 @@ struct SettingsView: View {
 
     private var accountTabContent: some View {
         VStack(alignment: .leading, spacing: 18) {
-            TZGroupedSection(title: "TypeZero 账户") {
+            TZGroupedSection(title: L10n.t("settings.account.sectionTitle")) {
                 if let user = appState.cloudUser {
                     let trial = user.effectiveTrial
                     VStack(alignment: .leading, spacing: 14) {
@@ -695,16 +695,16 @@ struct SettingsView: View {
                                         .font(.system(size: 14.5, weight: .semibold))
                                         .foregroundStyle(TZTheme.inkPrimary)
                                 }
-                                Text(String(format: "已累计开口成文 %d 字 · 省时约 %.1f 小时", appState.totalCharactersDictated, appState.estimatedTimeSavedHours))
+                                Text(L10n.f("settings.account.usageSummary", appState.totalCharactersDictated, appState.estimatedTimeSavedHours))
                                     .font(TZFont.mono(11.5))
                                     .foregroundStyle(TZTheme.inkMuted)
                             }
                             Spacer()
                             VStack(alignment: .trailing, spacing: 2) {
-                                Text(trial.isUsable ? "\(trial.remainingPercent)%" : (trial.isExpired ? "已到期" : "已用完"))
+                                Text(trial.isUsable ? "\(trial.remainingPercent)%" : (trial.isExpired ? L10n.t("settings.account.expired") : L10n.t("settings.account.exhausted")))
                                     .font(TZFont.metric(24))
                                     .foregroundStyle(trial.isUsable ? (trial.isLow ? TZTheme.amber : TZTheme.emerald) : TZTheme.amber)
-                                Text(trial.daysRemaining.map { trial.isUsable ? "自研引擎 · 剩 \($0) 天" : "1 个月体验已结束" } ?? "自研云端引擎")
+                                Text(trial.daysRemaining.map { trial.isUsable ? L10n.f("settings.account.daysLeft", $0) : L10n.t("settings.account.trialEnded") } ?? L10n.t("menubar.engine.official"))
                                     .font(.system(size: 11))
                                     .foregroundStyle(TZTheme.inkMuted)
                             }
@@ -713,23 +713,23 @@ struct SettingsView: View {
                         TZHairline()
 
                         HStack(spacing: 8) {
-                            Button("管理语音/文字引擎") {
+                            Button(L10n.t("settings.account.manageEngines")) {
                                 withAnimation(.easeOut(duration: 0.14)) {
                                     appState.selectedTab = .engines
                                 }
                             }
                             .buttonStyle(TZSecondaryButtonStyle(compact: true))
 
-                            Button("API 开通教程 ↗") {
+                            Button(L10n.t("settings.account.apiGuide")) {
                                 NSWorkspace.shared.open(CloudAuthClient.byokGuideURL)
                             }
                             .buttonStyle(TZSecondaryButtonStyle(compact: true))
 
                             Spacer()
 
-                            Button("刷新状态") { Task { await appState.refreshCloudAccount() } }
+                            Button(L10n.t("settings.account.refresh")) { Task { await appState.refreshCloudAccount() } }
                                 .buttonStyle(TZSecondaryButtonStyle(compact: true))
-                            Button("退出登录") { appState.logoutCloudAccount() }
+                            Button(L10n.t("settings.account.signOut")) { appState.logoutCloudAccount() }
                                 .buttonStyle(TZSecondaryButtonStyle(compact: true, destructive: true))
                         }
                     }
@@ -738,15 +738,15 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("登录账号，免费领取 1 个月 TypeZero 自研云端引擎")
+                                Text(L10n.t("settings.account.guestTitle"))
                                     .font(.system(size: 14.5, weight: .bold))
                                     .foregroundStyle(TZTheme.inkPrimary)
-                                Text("赠送 30 天（300 分钟语音识别 + 1,500 次智能成文），零配置开箱即用")
+                                Text(L10n.t("settings.account.guestSubtitle"))
                                     .font(.system(size: 12))
                                     .foregroundStyle(TZTheme.inkSecondary)
                             }
                             Spacer()
-                            Button("立即去领取 →") {
+                            Button(L10n.t("settings.account.claimNow")) {
                                 appState.enginePanelTargetMode = .official
                                 withAnimation(.easeOut(duration: 0.14)) {
                                     appState.selectedTab = .engines
@@ -759,14 +759,14 @@ struct SettingsView: View {
                 }
             }
 
-            TZGroupedSection(title: "官方增容码 / 老友兑换码") {
+            TZGroupedSection(title: L10n.t("settings.voucher.sectionTitle")) {
                 VStack(alignment: .leading, spacing: 10) {
                     TZVoucherDrawerView(appState: appState)
                 }
                 .padding(16)
             }
 
-            TZGroupedSection(title: "软件更新与关于") {
+            TZGroupedSection(title: L10n.t("settings.about.sectionTitle")) {
                 HStack(spacing: 12) {
                     TZBrandEmblemView(size: 36)
                     VStack(alignment: .leading, spacing: 2) {
@@ -778,29 +778,29 @@ struct SettingsView: View {
                                 .font(TZFont.mono(11))
                                 .foregroundStyle(TZTheme.inkMuted)
                         }
-                        Text(appState.availableUpdate.map { "发现新版本 \($0.tag)，支持应用内校验无损升级" } ?? "当前已是最新版本")
+                        Text(appState.availableUpdate.map { L10n.f("settings.about.updateAvailable", $0.tag) } ?? L10n.t("settings.about.upToDate"))
                             .font(.system(size: 12))
                             .foregroundStyle(TZTheme.inkSecondary)
                     }
                     Spacer()
-                    Button("新手引导") {
+                    Button(L10n.t("settings.perm.onboarding")) {
                         appState.showOnboardingSheet = true
                     }
                     .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
 
-                    Button("API 配置教程 ↗") {
+                    Button(L10n.t("settings.about.apiGuide")) {
                         NSWorkspace.shared.open(CloudAuthClient.byokGuideURL)
                     }
                     .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
 
                     if appState.availableUpdate != nil {
-                        Button(appState.isInstallingUpdate ? "更新中…" : "一键升级并重启") {
+                        Button(appState.isInstallingUpdate ? L10n.t("update.installing") : L10n.t("settings.about.upgradeRestart")) {
                             Task { await appState.installAvailableUpdate() }
                         }
                         .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
                         .disabled(appState.isInstallingUpdate)
                     } else {
-                        Button(appState.isCheckingForUpdate ? "检查中…" : "检查更新") {
+                        Button(appState.isCheckingForUpdate ? L10n.t("update.checking") : L10n.t("update.check")) {
                             Task { await appState.checkForUpdates(manual: true) }
                         }
                         .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))

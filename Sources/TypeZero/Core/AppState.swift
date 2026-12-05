@@ -43,6 +43,9 @@ public final class AppState: ObservableObject {
             if oldValue.preferredMicDeviceUID != llmConfig.preferredMicDeviceUID {
                 syncASREngineConfig()
             }
+            if oldValue.appLanguage != llmConfig.appLanguage {
+                syncLocalizationFromConfig()
+            }
             saveConfig()
         }
     }
@@ -305,6 +308,7 @@ public final class AppState: ObservableObject {
         self.configURL = dir.appendingPathComponent("config.json")
 
         loadConfig()
+        syncLocalizationFromConfig()
         loadHistory()
         self.apiKeyInput = KeychainHelper.loadAPIKey(for: llmConfig.selectedProvider)
         if !forQAPreview {

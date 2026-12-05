@@ -30,7 +30,7 @@ struct BilingualTranslationView: View {
         HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
-                    Text("双语翻译")
+                    Text(L10n.t("sidebar.translation"))
                         .font(TZFont.title(25))
                         .foregroundStyle(TZTheme.inkPrimary)
                     Text("Beta")
@@ -42,7 +42,7 @@ struct BilingualTranslationView: View {
                         .clipShape(Capsule())
                         .overlay(Capsule().strokeBorder(TZTheme.cyan.opacity(0.32), lineWidth: 0.8))
                 }
-                Text("独立于语音输入法的双语口述翻译通道 · 先纠错原稿，再按纠错稿翻译直上屏")
+                Text(L10n.t("translation.subtitle"))
                     .font(.system(size: 12.5))
                     .foregroundStyle(TZTheme.inkMuted)
             }
@@ -50,7 +50,7 @@ struct BilingualTranslationView: View {
             Spacer()
 
             HStack(spacing: 8) {
-                Text(appState.llmConfig.enableTranslationHotkey ? "已启用" : "已关闭")
+                Text(appState.llmConfig.enableTranslationHotkey ? L10n.t("common.enabled") : L10n.t("common.disabled"))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(appState.llmConfig.enableTranslationHotkey ? TZTheme.cyan : TZTheme.inkMuted)
                 Toggle("", isOn: $appState.llmConfig.enableTranslationHotkey)
@@ -73,18 +73,18 @@ struct BilingualTranslationView: View {
         HStack(spacing: 10) {
             workflowStep(
                 step: "1",
-                title: "按独立翻译键开口说",
-                detail: "当前触发键 \(appState.activeTranslateTriggerCompactLabel)，与日常口述完全独立"
+                title: L10n.t("translation.step1.title"),
+                detail: L10n.f("translation.step1.detail", appState.activeTranslateTriggerCompactLabel)
             )
             workflowStep(
                 step: "2",
-                title: "先纠错源语原稿",
-                detail: "自动纠同音错字、去口癖，悬浮胶囊实时亮绿核对"
+                title: L10n.t("translation.step2.title"),
+                detail: L10n.t("translation.step2.detail")
             )
             workflowStep(
                 step: "3",
-                title: "译文直接上屏",
-                detail: "严格基于已纠错原稿翻译，仅译文落入当前输入框"
+                title: L10n.t("translation.step3.title"),
+                detail: L10n.t("translation.step3.detail")
             )
         }
     }
@@ -125,10 +125,10 @@ struct BilingualTranslationView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2.5) {
-                    Text("翻译触发快捷键")
+                    Text(L10n.t("translation.hotkey.title"))
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(TZTheme.inkPrimary)
-                    Text("自动防冲突检测，不会与日常听写键（\(appState.activeTriggerCompactLabel)）冲突")
+                    Text(L10n.f("translation.hotkey.subtitle", appState.activeTriggerCompactLabel))
                         .font(.system(size: 11.5))
                         .foregroundStyle(TZTheme.inkMuted)
                 }
@@ -138,19 +138,19 @@ struct BilingualTranslationView: View {
                 if appState.llmConfig.enableTranslationHotkey {
                     if appState.isRecordingTranslateShortcut {
                         HStack(spacing: 7) {
-                            Text("按下任意修饰键或组合键…")
+                            Text(L10n.t("settings.hotkey.pressAny"))
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 11)
                                 .padding(.vertical, 5.5)
                                 .background(Capsule().fill(TZTheme.cyan))
-                            Button("取消") { appState.cancelShortcutCapture() }
+                            Button(L10n.t("common.cancel")) { appState.cancelShortcutCapture() }
                                 .buttonStyle(TZSecondaryButtonStyle(compact: true))
                         }
                     } else {
                         TZKeycapView(label: appState.activeTranslateTriggerCompactLabel, size: .medium, highlighted: false)
 
-                        Menu("切换预设") {
+                        Menu(L10n.t("settings.hotkey.presets")) {
                             ForEach(TriggerKeyOption.presetMatrixOrder) { opt in
                                 Button {
                                     appState.setTranslateTriggerKey(opt)
@@ -181,13 +181,13 @@ struct BilingualTranslationView: View {
                                 Image(systemName: "record.circle")
                                     .font(.system(size: 10.5))
                                     .foregroundStyle(TZTheme.cyan)
-                                Text("录制")
+                                Text(L10n.t("settings.hotkey.record"))
                             }
                         }
                         .buttonStyle(TZSecondaryButtonStyle(compact: true))
                     }
                 } else {
-                    Text("开启右上角开关后可配置")
+                    Text(L10n.t("translation.hotkey.disabledHint"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(TZTheme.inkMuted)
                 }
@@ -210,17 +210,17 @@ struct BilingualTranslationView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 2.5) {
-                    Text("翻译语种方向")
+                    Text(L10n.t("translation.direction.title"))
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(TZTheme.inkPrimary)
-                    Text("支持 Top 10 常用语种互译，菜单栏弹窗也可随时一键切换")
+                    Text(L10n.t("translation.direction.subtitle"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(TZTheme.inkMuted)
                 }
 
                 Spacer()
 
-                Text("复用\(appState.isOfficialCloudTrialActive ? "超级 VIP" : appState.llmConfig.selectedProvider.shortName)")
+                Text(L10n.f("translation.direction.reusing", appState.isOfficialCloudTrialActive ? L10n.t("sidebar.badge.superVIP") : appState.llmConfig.selectedProvider.shortName))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(TZTheme.accent)
                     .padding(.horizontal, 9)
@@ -231,7 +231,7 @@ struct BilingualTranslationView: View {
 
             HStack(spacing: 10) {
                 HStack(spacing: 6) {
-                    Text("说话语言")
+                    Text(L10n.t("translation.direction.source"))
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(TZTheme.inkMuted)
                     Picker("", selection: Binding(
@@ -264,10 +264,10 @@ struct BilingualTranslationView: View {
                         .overlay(Circle().strokeBorder(TZTheme.cardBorder, lineWidth: 0.9))
                 }
                 .buttonStyle(.plain)
-                .help("互换说话语言与目标语种")
+                .help(L10n.t("translation.direction.swapTooltip"))
 
                 HStack(spacing: 6) {
-                    Text("翻译为")
+                    Text(L10n.t("translation.direction.target"))
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(TZTheme.inkMuted)
                     Picker("", selection: Binding(
@@ -304,7 +304,7 @@ struct BilingualTranslationView: View {
                     Image(systemName: "info.circle.fill")
                         .font(.system(size: 11))
                         .foregroundStyle(TZTheme.amber)
-                    Text("离线 SenseVoice 仅支持中/英/日/韩语音输入，说「\(appState.translationSourceOption.displayName)」建议切换超级 VIP 或云端语音识别")
+                    Text(L10n.f("translation.cloudASRHint", appState.translationSourceOption.displayName))
                         .font(.system(size: 11.5))
                         .foregroundStyle(TZTheme.amber)
                 }
@@ -326,12 +326,12 @@ struct BilingualTranslationView: View {
     private var recentTranslationsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("最近翻译记录")
+                Text(L10n.t("translation.recent.title"))
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(TZTheme.inkPrimary)
                 Spacer()
                 if !recentTranslations.isEmpty {
-                    Button("查看全部历史") {
+                    Button(L10n.t("translation.recent.viewAll")) {
                         appState.selectedTab = .history
                     }
                     .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
@@ -343,7 +343,7 @@ struct BilingualTranslationView: View {
                     Image(systemName: "waveform.and.magnifyingglass")
                         .font(.system(size: 16))
                         .foregroundStyle(TZTheme.inkMuted)
-                    Text("还没有翻译记录。点击任意输入框，按 \(appState.activeTranslateTriggerCompactLabel) 说一句试试吧。")
+                    Text(L10n.f("translation.recent.empty", appState.activeTranslateTriggerCompactLabel))
                         .font(.system(size: 12))
                         .foregroundStyle(TZTheme.inkMuted)
                 }
@@ -357,7 +357,7 @@ struct BilingualTranslationView: View {
                     ForEach(Array(recentTranslations.enumerated()), id: \.element.id) { idx, rec in
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 6) {
-                                Text("译 · \(rec.translationSummary ?? "语音翻译")")
+                                Text("\(L10n.t("history.translatePrefix")) · \(rec.translationSummary ?? L10n.t("mode.translate"))")
                                     .font(.system(size: 10, weight: .semibold))
                                     .foregroundStyle(TZTheme.cyan)
                                     .padding(.horizontal, 6.5)
@@ -371,14 +371,14 @@ struct BilingualTranslationView: View {
                                 Button {
                                     NSPasteboard.general.clearContents()
                                     NSPasteboard.general.setString(rec.polishedText, forType: .string)
-                                    appState.statusBanner = "已复制译文到剪贴板"
+                                    appState.statusBanner = L10n.t("translation.recent.copied")
                                 } label: {
                                     Image(systemName: "doc.on.doc")
                                         .font(.system(size: 11))
                                         .foregroundStyle(TZTheme.inkMuted)
                                 }
                                 .buttonStyle(.plain)
-                                .help("复制译文")
+                                .help(L10n.t("translation.recent.copyTooltip"))
                             }
 
                             Text(rec.polishedText)
@@ -390,7 +390,7 @@ struct BilingualTranslationView: View {
                                 ? (rec.correctedSource ?? rec.rawTranscript)
                                 : rec.rawTranscript
                             HStack(alignment: .top, spacing: 5) {
-                                Text("纠错原稿")
+                                Text(L10n.t("history.correctedSource"))
                                     .font(.system(size: 9.5, weight: .semibold))
                                     .foregroundStyle(TZTheme.emerald)
                                     .padding(.horizontal, 5)

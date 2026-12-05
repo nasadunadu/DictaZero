@@ -51,7 +51,7 @@ struct DictionaryView: View {
                         category: category,
                         weight: isCore ? 10 : 8
                     )
-                    appState.statusBanner = "已添加词条「\(term)」"
+                    appState.statusBanner = L10n.f("dict.status.added", term)
                     showAddSheet = false
                 },
                 onCancel: { showAddSheet = false }
@@ -73,7 +73,7 @@ struct DictionaryView: View {
     private var headerBar: some View {
         HStack(spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("词库")
+                Text(L10n.t("sidebar.dictionary"))
                     .font(TZFont.title(24))
                     .foregroundStyle(TZTheme.inkPrimary)
                 Text("\(lexiconStore.entries.count)")
@@ -87,7 +87,7 @@ struct DictionaryView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12))
                     .foregroundStyle(TZTheme.inkMuted)
-                TextField("搜索词条、误听词、拼音…", text: $searchFilter)
+                TextField(L10n.t("dict.searchPlaceholder"), text: $searchFilter)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5))
                     .foregroundStyle(TZTheme.inkPrimary)
@@ -114,7 +114,7 @@ struct DictionaryView: View {
                     Image(systemName: "sparkles")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(TZTheme.accent)
-                    Text("智能导入")
+                    Text(L10n.t("dict.action.smartImport"))
                 }
             }
             .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
@@ -125,7 +125,7 @@ struct DictionaryView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "plus")
                         .font(.system(size: 11, weight: .bold))
-                    Text("添加词条")
+                    Text(L10n.t("dict.action.addTerm"))
                 }
             }
             .buttonStyle(TZPrimaryButtonStyle(compact: true, capsule: true))
@@ -136,7 +136,7 @@ struct DictionaryView: View {
 
     private var filterToolbar: some View {
         HStack(spacing: 7) {
-            categoryPill(title: "全部", count: lexiconStore.entries.count, active: selectedCategoryFilter == nil) {
+            categoryPill(title: L10n.t("dict.filter.all"), count: lexiconStore.entries.count, active: selectedCategoryFilter == nil) {
                 selectedCategoryFilter = nil
             }
 
@@ -156,17 +156,17 @@ struct DictionaryView: View {
                     let count = selectedIDs.count
                     lexiconStore.removeBatch(ids: selectedIDs)
                     selectedIDs.removeAll()
-                    appState.statusBanner = "已删除 \(count) 个词条"
+                    appState.statusBanner = L10n.f("dict.status.deletedBatch", count)
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "trash.fill").font(.system(size: 10.5))
-                        Text("删除 (\(selectedIDs.count))")
+                        Text(L10n.f("dict.action.deleteCount", selectedIDs.count))
                     }
                 }
                 .buttonStyle(TZSecondaryButtonStyle(compact: true, destructive: true, capsule: true))
             }
 
-            Button(isBatchMode ? "完成" : "批量管理") {
+            Button(isBatchMode ? L10n.t("common.done") : L10n.t("dict.action.batchManage")) {
                 isBatchMode.toggle()
                 if !isBatchMode { selectedIDs.removeAll() }
             }
@@ -201,8 +201,8 @@ struct DictionaryView: View {
     // MARK: Entries List Card
 
     private var entriesTableCard: some View {
-        TZGroupedSection(title: "本地热词索引 · 0.5ms 模糊近音召回") {
-            Text("仅存于本机")
+        TZGroupedSection(title: L10n.t("dict.table.title")) {
+            Text(L10n.t("dict.table.localOnly"))
                 .font(TZFont.mono(10.5))
                 .foregroundStyle(TZTheme.inkMuted)
         } content: {
@@ -211,10 +211,10 @@ struct DictionaryView: View {
                     Image(systemName: "book.closed")
                         .font(.system(size: 20))
                         .foregroundStyle(TZTheme.inkMuted)
-                    Text(searchFilter.isEmpty ? "词库暂无词条" : "未找到匹配词条")
+                    Text(searchFilter.isEmpty ? L10n.t("dict.empty.title") : L10n.t("dict.empty.noMatch"))
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(TZTheme.inkPrimary)
-                    Text("点击右上角「+ 添加词条」或「智能导入」会议纪要，让专业术语 100% 精准识别。")
+                    Text(L10n.t("dict.empty.subtitle"))
                         .font(.system(size: 12))
                         .foregroundStyle(TZTheme.inkSecondary)
                 }
@@ -252,7 +252,7 @@ struct DictionaryView: View {
                 .foregroundStyle(TZTheme.inkPrimary)
 
             if item.weight >= 9 {
-                Text("★ 核心")
+                Text(L10n.t("dict.badge.core"))
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(TZTheme.amber)
                     .padding(.horizontal, 6.5)
@@ -343,11 +343,11 @@ struct DictionaryView: View {
     private func inlineEditorRow(_ item: LexiconEntry) -> some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack {
-                Text("编辑词条")
+                Text(L10n.t("dict.edit.title"))
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(TZTheme.accent)
                 Spacer()
-                Toggle("★ 核心常驻（优先热词）", isOn: $editPinnedCore)
+                Toggle(L10n.t("dict.edit.pinCore"), isOn: $editPinnedCore)
                     .toggleStyle(.checkbox)
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(TZTheme.inkPrimary)
@@ -355,25 +355,25 @@ struct DictionaryView: View {
 
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("标准词").font(.system(size: 11)).foregroundStyle(TZTheme.inkSecondary)
-                    TextField("标准词", text: $editTerm)
+                    Text(L10n.t("dict.field.term")).font(.system(size: 11)).foregroundStyle(TZTheme.inkSecondary)
+                    TextField(L10n.t("dict.field.term"), text: $editTerm)
                         .tzRecessedInput(compact: true)
                         .onSubmit { commitInlineEdit(item.id) }
                 }
                 .frame(width: 180)
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("常见误听词（逗号分隔）").font(.system(size: 11)).foregroundStyle(TZTheme.inkSecondary)
-                    TextField("误听词1，误听词2…", text: $editAliases)
+                    Text(L10n.t("dict.field.aliases")).font(.system(size: 11)).foregroundStyle(TZTheme.inkSecondary)
+                    TextField(L10n.t("dict.field.aliasesPlaceholder"), text: $editAliases)
                         .tzRecessedInput(compact: true)
                         .onSubmit { commitInlineEdit(item.id) }
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("分类").font(.system(size: 11)).foregroundStyle(TZTheme.inkSecondary)
+                    Text(L10n.t("dict.field.category")).font(.system(size: 11)).foregroundStyle(TZTheme.inkSecondary)
                     Picker("", selection: $editCategory) {
                         ForEach(LexiconCategory.allCases) { cat in
-                            Text(cat.rawValue).tag(cat)
+                            Text(cat.localizedTitle).tag(cat)
                         }
                     }
                     .labelsHidden()
@@ -386,16 +386,16 @@ struct DictionaryView: View {
                     editingID = nil
                     lexiconStore.remove(id: item.id)
                 } label: {
-                    Label("删除", systemImage: "trash")
+                    Label(L10n.t("common.delete"), systemImage: "trash")
                 }
                 .buttonStyle(TZSecondaryButtonStyle(compact: true, destructive: true))
 
                 Spacer()
 
-                Button("取消") { editingID = nil }
+                Button(L10n.t("common.cancel")) { editingID = nil }
                     .buttonStyle(TZSecondaryButtonStyle(compact: true))
 
-                Button("保存") { commitInlineEdit(item.id) }
+                Button(L10n.t("common.save")) { commitInlineEdit(item.id) }
                     .buttonStyle(TZPrimaryButtonStyle(compact: true, capsule: false))
             }
         }
@@ -425,19 +425,12 @@ struct DictionaryView: View {
             newCategory: editCategory,
             newWeight: editPinnedCore ? 10 : 7
         )
-        appState.statusBanner = "已更新词条「\(editTerm)」"
+        appState.statusBanner = L10n.f("dict.status.updated", editTerm)
         editingID = nil
     }
 
     private func shortCategoryName(_ cat: LexiconCategory) -> String {
-        switch cat {
-        case .person: return "人名"
-        case .project: return "项目"
-        case .finance: return "商业"
-        case .memo: return "纪要"
-        case .browser: return "浏览"
-        case .autoLearned: return "自学习"
-        }
+        cat.localizedTitle
     }
 }
 
@@ -455,7 +448,7 @@ private struct AddLexiconEntrySheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("添加词条")
+                Text(L10n.t("dict.action.addTerm"))
                     .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(TZTheme.inkPrimary)
                 Spacer()
@@ -468,41 +461,41 @@ private struct AddLexiconEntrySheet: View {
             }
 
             VStack(alignment: .leading, spacing: 5) {
-                Text("标准词（人名 / 产品 / 术语）")
+                Text(L10n.t("dict.add.termLabel"))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(TZTheme.inkSecondary)
-                TextField("例如：DeepSeek / TypeZero", text: $term)
+                TextField(L10n.t("dict.add.termPlaceholder"), text: $term)
                     .tzRecessedInput()
             }
 
             VStack(alignment: .leading, spacing: 5) {
-                Text("常见误听词（选填，逗号分隔）")
+                Text(L10n.t("dict.add.aliasLabel"))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(TZTheme.inkSecondary)
-                TextField("例如：迪普西克，深度求索", text: $aliases)
+                TextField(L10n.t("dict.add.aliasPlaceholder"), text: $aliases)
                     .tzRecessedInput()
             }
 
             HStack {
-                Picker("分类", selection: $category) {
+                Picker(L10n.t("dict.field.category"), selection: $category) {
                     ForEach(LexiconCategory.allCases) { cat in
-                        Text(cat.rawValue).tag(cat)
+                        Text(cat.localizedTitle).tag(cat)
                     }
                 }
                 .frame(width: 170)
 
                 Spacer()
 
-                Toggle("★ 核心常驻", isOn: $isCore)
+                Toggle(L10n.t("dict.add.pinCore"), isOn: $isCore)
                     .toggleStyle(.checkbox)
                     .font(.system(size: 12))
             }
 
             HStack {
                 Spacer()
-                Button("取消", action: onCancel)
+                Button(L10n.t("common.cancel"), action: onCancel)
                     .buttonStyle(TZSecondaryButtonStyle(compact: true))
-                Button("添加") {
+                Button(L10n.t("dict.add.submit")) {
                     let cleanTerm = term.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !cleanTerm.isEmpty else { return }
                     let parsed = aliases
@@ -537,10 +530,10 @@ private struct SmartCorpusImportSheet: View {
         VStack(alignment: .leading, spacing: 15) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("智能导入词库")
+                    Text(L10n.t("dict.import.title"))
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(TZTheme.inkPrimary)
-                    Text("粘贴会议纪要、名单，或直接从本机文档与浏览记录提取专有名词")
+                    Text(L10n.t("dict.import.subtitle"))
                         .font(.system(size: 12))
                         .foregroundStyle(TZTheme.inkSecondary)
                 }
@@ -559,24 +552,24 @@ private struct SmartCorpusImportSheet: View {
                     panel.canChooseDirectories = true
                     panel.canChooseFiles = false
                     panel.allowsMultipleSelection = false
-                    panel.prompt = "扫描文件夹提取词条"
+                    panel.prompt = L10n.t("dict.import.folderPrompt")
                     if panel.runModal() == .OK, let dir = panel.url {
                         let added = lexiconStore.importFromMarkdownFolder(dir, maxEntries: 120)
-                        appState.statusBanner = "扫描文件夹完成：新增 \(added) 个高频词条"
+                        appState.statusBanner = L10n.f("dict.import.folderDone", added)
                         onDismiss()
                     }
                 } label: {
-                    Label("扫描本地纪要目录", systemImage: "folder.badge.plus")
+                    Label(L10n.t("dict.import.scanFolder"), systemImage: "folder.badge.plus")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(TZSecondaryButtonStyle(compact: true))
 
                 Button {
                     let added = lexiconStore.importFromLocalBrowserHistory(maxEntries: 60)
-                    appState.statusBanner = "已从浏览历史提取 \(added) 个专有词"
+                    appState.statusBanner = L10n.f("dict.import.browserDone", added)
                     onDismiss()
                 } label: {
-                    Label("提取浏览高频词", systemImage: "safari")
+                    Label(L10n.t("dict.import.browserHistory"), systemImage: "safari")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(TZSecondaryButtonStyle(compact: true))
@@ -584,7 +577,7 @@ private struct SmartCorpusImportSheet: View {
 
             TZMultilineTextEditor(
                 text: $rawCorpusInput,
-                placeholder: "粘贴会议纪要、PRD 文档或同事人名列表…",
+                placeholder: L10n.t("dict.import.placeholder"),
                 fontSize: 13,
                 lineSpacing: 3,
                 textInset: NSSize(width: 6, height: 9)
@@ -597,7 +590,7 @@ private struct SmartCorpusImportSheet: View {
             HStack(spacing: 8) {
                 Picker("", selection: $targetCategory) {
                     ForEach(LexiconCategory.allCases) { cat in
-                        Text(cat.rawValue).tag(cat)
+                        Text(cat.localizedTitle).tag(cat)
                     }
                 }
                 .labelsHidden()
@@ -605,20 +598,20 @@ private struct SmartCorpusImportSheet: View {
 
                 Spacer()
 
-                Button("按行导入") {
+                Button(L10n.t("dict.import.byLine")) {
                     let lines = rawCorpusInput
                         .components(separatedBy: CharacterSet(charactersIn: "\n,，、;；"))
                         .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                         .filter { $0.count >= 2 }
                         .map { (term: $0, aliases: [String](), category: targetCategory) }
                     let count = lexiconStore.bulkUpsert(lines)
-                    appState.statusBanner = "批量导入 \(count) 个词条"
+                    appState.statusBanner = L10n.f("dict.import.bulkDone", count)
                     onDismiss()
                 }
                 .buttonStyle(TZSecondaryButtonStyle(compact: true))
                 .disabled(rawCorpusInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                Button(isDistilling ? "提纯中…" : "AI 自动提纯") {
+                Button(isDistilling ? L10n.t("dict.import.distilling") : L10n.t("dict.import.aiDistill")) {
                     guard !rawCorpusInput.isEmpty, !isDistilling else { return }
                     isDistilling = true
                     let text = rawCorpusInput

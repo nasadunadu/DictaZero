@@ -91,20 +91,20 @@ struct EnginesView: View {
 
     private var dualEngineStatusPill: (text: String, ready: Bool) {
         if appState.isOfficialCloudTrialActive {
-            return ("超级 VIP", true)
+            return (L10n.t("sidebar.badge.superVIP"), true)
         }
         guard appState.hasAnyEngineReady else {
-            return ("待配置", false)
+            return (L10n.t("sidebar.enginePill.setup"), false)
         }
         let asr: String = {
             switch appState.llmConfig.asrProvider {
-            case .volcSeedASR: return "豆包 2.0"
+            case .volcSeedASR: return L10n.t("asr.volcSeedASR.pill")
             case .openAIWhisper: return appState.isGroqASRSelected ? "Groq" : "OpenAI"
-            case .localSenseVoice: return "离线"
+            case .localSenseVoice: return L10n.t("sidebar.enginePill.offline")
             }
         }()
         if appState.llmConfig.formattingStyle == .verbatimLocal {
-            return ("\(asr) · 原声", true)
+            return ("\(asr) · \(L10n.t("engines.status.verbatim"))", true)
         }
         return ("\(asr) · \(appState.llmConfig.selectedProvider.shortName)", true)
     }
@@ -168,7 +168,7 @@ struct EnginesView: View {
         let status = dualEngineStatusPill
 
         return HStack(alignment: .center, spacing: 12) {
-            Text("语音/文字引擎")
+            Text(L10n.t("engines.title"))
                 .font(TZFont.title(24))
                 .foregroundStyle(TZTheme.inkPrimary)
 
@@ -196,7 +196,7 @@ struct EnginesView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(TZTheme.accent)
 
-            Text("推荐搭配：豆包语音 2.0 + DeepSeek")
+            Text(L10n.t("engines.recommend.banner"))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(TZTheme.inkPrimary)
 
@@ -206,7 +206,7 @@ struct EnginesView: View {
                 NSWorkspace.shared.open(CloudAuthClient.byokGuideURL)
             } label: {
                 HStack(spacing: 3) {
-                    Text("配置教程")
+                    Text(L10n.t("engines.recommend.guide"))
                     Image(systemName: "arrow.up.right")
                         .font(.system(size: 9.5, weight: .semibold))
                 }
@@ -241,8 +241,8 @@ struct EnginesView: View {
     // MARK: - Block 1: 默认引擎 (Symmetrical Mode + Dropdowns + Confirm Footer)
 
     private var masterEngineSection: some View {
-        TZGroupedSection(title: "默认引擎") {
-            Text("全局生效")
+        TZGroupedSection(title: L10n.t("engines.default.title")) {
+            Text(L10n.t("engines.default.scope"))
                 .font(.system(size: 11))
                 .foregroundStyle(TZTheme.inkMuted)
         } content: {
@@ -250,8 +250,8 @@ struct EnginesView: View {
                 HStack(spacing: 10) {
                     engineModeCard(
                         mode: .official,
-                        title: "超级 VIP",
-                        subtitle: "自研云端 · 免配置",
+                        title: L10n.t("sidebar.badge.superVIP"),
+                        subtitle: L10n.t("engines.mode.official.subtitle"),
                         icon: "crown.fill",
                         isActive: appState.isOfficialCloudTrialActive,
                         gradient: [Color(red: 0.44, green: 0.36, blue: 1.0), Color(red: 0.06, green: 0.72, blue: 0.64)]
@@ -259,8 +259,8 @@ struct EnginesView: View {
 
                     engineModeCard(
                         mode: .custom,
-                        title: "自定义引擎",
-                        subtitle: "自选语音与文字大模型",
+                        title: L10n.t("engines.mode.custom.title"),
+                        subtitle: L10n.t("engines.mode.custom.subtitle"),
                         icon: "key.fill",
                         isActive: !appState.isOfficialCloudTrialActive,
                         gradient: [Color(red: 0.14, green: 0.56, blue: 0.96), Color(red: 0.36, green: 0.32, blue: 0.92)]
@@ -270,10 +270,10 @@ struct EnginesView: View {
                 if draftMode == .custom {
                     HStack(spacing: 12) {
                         modelDropdownColumn(
-                            label: "语音识别模型",
+                            label: L10n.t("engines.picker.asr"),
                             menu: AnyView(
                                 Picker("", selection: $draftASR) {
-                                    ForEach(ASRProviderOption.allCases) { opt in
+                                    ForEach(appState.orderedASRProviders) { opt in
                                         Text(asrPickerLabel(opt)).tag(opt)
                                     }
                                 }
@@ -284,10 +284,10 @@ struct EnginesView: View {
                         )
 
                         modelDropdownColumn(
-                            label: "文字整理模型",
+                            label: L10n.t("engines.picker.llm"),
                             menu: AnyView(
                                 Picker("", selection: $draftLLM) {
-                                    ForEach(LLMProviderOption.allCases) { opt in
+                                    ForEach(appState.orderedLLMProviders) { opt in
                                         Text(llmPickerLabel(opt)).tag(opt)
                                     }
                                 }
@@ -310,7 +310,7 @@ struct EnginesView: View {
                         HStack(spacing: 6) {
                             ProgressView()
                                 .controlSize(.small)
-                            Text("校验切换中…")
+                            Text(L10n.t("engines.apply.verifying"))
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(TZTheme.inkSecondary)
                         }
@@ -320,11 +320,11 @@ struct EnginesView: View {
                             .foregroundStyle(TZTheme.crimson)
                             .lineLimit(2)
                     } else if hasPendingChanges {
-                        Text("待确认生效")
+                        Text(L10n.t("engines.apply.pending"))
                             .font(.system(size: 11.5))
                             .foregroundStyle(TZTheme.amber)
                     } else {
-                        Text("已生效")
+                        Text(L10n.t("engines.apply.active"))
                             .font(.system(size: 11.5))
                             .foregroundStyle(TZTheme.inkMuted)
                     }
@@ -332,13 +332,13 @@ struct EnginesView: View {
                     Spacer()
 
                     if hasPendingChanges && !isApplyingEngineChange {
-                        Button("取消") {
+                        Button(L10n.t("common.cancel")) {
                             resetDraftsToActive()
                         }
                         .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
                     }
 
-                    Button(isApplyingEngineChange ? "切换中…" : "确认使用") {
+                    Button(isApplyingEngineChange ? L10n.t("engines.apply.switching") : L10n.t("engines.apply.confirm")) {
                         confirmEngineSelection()
                     }
                     .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
@@ -395,7 +395,7 @@ struct EnginesView: View {
                         Circle()
                             .fill(TZTheme.emerald)
                             .frame(width: 5.5, height: 5.5)
-                        Text("生效中")
+                        Text(L10n.t("engines.status.active"))
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(TZTheme.emerald)
                     }
@@ -464,7 +464,7 @@ struct EnginesView: View {
                 }
 
                 if trial.isUsable {
-                    Text("剩余 \(trial.remainingPercent)% · 剩 \(trial.daysRemaining ?? 0) 天")
+                    Text(L10n.f("engines.vip.stripRemaining", trial.remainingPercent, trial.daysRemaining ?? 0))
                         .font(TZFont.mono(11, weight: .medium))
                         .foregroundStyle(trial.isLow ? TZTheme.amber : TZTheme.inkSecondary)
 
@@ -472,14 +472,14 @@ struct EnginesView: View {
                         .tint(trial.isLow ? TZTheme.amber : TZTheme.accent)
                         .frame(maxWidth: 140)
                 } else {
-                    Text(trial.isExpired ? "体验期已满" : "体验额度已用完")
+                    Text(trial.isExpired ? L10n.t("engines.vip.expired") : L10n.t("engines.vip.exhausted"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(TZTheme.amber)
                 }
 
                 Spacer()
 
-                Button("详情") {
+                Button(L10n.t("common.details")) {
                     activeSheet = .officialVIP
                 }
                 .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
@@ -490,11 +490,11 @@ struct EnginesView: View {
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         } else {
             HStack(spacing: 10) {
-                Text("邮箱验证免费领取 1 个月自研云端引擎")
+                Text(L10n.t("engines.vip.guestBanner"))
                     .font(.system(size: 12))
                     .foregroundStyle(TZTheme.inkSecondary)
                 Spacer()
-                Button("去登录") {
+                Button(L10n.t("common.signIn")) {
                     activeSheet = .officialVIP
                 }
                 .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
@@ -513,45 +513,25 @@ struct EnginesView: View {
         let vipReady = (appState.cloudUser?.effectiveTrial.isUsable == true)
         let vipStatus: String = {
             if vipActive, let rem = appState.cloudUser?.effectiveTrial.remainingPercent {
-                return "生效中 · 剩余 \(rem)%"
+                return L10n.f("engines.vip.activeRemaining", rem)
             }
             if let user = appState.cloudUser {
-                return user.effectiveTrial.isUsable ? "已登录 · 点击管理" : "额度已结束"
+                return user.effectiveTrial.isUsable ? L10n.t("engines.vip.signedInManage") : L10n.t("engines.vip.quotaEnded")
             }
-            return "登录领 1 个月免费"
+            return L10n.t("engines.vip.signInFree")
         }()
 
-        let volcActive = !vipActive && appState.llmConfig.asrProvider == .volcSeedASR
-        let volcConfigured = isASRConfigured(.volcSeedASR)
-        let volcStatus: String = volcActive
-            ? "生效中"
-            : (volcConfigured ? "已配置" : "点击配置")
-
-        let openaiActive = !vipActive && appState.llmConfig.asrProvider == .openAIWhisper
-        let openaiConfigured = isASRConfigured(.openAIWhisper)
-        let openaiName = appState.isGroqASRSelected ? "Groq Whisper" : "OpenAI Whisper"
-        let openaiStatus: String = openaiActive
-            ? "生效中 · \(openaiName)"
-            : (openaiConfigured ? "已配置 · \(openaiName)" : "点击配置")
-
-        let localActive = !vipActive && appState.llmConfig.asrProvider == .localSenseVoice
-        let localStatus: String = {
-            if appState.isDownloadingOfflineModel {
-                return String(format: "下载中 %.0f%%", appState.offlineDownloadProgress * 100)
-            }
-            if localActive { return "生效中 · 886MB" }
-            return appState.senseVoiceLoaded ? "已就绪 · 886MB" : "点击下载 · 永久免费"
-        }()
+        let recommendedASR = ASRProviderOption.recommended(for: appState.resolvedAppLanguage)
 
         return VStack(alignment: .leading, spacing: 9) {
-            Text("语音识别服务商")
+            Text(L10n.t("engines.section.asrProviders"))
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(TZTheme.inkPrimary)
 
             LazyVGrid(columns: gridColumns, spacing: 10) {
                 providerCard(
-                    title: "TypeZero 超级 VIP",
-                    badge: "自研",
+                    title: L10n.t("engines.vip.cardTitle"),
+                    badge: L10n.t("engines.badge.official"),
                     badgeAccent: true,
                     statusText: vipStatus,
                     isReady: vipReady,
@@ -562,44 +542,73 @@ struct EnginesView: View {
                     activeSheet = .officialVIP
                 }
 
-                providerCard(
-                    title: "豆包语音 2.0",
-                    badge: "推荐",
-                    badgeAccent: true,
-                    statusText: volcStatus,
-                    isReady: volcConfigured,
-                    isActive: volcActive,
-                    icon: "waveform",
-                    gradient: [Color(red: 0.44, green: 0.36, blue: 1.0), Color(red: 0.28, green: 0.46, blue: 0.98)]
-                ) {
-                    activeSheet = .volcASR
+                ForEach(appState.orderedASRProviders) { provider in
+                    asrProviderCard(provider, vipActive: vipActive, isRecommended: provider == recommendedASR)
                 }
+            }
+        }
+    }
 
-                providerCard(
-                    title: "OpenAI / Groq",
-                    badge: nil,
-                    badgeAccent: false,
-                    statusText: openaiStatus,
-                    isReady: openaiConfigured,
-                    isActive: openaiActive,
-                    icon: "cloud.fill",
-                    gradient: [Color(red: 0.06, green: 0.65, blue: 0.92), Color(red: 0.12, green: 0.44, blue: 0.94)]
-                ) {
-                    activeSheet = .openAIASR
+    @ViewBuilder
+    private func asrProviderCard(_ provider: ASRProviderOption, vipActive: Bool, isRecommended: Bool) -> some View {
+        switch provider {
+        case .volcSeedASR:
+            let volcActive = !vipActive && appState.llmConfig.asrProvider == .volcSeedASR
+            let volcConfigured = isASRConfigured(.volcSeedASR)
+            let volcStatus = volcActive
+                ? L10n.t("engines.status.active")
+                : (volcConfigured ? L10n.t("engines.status.configured") : L10n.t("engines.status.clickToSetup"))
+            providerCard(
+                title: L10n.t("asr.volcSeedASR.cardTitle"),
+                badge: isRecommended ? L10n.t("engines.badge.recommended") : nil,
+                badgeAccent: isRecommended,
+                statusText: volcStatus,
+                isReady: volcConfigured,
+                isActive: volcActive,
+                icon: "waveform",
+                gradient: [Color(red: 0.44, green: 0.36, blue: 1.0), Color(red: 0.28, green: 0.46, blue: 0.98)]
+            ) {
+                activeSheet = .volcASR
+            }
+        case .openAIWhisper:
+            let openaiActive = !vipActive && appState.llmConfig.asrProvider == .openAIWhisper
+            let openaiConfigured = isASRConfigured(.openAIWhisper)
+            let openaiName = appState.isGroqASRSelected ? "Groq Whisper" : "OpenAI Whisper"
+            let openaiStatus = openaiActive
+                ? "\(L10n.t("engines.status.active")) · \(openaiName)"
+                : (openaiConfigured ? "\(L10n.t("engines.status.configured")) · \(openaiName)" : L10n.t("engines.status.clickToSetup"))
+            providerCard(
+                title: "OpenAI / Groq",
+                badge: isRecommended ? L10n.t("engines.badge.recommended") : nil,
+                badgeAccent: isRecommended,
+                statusText: openaiStatus,
+                isReady: openaiConfigured,
+                isActive: openaiActive,
+                icon: "cloud.fill",
+                gradient: [Color(red: 0.06, green: 0.65, blue: 0.92), Color(red: 0.12, green: 0.44, blue: 0.94)]
+            ) {
+                activeSheet = .openAIASR
+            }
+        case .localSenseVoice:
+            let localActive = !vipActive && appState.llmConfig.asrProvider == .localSenseVoice
+            let localStatus: String = {
+                if appState.isDownloadingOfflineModel {
+                    return L10n.f("engines.local.downloading", Int(appState.offlineDownloadProgress * 100))
                 }
-
-                providerCard(
-                    title: "SenseVoice Small",
-                    badge: "本地",
-                    badgeAccent: false,
-                    statusText: localStatus,
-                    isReady: appState.senseVoiceLoaded,
-                    isActive: localActive,
-                    icon: "cpu.fill",
-                    gradient: [Color(red: 0.08, green: 0.72, blue: 0.45), Color(red: 0.04, green: 0.54, blue: 0.34)]
-                ) {
-                    activeSheet = .localASR
-                }
+                if localActive { return L10n.t("engines.local.activeSize") }
+                return appState.senseVoiceLoaded ? L10n.t("engines.local.readySize") : L10n.t("engines.local.downloadFree")
+            }()
+            providerCard(
+                title: "SenseVoice Small",
+                badge: L10n.t("engines.badge.local"),
+                badgeAccent: false,
+                statusText: localStatus,
+                isReady: appState.senseVoiceLoaded,
+                isActive: localActive,
+                icon: "cpu.fill",
+                gradient: [Color(red: 0.08, green: 0.72, blue: 0.45), Color(red: 0.04, green: 0.54, blue: 0.34)]
+            ) {
+                activeSheet = .localASR
             }
         }
     }
@@ -608,26 +617,30 @@ struct EnginesView: View {
 
     private var llmProvidersSection: some View {
         let vipActive = appState.isOfficialCloudTrialActive
+        let recommendedLLM = LLMProviderOption.recommended(for: appState.resolvedAppLanguage)
 
         return VStack(alignment: .leading, spacing: 9) {
-            Text("文字整理服务商")
+            Text(L10n.t("engines.section.llmProviders"))
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(TZTheme.inkPrimary)
 
             LazyVGrid(columns: gridColumns, spacing: 10) {
-                ForEach(LLMProviderOption.allCases) { provider in
+                ForEach(appState.orderedLLMProviders) { provider in
                     let isActive = !vipActive && appState.llmConfig.selectedProvider == provider
                     let configured = isLLMConfigured(provider)
                     let model = modelName(for: provider)
                     let statusText: String = isActive
-                        ? "生效中 · \(model)"
-                        : (configured ? "已配置 · \(model)" : "点击配置")
-                    let badge: String? = provider == .deepseek ? "推荐" : (provider == .custom ? "本地/兼容" : nil)
+                        ? "\(L10n.t("engines.status.active")) · \(model)"
+                        : (configured ? "\(L10n.t("engines.status.configured")) · \(model)" : L10n.t("engines.status.clickToSetup"))
+                    let isRecommended = (provider == recommendedLLM)
+                    let badge: String? = isRecommended
+                        ? L10n.t("engines.badge.recommended")
+                        : (provider == .custom ? L10n.t("engines.badge.localCompat") : nil)
 
                     providerCard(
                         title: provider.shortName,
                         badge: badge,
-                        badgeAccent: provider == .deepseek,
+                        badgeAccent: isRecommended,
                         statusText: statusText,
                         isReady: configured,
                         isActive: isActive,
@@ -743,9 +756,9 @@ struct EnginesView: View {
     // MARK: - Block 4: 识别语言 (Single Clean Row)
 
     private var speechLocaleSection: some View {
-        TZGroupedSection(title: "识别语言") {
+        TZGroupedSection(title: L10n.t("engines.speechLocale.title")) {
             HStack(spacing: 12) {
-                Text("说话语种偏好")
+                Text(L10n.t("engines.speechLocale.label"))
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(TZTheme.inkSecondary)
 
@@ -753,19 +766,22 @@ struct EnginesView: View {
 
                 TZSegmentedBar(
                     items: [
-                        .init(title: "自动识别", isSelected: appState.llmConfig.speechLocale == "auto") {
+                        .init(title: L10n.t("lang.auto"), isSelected: appState.llmConfig.speechLocale == "auto") {
                             appState.setSpeechLocale("auto")
                         },
-                        .init(title: "锁定中文", isSelected: appState.llmConfig.speechLocale == "zh-CN") {
+                        .init(title: L10n.t("engines.speechLocale.zh"), isSelected: appState.llmConfig.speechLocale == "zh-CN") {
                             appState.setSpeechLocale("zh-CN")
                         },
-                        .init(title: "锁定英文", isSelected: appState.llmConfig.speechLocale == "en-US") {
+                        .init(title: L10n.t("engines.speechLocale.en"), isSelected: appState.llmConfig.speechLocale == "en-US") {
                             appState.setSpeechLocale("en-US")
+                        },
+                        .init(title: L10n.t("engines.speechLocale.ja"), isSelected: appState.llmConfig.speechLocale == "ja-JP") {
+                            appState.setSpeechLocale("ja-JP")
                         }
                     ],
                     compact: true
                 )
-                .frame(width: 280)
+                .frame(width: 340)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
@@ -784,7 +800,7 @@ struct EnginesView: View {
 
                 Spacer()
 
-                Button("完成") {
+                Button(L10n.t("common.done")) {
                     activeSheet = nil
                 }
                 .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
@@ -810,10 +826,10 @@ struct EnginesView: View {
 
     private func sheetTitle(_ sheet: EngineConfigSheet) -> String {
         switch sheet {
-        case .officialVIP: return "TypeZero 超级 VIP"
-        case .volcASR: return "豆包语音 2.0"
-        case .openAIASR: return "OpenAI / Groq 语音识别"
-        case .localASR: return "SenseVoice 本地离线"
+        case .officialVIP: return L10n.t("engines.vip.cardTitle")
+        case .volcASR: return L10n.t("asr.volcSeedASR.cardTitle")
+        case .openAIASR: return L10n.t("engines.sheet.openAIASRTitle")
+        case .localASR: return L10n.t("engines.sheet.localASRTitle")
         case .llm(let p): return p.title
         }
     }
@@ -828,13 +844,13 @@ struct EnginesView: View {
                         Text(user.email)
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(TZTheme.inkPrimary)
-                        Text(trial.isUsable ? "自研云端语音 + 智能成文双引擎可用" : (trial.isExpired ? "1 个月体验已到期" : "免费体验包已用完"))
+                        Text(trial.isUsable ? L10n.t("engines.vip.dualReady") : (trial.isExpired ? L10n.t("engines.vip.expired") : L10n.t("engines.vip.exhausted")))
                             .font(.system(size: 11.5))
                             .foregroundStyle(TZTheme.inkSecondary)
                     }
                     Spacer()
                     if let days = trial.daysRemaining, trial.isUsable {
-                        Text("剩余 \(days) 天")
+                        Text(L10n.f("sidebar.vip.daysLeft", days))
                             .font(TZFont.mono(11, weight: .semibold))
                             .foregroundStyle(TZTheme.accent)
                             .padding(.horizontal, 9)
@@ -847,7 +863,7 @@ struct EnginesView: View {
                 if trial.isUsable {
                     VStack(alignment: .leading, spacing: 7) {
                         HStack {
-                            Text("免费体验包剩余")
+                            Text(L10n.t("engines.vip.remainingLabel"))
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(TZTheme.inkSecondary)
                             Spacer()
@@ -859,11 +875,11 @@ struct EnginesView: View {
                             .tint(trial.isLow ? TZTheme.amber : TZTheme.accent)
                         HStack(spacing: 16) {
                             Label(
-                                String(format: "语音 %.1f / %d 分钟", trial.asrUsedMinutes, trial.asrQuotaMinutes),
+                                L10n.f("engines.vip.asrQuota", trial.asrUsedMinutes, trial.asrQuotaMinutes),
                                 systemImage: "mic.fill"
                             )
                             Label(
-                                "成文 \(trial.llmUsedCount) / \(trial.llmQuotaCount) 次",
+                                L10n.f("engines.vip.llmQuota", trial.llmUsedCount, trial.llmQuotaCount),
                                 systemImage: "sparkles"
                             )
                         }
@@ -876,7 +892,7 @@ struct EnginesView: View {
                 }
 
                 HStack(spacing: 8) {
-                    Button("刷新") {
+                    Button(L10n.t("common.refresh")) {
                         Task { await appState.refreshCloudAccount() }
                     }
                     .buttonStyle(TZSecondaryButtonStyle(compact: true))
@@ -884,7 +900,7 @@ struct EnginesView: View {
                     Spacer()
 
                     if trial.isUsable && !appState.llmConfig.useOfficialCloudTrial {
-                        Button("立即启用") {
+                        Button(L10n.t("engines.action.enableNow")) {
                             appState.setUseOfficialCloudTrial(true)
                             draftMode = .official
                             activeSheet = nil
@@ -894,23 +910,23 @@ struct EnginesView: View {
                 }
 
                 if justClaimedTrial {
-                    TZInlineFeedbackBanner(message: "1 个月 TypeZero 自研云端引擎已免费激活。")
+                    TZInlineFeedbackBanner(message: L10n.t("engines.vip.justClaimed"))
                 }
             }
             .padding(14)
             .tzElevatedCard(cornerRadius: 12)
         } else {
             VStack(alignment: .leading, spacing: 12) {
-                Text("邮箱登录，免费领取 1 个月自研云端引擎")
+                Text(L10n.t("engines.vip.guestBanner"))
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(TZTheme.inkPrimary)
 
                 if !appState.cloudCodeSent {
                     HStack(spacing: 8) {
-                        TextField("输入常用邮箱", text: $appState.cloudEmailInput)
+                        TextField(L10n.t("engines.vip.emailPlaceholder"), text: $appState.cloudEmailInput)
                             .tzRecessedInput()
                             .onSubmit { triggerSendCode() }
-                        Button(appState.isCloudAuthBusy ? "发送中…" : "获取验证码") {
+                        Button(appState.isCloudAuthBusy ? L10n.t("engines.vip.sending") : L10n.t("onboarding.register.sendCode")) {
                             triggerSendCode()
                         }
                         .buttonStyle(TZPrimaryButtonStyle(compact: false, capsule: false))
@@ -919,11 +935,11 @@ struct EnginesView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 9) {
                         HStack {
-                            Text("6 位验证码已发送至 \(appState.cloudEmailInput)")
+                            Text(L10n.f("engines.vip.codeSentTo", appState.cloudEmailInput))
                                 .font(.system(size: 12))
                                 .foregroundStyle(TZTheme.inkSecondary)
                             Spacer()
-                            Button("换邮箱") {
+                            Button(L10n.t("onboarding.register.changeEmail")) {
                                 appState.cloudCodeSent = false
                                 appState.cloudCodeInput = ""
                             }
@@ -931,7 +947,7 @@ struct EnginesView: View {
                             .foregroundStyle(TZTheme.inkMuted)
                             .buttonStyle(.plain)
 
-                            Button(resendCooldown > 0 ? "\(resendCooldown)s" : "重发") {
+                            Button(resendCooldown > 0 ? "\(resendCooldown)s" : L10n.t("engines.vip.resendShort")) {
                                 triggerSendCode()
                             }
                             .font(.system(size: 11.5, weight: .medium))
@@ -941,12 +957,12 @@ struct EnginesView: View {
                         }
 
                         HStack(spacing: 8) {
-                            TextField("输入 6 位验证码", text: $appState.cloudCodeInput)
+                            TextField(L10n.t("onboarding.register.codePlaceholder"), text: $appState.cloudCodeInput)
                                 .tzRecessedInput()
                                 .font(TZFont.mono(14, weight: .bold))
                                 .frame(maxWidth: 200)
                                 .onSubmit { triggerVerifyCode() }
-                            Button(appState.isCloudAuthBusy ? "激活中…" : "验证领取") {
+                            Button(appState.isCloudAuthBusy ? L10n.t("engines.vip.activating") : L10n.t("engines.vip.verifyClaim")) {
                                 triggerVerifyCode()
                             }
                             .buttonStyle(TZAccentButtonStyle(compact: false, capsule: false))
@@ -970,7 +986,7 @@ struct EnginesView: View {
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("火山豆包流式语音 2.0")
+                Text(L10n.t("asr.volcSeedASR.title"))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(TZTheme.inkPrimary)
                 Spacer()
@@ -978,7 +994,7 @@ struct EnginesView: View {
                     NSWorkspace.shared.open(CloudAuthClient.doubaoGuideURL)
                 } label: {
                     HStack(spacing: 3) {
-                        Text("开通教程")
+                        Text(L10n.t("engines.recommend.guide"))
                         Image(systemName: "arrow.up.right")
                             .font(.system(size: 9.5, weight: .semibold))
                     }
@@ -993,15 +1009,15 @@ struct EnginesView: View {
                     .font(TZFont.mono(11.5, weight: .medium))
                     .foregroundStyle(TZTheme.inkSecondary)
                     .frame(width: 56, alignment: .leading)
-                SecureField("粘贴火山豆包语音 API Key", text: $appState.volcSpeechKeyInput)
+                SecureField(L10n.t("engines.volc.keyPlaceholder"), text: $appState.volcSpeechKeyInput)
                     .tzRecessedInput(compact: true)
                     .onSubmit { appState.saveVolcSpeechAPIKey() }
             }
 
             HStack(spacing: 8) {
-                Button("保存") { appState.saveVolcSpeechAPIKey() }
+                Button(L10n.t("common.save")) { appState.saveVolcSpeechAPIKey() }
                     .buttonStyle(TZSecondaryButtonStyle(compact: true))
-                Button(appState.isProbingSeedASR ? "测速中…" : "⚡ 测速") {
+                Button(appState.isProbingSeedASR ? L10n.t("engines.action.probing") : L10n.t("engines.action.probe")) {
                     Task { await appState.runSeedASRProbe() }
                 }
                 .buttonStyle(TZSecondaryButtonStyle(compact: true))
@@ -1010,7 +1026,7 @@ struct EnginesView: View {
                 Spacer()
 
                 if !isActive {
-                    Button(isActivating ? "校验中…" : "校验并启用") {
+                    Button(isActivating ? L10n.t("engines.action.verifying") : L10n.t("engines.action.verifyEnable")) {
                         Task {
                             if await appState.activateASRProvider(.volcSeedASR) {
                                 draftMode = .custom
@@ -1035,7 +1051,7 @@ struct EnginesView: View {
                     withAnimation(.easeOut(duration: 0.14)) { showVoucherDrawer = true }
                 } label: {
                     HStack(spacing: 4) {
-                        Text("使用兑换码")
+                        Text(L10n.t("engines.voucher.useCode"))
                         Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold))
                     }
                     .font(.system(size: 11.5, weight: .medium))
@@ -1060,14 +1076,14 @@ struct EnginesView: View {
 
         return VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 6) {
-                Text("预设")
+                Text(L10n.t("engines.field.preset"))
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(TZTheme.inkSecondary)
                     .frame(width: 56, alignment: .leading)
-                presetChip("OpenAI 实时流式", active: !appState.isGroqASRSelected && appState.llmConfig.openAIASRModel == OpenAITranscriptionClient.defaultLiveModel) {
+                presetChip(L10n.t("engines.openai.presetLive"), active: !appState.isGroqASRSelected && appState.llmConfig.openAIASRModel == OpenAITranscriptionClient.defaultLiveModel) {
                     appState.applyOpenAIASRPreset(baseURL: "https://api.openai.com/v1", model: OpenAITranscriptionClient.defaultLiveModel)
                 }
-                presetChip("OpenAI 高精", active: !appState.isGroqASRSelected && appState.llmConfig.openAIASRModel == OpenAITranscriptionClient.defaultFileModel) {
+                presetChip(L10n.t("engines.openai.presetHD"), active: !appState.isGroqASRSelected && appState.llmConfig.openAIASRModel == OpenAITranscriptionClient.defaultFileModel) {
                     appState.applyOpenAIASRPreset(baseURL: "https://api.openai.com/v1", model: OpenAITranscriptionClient.defaultFileModel)
                 }
                 presetChip("Groq Turbo", active: appState.isGroqASRSelected) {
@@ -1077,13 +1093,13 @@ struct EnginesView: View {
             }
 
             HStack(spacing: 8) {
-                Text("接口")
+                Text(L10n.t("engines.field.endpoint"))
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(TZTheme.inkSecondary)
                     .frame(width: 56, alignment: .leading)
                 TextField("https://api.openai.com/v1", text: $appState.llmConfig.openAIASRBaseURL)
                     .tzRecessedInput(compact: true)
-                TextField("模型 ID", text: $appState.llmConfig.openAIASRModel)
+                TextField(L10n.t("engines.field.modelID"), text: $appState.llmConfig.openAIASRModel)
                     .tzRecessedInput(compact: true)
                     .frame(width: 170)
             }
@@ -1094,7 +1110,7 @@ struct EnginesView: View {
                     .foregroundStyle(TZTheme.inkSecondary)
                     .frame(width: 56, alignment: .leading)
                 SecureField(
-                    appState.isOpenAIASRReusingLLMKey ? "已复用 OpenAI 密钥（可留空）" : "粘贴 OpenAI / Groq API Key",
+                    appState.isOpenAIASRReusingLLMKey ? L10n.t("engines.openai.reusingKey") : L10n.t("engines.openai.keyPlaceholder"),
                     text: $appState.openAIASRKeyInput
                 )
                 .tzRecessedInput(compact: true)
@@ -1102,9 +1118,9 @@ struct EnginesView: View {
             }
 
             HStack(spacing: 8) {
-                Button("保存") { appState.saveOpenAIASRConfig() }
+                Button(L10n.t("common.save")) { appState.saveOpenAIASRConfig() }
                     .buttonStyle(TZSecondaryButtonStyle(compact: true))
-                Button(appState.isProbingOpenAIASR ? "测速中…" : "⚡ 测速") {
+                Button(appState.isProbingOpenAIASR ? L10n.t("engines.action.probing") : L10n.t("engines.action.probe")) {
                     Task { await appState.runOpenAIASRProbe() }
                 }
                 .buttonStyle(TZSecondaryButtonStyle(compact: true))
@@ -1113,7 +1129,7 @@ struct EnginesView: View {
                 Spacer()
 
                 if !isActive {
-                    Button(isActivating ? "校验中…" : "校验并启用") {
+                    Button(isActivating ? L10n.t("engines.action.verifying") : L10n.t("engines.action.verifyEnable")) {
                         Task {
                             if await appState.activateASRProvider(.openAIWhisper) {
                                 draftMode = .custom
@@ -1151,27 +1167,27 @@ struct EnginesView: View {
                         .font(TZFont.mono(11))
                         .foregroundStyle(TZTheme.accent)
                         .lineLimit(1)
-                    Button("取消") { appState.cancelOfflineModelDownload() }
+                    Button(L10n.t("common.cancel")) { appState.cancelOfflineModelDownload() }
                         .buttonStyle(TZSecondaryButtonStyle(compact: true, destructive: true))
                 }
             } else {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(appState.senseVoiceFullFP32 ? "886MB SenseVoice FP32 模型已就绪" : "下载 886MB 本机离线语音模型")
+                    Text(appState.senseVoiceFullFP32 ? L10n.t("engines.local.readyTitle") : L10n.t("engines.local.downloadTitle"))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(TZTheme.inkPrimary)
-                    Text("音频仅留在本机内存处理，兼作云端断网热备。")
+                    Text(L10n.t("engines.local.privacyDesc"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(TZTheme.inkSecondary)
                 }
 
                 HStack(spacing: 8) {
                     if !appState.senseVoiceFullFP32 {
-                        Button("下载离线模型") { appState.startOfflineModelDownload() }
+                        Button(L10n.t("engines.local.downloadBtn")) { appState.startOfflineModelDownload() }
                             .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
                     }
                     Spacer()
                     if !isActive {
-                        Button(isActivating ? "切换中…" : "立即启用") {
+                        Button(isActivating ? L10n.t("engines.apply.switching") : L10n.t("engines.action.enableNow")) {
                             Task {
                                 if await appState.activateASRProvider(.localSenseVoice) {
                                     draftMode = .custom
@@ -1215,7 +1231,7 @@ struct EnginesView: View {
                         NSWorkspace.shared.open(CloudAuthClient.deepseekGuideURL)
                     } label: {
                         HStack(spacing: 3) {
-                            Text("开通教程")
+                            Text(L10n.t("engines.recommend.guide"))
                             Image(systemName: "arrow.up.right")
                                 .font(.system(size: 9.5, weight: .semibold))
                         }
@@ -1228,23 +1244,23 @@ struct EnginesView: View {
 
             if provider == .custom {
                 HStack(spacing: 8) {
-                    Text("接口")
+                    Text(L10n.t("engines.field.endpoint"))
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(TZTheme.inkSecondary)
                         .frame(width: 56, alignment: .leading)
                     TextField("https://api.siliconflow.cn/v1", text: $draftLLMBaseURL)
                         .tzRecessedInput(compact: true)
-                    TextField("模型 ID", text: $draftLLMModel)
+                    TextField(L10n.t("engines.field.modelID"), text: $draftLLMModel)
                         .tzRecessedInput(compact: true)
                         .frame(width: 170)
                 }
             } else {
                 HStack(spacing: 8) {
-                    Text("模型")
+                    Text(L10n.t("engines.field.model"))
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(TZTheme.inkSecondary)
                         .frame(width: 56, alignment: .leading)
-                    TextField("模型 ID", text: $draftLLMModel)
+                    TextField(L10n.t("engines.field.modelID"), text: $draftLLMModel)
                         .tzRecessedInput(compact: true)
                 }
             }
@@ -1255,7 +1271,7 @@ struct EnginesView: View {
                     .foregroundStyle(TZTheme.inkSecondary)
                     .frame(width: 56, alignment: .leading)
                 SecureField(
-                    provider == .custom ? "API Key（本地 Ollama 可留空）" : "粘贴 \(provider.shortName) API Key",
+                    provider == .custom ? L10n.t("engines.llm.customKeyPlaceholder") : L10n.f("engines.llm.keyPlaceholder", provider.shortName),
                     text: $draftLLMKey
                 )
                 .tzRecessedInput(compact: true)
@@ -1263,10 +1279,10 @@ struct EnginesView: View {
             }
 
             HStack(spacing: 8) {
-                Button("保存") { saveCurrentLLMDraft(for: provider) }
+                Button(L10n.t("common.save")) { saveCurrentLLMDraft(for: provider) }
                     .buttonStyle(TZSecondaryButtonStyle(compact: true))
 
-                Button(appState.isBenchmarkingLLM ? "测速中…" : "⚡ 测速") {
+                Button(appState.isBenchmarkingLLM ? L10n.t("engines.action.probing") : L10n.t("engines.action.probe")) {
                     Task {
                         await appState.runLLMProviderBenchmark(
                             provider: provider,
@@ -1282,7 +1298,7 @@ struct EnginesView: View {
                 Spacer()
 
                 if !isActive {
-                    Button(isActivating ? "校验中…" : "校验并启用") {
+                    Button(isActivating ? L10n.t("engines.action.verifying") : L10n.t("engines.action.verifyEnable")) {
                         Task {
                             if await appState.activateLLMProvider(
                                 provider,
@@ -1356,13 +1372,13 @@ struct EnginesView: View {
         let targetLLM = draftLLM
 
         if !isASRConfigured(targetASR) {
-            applyEngineError = "请先配置「\(asrShortTitle(targetASR))」后再确认启用"
+            applyEngineError = L10n.f("engines.error.setupASRFirst", asrShortTitle(targetASR))
             activeSheet = asrSheet(for: targetASR)
             return
         }
 
         if appState.llmConfig.formattingStyle != .verbatimLocal && !isLLMConfigured(targetLLM) {
-            applyEngineError = "请先配置「\(targetLLM.shortName)」API Key 后再确认启用"
+            applyEngineError = L10n.f("engines.error.setupLLMFirst", targetLLM.shortName)
             loadLLMDraft(for: targetLLM)
             activeSheet = .llm(targetLLM)
             return
@@ -1379,7 +1395,7 @@ struct EnginesView: View {
                 let ok = await appState.activateASRProvider(targetASR)
                 if !ok {
                     await MainActor.run {
-                        applyEngineError = appState.asrActivationErrors[targetASR] ?? "语音引擎校验未通过"
+                        applyEngineError = appState.asrActivationErrors[targetASR] ?? L10n.t("engines.error.asrVerifyFailed")
                         isApplyingEngineChange = false
                     }
                     return
@@ -1402,7 +1418,7 @@ struct EnginesView: View {
                 )
                 if !ok {
                     await MainActor.run {
-                        applyEngineError = appState.llmActivationErrors[targetLLM] ?? "文字整理模型校验未通过"
+                        applyEngineError = appState.llmActivationErrors[targetLLM] ?? L10n.t("engines.error.llmVerifyFailed")
                         isApplyingEngineChange = false
                     }
                     return
@@ -1448,20 +1464,20 @@ struct EnginesView: View {
 
     private func asrShortTitle(_ provider: ASRProviderOption) -> String {
         switch provider {
-        case .volcSeedASR: return "豆包语音 2.0"
+        case .volcSeedASR: return L10n.t("asr.volcSeedASR.cardTitle")
         case .openAIWhisper: return "OpenAI / Groq"
-        case .localSenseVoice: return "SenseVoice 本地离线"
+        case .localSenseVoice: return L10n.t("engines.sheet.localASRTitle")
         }
     }
 
     private func asrPickerLabel(_ provider: ASRProviderOption) -> String {
         let base = asrShortTitle(provider)
-        return isASRConfigured(provider) ? base : "\(base)（未配置）"
+        return isASRConfigured(provider) ? base : L10n.f("engines.picker.unconfigured", base)
     }
 
     private func llmPickerLabel(_ provider: LLMProviderOption) -> String {
         let base = "\(provider.shortName) · \(modelName(for: provider))"
-        return isLLMConfigured(provider) ? base : "\(provider.shortName)（未配置）"
+        return isLLMConfigured(provider) ? base : L10n.f("engines.picker.unconfigured", provider.shortName)
     }
 
     private func asrSheet(for provider: ASRProviderOption) -> EngineConfigSheet {
@@ -1576,12 +1592,12 @@ struct TZVoucherDrawerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("朋友兑换码（优先消耗赠送时长，用完自动切回自有 Key）")
+                Text(L10n.t("engines.voucher.hint"))
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(TZTheme.inkSecondary)
                 Spacer()
                 if !appState.hasDoubaoVoucher, let onDismiss {
-                    Button("收起") {
+                    Button(L10n.t("engines.voucher.collapse")) {
                         onDismiss()
                     }
                     .font(.system(size: 11))
@@ -1591,14 +1607,14 @@ struct TZVoucherDrawerView: View {
             }
 
             HStack(spacing: 8) {
-                TextField("粘贴兑换码，如 TZ-XXXX-XXXX", text: $appState.doubaoVoucherInput)
+                TextField(L10n.t("engines.voucher.placeholder"), text: $appState.doubaoVoucherInput)
                     .tzRecessedInput(compact: true)
                     .font(TZFont.mono(12))
                     .onSubmit { Task { await appState.saveDoubaoVoucherCode() } }
-                Button("兑换激活") { Task { await appState.saveDoubaoVoucherCode() } }
+                Button(L10n.t("engines.voucher.redeem")) { Task { await appState.saveDoubaoVoucherCode() } }
                     .buttonStyle(TZAccentButtonStyle(compact: true, capsule: false))
                 if appState.hasDoubaoVoucher {
-                    Button("移除") {
+                    Button(L10n.t("engines.voucher.remove")) {
                         appState.clearDoubaoVoucherCode()
                         onDismiss?()
                     }
@@ -1610,11 +1626,11 @@ struct TZVoucherDrawerView: View {
                 let pct = vp.quotaMinutes > 0 ? min(1.0, vp.usedMinutes / vp.quotaMinutes) : 1.0
                 VStack(alignment: .leading, spacing: 5) {
                     HStack {
-                        Text(String(format: "%@ · 剩 %.1f / %.0f 分钟", vp.code, vp.remainingMinutes, vp.quotaMinutes))
+                        Text(L10n.f("engines.voucher.remaining", vp.code, vp.remainingMinutes, vp.quotaMinutes))
                             .font(TZFont.mono(11, weight: .semibold))
                             .foregroundStyle((vp.exhausted || vp.revoked) ? TZTheme.crimson : TZTheme.inkPrimary)
                         Spacer()
-                        Button("刷新") {
+                        Button(L10n.t("common.refresh")) {
                             Task { await appState.refreshVoucherStatusIfApplicable(notifyUserOnLowOrExhausted: true) }
                         }
                         .buttonStyle(TZSecondaryButtonStyle(compact: true))

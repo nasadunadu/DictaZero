@@ -21,9 +21,9 @@ struct TrialExhaustedSheetView: View {
         let hrs = appState.estimatedTimeSavedHours
         if hrs < 0.1 {
             let mins = max(1, Int((hrs * 60.0).rounded()))
-            return "\(mins) 分钟"
+            return "\(mins) \(L10n.t("unit.minutes"))"
         }
-        return String(format: "%.1f 小时", hrs)
+        return String(format: "%.1f %@", hrs, L10n.t("unit.hours"))
     }
 
     var body: some View {
@@ -32,10 +32,10 @@ struct TrialExhaustedSheetView: View {
             HStack(spacing: 12) {
                 TZBrandEmblemView(size: 40)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(isExpired ? "你的 1 个月免费畅享之旅已圆满完成" : "你的免费云端体验额度已全部用完")
+                    Text(isExpired ? L10n.t("trial.ended.expiredTitle") : L10n.t("trial.ended.quotaTitle"))
                         .font(TZFont.title(18))
                         .foregroundStyle(TZTheme.inkPrimary)
-                    Text("TypeZero 软件本体永久免费，你的词库与个人风格已 100% 完整保留")
+                    Text(L10n.t("trial.ended.subtitle"))
                         .font(.system(size: 12.5))
                         .foregroundStyle(TZTheme.inkSecondary)
                 }
@@ -44,9 +44,9 @@ struct TrialExhaustedSheetView: View {
 
             // Achievement Stats Strip
             HStack(spacing: 10) {
-                achievementTile(value: formattedChars, unit: "字", label: "累计开口成文", tint: TZTheme.accent)
-                achievementTile(value: formattedHoursSaved, unit: "", label: "为你省下打字", tint: TZTheme.emerald)
-                achievementTile(value: "\(appState.history.count)", unit: "次", label: "累计智能成稿", tint: TZTheme.cyan)
+                achievementTile(value: formattedChars, unit: L10n.t("unit.chars"), label: L10n.t("trial.stat.chars"), tint: TZTheme.accent)
+                achievementTile(value: formattedHoursSaved, unit: "", label: L10n.t("trial.stat.timeSaved"), tint: TZTheme.emerald)
+                achievementTile(value: "\(appState.history.count)", unit: L10n.t("unit.sessions"), label: L10n.t("trial.stat.sessions"), tint: TZTheme.cyan)
             }
 
             // Value & Transparent Cost Card
@@ -55,11 +55,11 @@ struct TrialExhaustedSheetView: View {
                     Image(systemName: "sparkles")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(TZTheme.accent)
-                    Text("如何继续无限畅用？（永久零软件订阅费）")
+                    Text(L10n.t("trial.howToContinue.title"))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(TZTheme.inkPrimary)
                 }
-                Text("只需 2 分钟绑定个人 API Key（推荐 豆包语音 2.0 + DeepSeek），按官方底价直连无月租，日常办公每天仅约 5 分钱，充 ¥10 能用大半年；或一键切换 100% 本机离线引擎永久 ¥0。")
+                Text(L10n.t("trial.howToContinue.body"))
                     .font(.system(size: 12))
                     .foregroundStyle(TZTheme.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -81,7 +81,7 @@ struct TrialExhaustedSheetView: View {
                     HStack(spacing: 7) {
                         Image(systemName: "key.fill")
                             .font(.system(size: 12, weight: .semibold))
-                        Text("去绑定个人 API Key（2 分钟搞定 · 每天约 5 分钱）")
+                        Text(L10n.t("trial.action.bindKey"))
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -94,7 +94,7 @@ struct TrialExhaustedSheetView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "book.pages.fill")
                                 .font(.system(size: 11.5))
-                            Text("查看豆包 & DeepSeek 开通教程 ↗")
+                            Text(L10n.t("trial.action.guide"))
                         }
                         .frame(maxWidth: .infinity)
                     }
@@ -106,7 +106,7 @@ struct TrialExhaustedSheetView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "cpu.fill")
                                 .font(.system(size: 11.5))
-                            Text("切 100% 本机离线（永久 ¥0）")
+                            Text(L10n.t("trial.action.offline"))
                         }
                         .frame(maxWidth: .infinity)
                     }
@@ -116,7 +116,7 @@ struct TrialExhaustedSheetView: View {
 
             // Footer utility row
             HStack {
-                Button("有朋友赠送的增容码？去兑换") {
+                Button(L10n.t("trial.action.voucher")) {
                     appState.showTrialExhaustedSheet = false
                     appState.selectedSettingsTab = .account
                     appState.selectedTab = .settings
@@ -127,7 +127,7 @@ struct TrialExhaustedSheetView: View {
 
                 Spacer()
 
-                Button("稍后再说") {
+                Button(L10n.t("trial.action.later")) {
                     appState.showTrialExhaustedSheet = false
                     dismiss()
                 }
