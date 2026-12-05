@@ -55,9 +55,9 @@ struct StressAndPerformanceTests {
         let recallBudgetMs = isCI ? 25.0 : 15.0   // Unoptimized -Onone Debug build
         let matcherBudgetMs = isCI ? 6.0 : 3.0
         #else
-        // Shared virtualized GitHub macos-15 runners run ~1.8-2x slower than bare-metal Apple Silicon Macs.
+        // Shared virtualized GitHub macos-15 runners run ~1.8-3x slower under noisy-neighbor load than bare-metal Apple Silicon Macs.
         let recallBudgetMs = isCI ? 3.5 : 1.5
-        let matcherBudgetMs = isCI ? 1.5 : 0.50
+        let matcherBudgetMs = isCI ? 2.5 : 0.50
         #endif
 
         // Warm revision index once (simulates normal app startup load), then measure steady-state dictation query latency
