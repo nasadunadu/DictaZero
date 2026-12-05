@@ -220,42 +220,42 @@ public enum L10n {
 
     private static func loadTable(for language: ResolvedAppLanguage) -> [String: String] {
         let lprojDir = "\(language.rawValue).lproj"
-        var candidateURLs: [URL] = []
 
-        // 1. Packaged .app bundle: Contents/Resources/Localization/<lang>.lproj/Localizable.strings
+        // 1. Packaged .app bundle: check Bundle.main first so production .app never depends on SwiftPM Bundle.module!
         if let mainRes = Bundle.main.resourceURL {
-            candidateURLs.append(
+            let mainCandidates = [
                 mainRes
                     .appendingPathComponent("Localization", isDirectory: true)
                     .appendingPathComponent(lprojDir, isDirectory: true)
-                    .appendingPathComponent("Localizable.strings")
-            )
-            candidateURLs.append(
+                    .appendingPathComponent("Localizable.strings"),
                 mainRes
                     .appendingPathComponent(lprojDir, isDirectory: true)
                     .appendingPathComponent("Localizable.strings")
-            )
+            ]
+            for url in mainCandidates {
+                if FileManager.default.fileExists(atPath: url.path),
+                   let dict = NSDictionary(contentsOf: url) as? [String: String] {
+                    return dict
+                }
+            }
         }
 
-        // 2. SwiftPM Bundle.module (used in `swift test` and `swift run`)
+        // 2. SwiftPM fallback (used in `swift test` and `swift run`)
         if let moduleRes = Bundle.module.resourceURL {
-            candidateURLs.append(
+            let moduleCandidates = [
                 moduleRes
                     .appendingPathComponent("Localization", isDirectory: true)
                     .appendingPathComponent(lprojDir, isDirectory: true)
-                    .appendingPathComponent("Localizable.strings")
-            )
-            candidateURLs.append(
+                    .appendingPathComponent("Localizable.strings"),
                 moduleRes
                     .appendingPathComponent(lprojDir, isDirectory: true)
                     .appendingPathComponent("Localizable.strings")
-            )
-        }
-
-        for url in candidateURLs {
-            if FileManager.default.fileExists(atPath: url.path),
-               let dict = NSDictionary(contentsOf: url) as? [String: String] {
-                return dict
+            ]
+            for url in moduleCandidates {
+                if FileManager.default.fileExists(atPath: url.path),
+                   let dict = NSDictionary(contentsOf: url) as? [String: String] {
+                    return dict
+                }
             }
         }
         return [:]

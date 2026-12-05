@@ -69,10 +69,14 @@ if [ -d "$ROOT_DIR/Resources/PetAudio" ]; then
     cp -f "$ROOT_DIR/Resources/PetAudio/"*.wav "$RESOURCES_DIR/PetAudio/" 2>/dev/null || true
 fi
 
-# Embed Localization .lproj string tables (zh-Hans / en / ja)
+# Embed Localization .lproj string tables (zh-Hans / en / ja) + SwiftPM resource bundle
 if [ -d "$ROOT_DIR/Sources/TypeZero/Resources/Localization" ]; then
     mkdir -p "$RESOURCES_DIR/Localization"
     cp -R "$ROOT_DIR/Sources/TypeZero/Resources/Localization/"* "$RESOURCES_DIR/Localization/"
+fi
+SPM_RES_BUNDLE="$(dirname "$BIN_PATH")/TypeZero_TypeZeroKit.bundle"
+if [ -d "$SPM_RES_BUNDLE" ]; then
+    ditto "$SPM_RES_BUNDLE" "$RESOURCES_DIR/TypeZero_TypeZeroKit.bundle"
 fi
 
 # Provide localized macOS permission dialog descriptions (InfoPlist.strings)
