@@ -141,11 +141,28 @@ if polish.exists():
     if 'payload["thinking"] = ["type": "disabled"]' not in p_txt:
         errors.append('PolishEngine.swift missing payload["thinking"] = ["type": "disabled"] latency guard')
 
+# 4. Prevent stray shared symlinks/caches from leaking into git tracked index
+import subprocess
+tracked_out = subprocess.run(["git", "-C", str(root), "ls-files"], capture_output=True, text=True).stdout.splitlines()
+forbidden_tracked = ("cloud/node_modules", "Vendor", "site/media", ".lane-owner.json")
+for tf in tracked_out:
+    if any(tf == f or tf.startswith(f + "/") for f in forbidden_tracked):
+        errors.append(f"Forbidden local symlink/cache tracked in git: {tf}")
+
+# 5. Enforce explicit Sendable on all public *Error enums in Sources/TypeZero/
+err_enum_re = re.compile(r"^\s*public\s+enum\s+(\w*Error)\s*:\s*([^{]+)\{", re.M)
+for swift_file in (root / "Sources/TypeZero").rglob("*.swift"):
+    txt = swift_file.read_text(encoding="utf-8")
+    for m in err_enum_re.finditer(txt):
+        if "Sendable" not in m.group(2):
+            rel = swift_file.relative_to(root)
+            errors.append(f"{rel}: public enum {m.group(1)} must explicitly conform to Sendable")
+
 if errors:
     for e in errors:
         print(f"  ✗ {e}", file=sys.stderr)
     sys.exit(1)
-print("  ✓ Architecture & policy invariants verified (Windows CI cadence, AppState line budget, DeepSeek thinking guard).")
+print("  ✓ Architecture & policy invariants verified (Windows CI cadence, AppState line budget, DeepSeek thinking guard, clean index, Sendable errors).")
 PY
 
 if [ "${CHECK_MERGE_HYGIENE:-0}" = "1" ] && [ -f "$ROOT_DIR/.unlock-dictation-core" ]; then

@@ -21,7 +21,7 @@ public struct AppVersionManifest: Codable, Equatable, Sendable {
     public let macos: MacOSReleaseAsset?
 }
 
-public enum AppUpdaterError: LocalizedError {
+public enum AppUpdaterError: LocalizedError, Sendable {
     case invalidURL
     case downloadFailed(String)
     case checksumMismatch(expected: String, actual: String)
