@@ -81,4 +81,79 @@ struct LocalizationTests {
         let roundTrip = try JSONDecoder().decode(LLMConfig.self, from: encoded)
         #expect(roundTrip.appLanguage == .ja)
     }
+
+    @Test("AppLanguageOption system fallback covers non-ZH/EN/JA locales and explicit overrides")
+    func appLanguageOptionResolutionAndFallback() {
+        #expect(AppLanguageOption.system.resolved(preferredLanguages: ["ko-KR"]) == .en)
+        #expect(AppLanguageOption.system.resolved(preferredLanguages: ["es-ES", "fr-FR"]) == .en)
+        #expect(AppLanguageOption.system.resolved(preferredLanguages: ["de-DE", "ja-JP"]) == .ja)
+        #expect(AppLanguageOption.system.resolved(preferredLanguages: ["zh-Hans-CN"]) == .zhHans)
+
+        #expect(AppLanguageOption.zhHans.resolved(preferredLanguages: ["en-US"]) == .zhHans)
+        #expect(AppLanguageOption.en.resolved(preferredLanguages: ["zh-Hans-CN"]) == .en)
+        #expect(AppLanguageOption.ja.resolved(preferredLanguages: ["en-US"]) == .ja)
+
+        #expect(ResolvedAppLanguage.zhHans.isInternationalRegion == false)
+        #expect(ResolvedAppLanguage.en.isInternationalRegion == true)
+        #expect(ResolvedAppLanguage.ja.isInternationalRegion == true)
+    }
+
+    @Test("Recommended ASR/LLM helpers always match top of regional order")
+    func recommendedProvidersMatchTopOfRegionalOrder() {
+        for lang in ResolvedAppLanguage.allCases {
+            #expect(ASRProviderOption.recommended(for: lang) == ASRProviderOption.ordered(for: lang).first)
+            #expect(LLMProviderOption.recommended(for: lang) == LLMProviderOption.ordered(for: lang).first)
+        }
+        #expect(ASRProviderOption.recommended(for: .zhHans) == .volcSeedASR)
+        #expect(ASRProviderOption.recommended(for: .en) == .openAIWhisper)
+        #expect(ASRProviderOption.recommended(for: .ja) == .openAIWhisper)
+        #expect(LLMProviderOption.recommended(for: .zhHans) == .deepseek)
+        #expect(LLMProviderOption.recommended(for: .en) == .openai)
+        #expect(LLMProviderOption.recommended(for: .ja) == .openai)
+    }
+
+    @Test("All localized UI enums and format strings resolve cleanly across zh-Hans, en, and ja")
+    func allLocalizedEnumsResolveCleanlyInAllLanguages() {
+        let original = L10n.currentLanguage
+        defer { L10n.setLanguage(original) }
+
+        let leakedPrefixes = ["sidebar.", "settings.", "language.", "engines.", "llm.", "asr.", "hotkey.", "style.", "lang.", "mode.", "lexicon.", "mic.", "trigger.", "appearance.", "pillStyle."]
+
+        for lang in ResolvedAppLanguage.allCases {
+            L10n.setLanguage(lang)
+
+            var rendered: [String] = []
+            rendered += SidebarTab.allCases.map(\.title)
+            rendered += SettingsSectionTab.allCases.map(\.title)
+            rendered += AppAppearanceOption.allCases.map(\.title)
+            rendered += FloatingPillStyleOption.allCases.map(\.title)
+            rendered += TranslationLanguage.allCases.flatMap { [$0.displayName, $0.shortBadge] }
+            rendered += TranslationSourceOption.allOptions.flatMap { [$0.displayName, $0.shortBadge] }
+            rendered += [DictationMode.dictate, .rewriteSelection, .translate].map(\.localizedTitle)
+            rendered += TriggerKeyOption.allCases.flatMap { [$0.displayName, $0.shortLabel, $0.compactSidebarLabel] }
+            rendered += ASRProviderOption.allCases.flatMap { [$0.title, $0.shortName] }
+            rendered += LLMProviderOption.allCases.flatMap { [$0.title, $0.shortName, $0.subtitle] }
+            rendered += TriggerBehavior.allCases.map(\.displayName)
+            rendered += FormattingStyle.allCases.map(\.displayName)
+            rendered += LexiconCategory.allCases.map(\.localizedTitle)
+            rendered += AudioInputDeviceCategory.allCases.map(\.sectionTitle)
+            rendered += AppLanguageOption.allCases.flatMap { [$0.nativeTitle, $0.subtitle] }
+
+            for text in rendered {
+                #expect(!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                for prefix in leakedPrefixes {
+                    #expect(!text.hasPrefix(prefix), "Leaked raw L10n key '\(text)' in \(lang.rawValue)")
+                }
+            }
+
+            // Exercise format strings with arguments to ensure placeholder types match across all 3 languages
+            #expect(L10n.f("sidebar.vip.daysLeft", 12).contains("12"))
+            #expect(L10n.f("engines.vip.activeRemaining", 85).contains("85"))
+            #expect(L10n.f("engines.vip.stripRemaining", 80, 15).contains("80"))
+            #expect(L10n.f("engines.local.downloading", 42).contains("42"))
+            let usage = L10n.f("settings.account.usageSummary", 1234, 2.5)
+            #expect(usage.contains("1,234") && usage.contains("2.5"))
+            #expect(L10n.f("engines.voucher.remaining", "TZ-1234", 12.5, 60.0).contains("TZ-1234"))
+        }
+    }
 }
