@@ -181,3 +181,59 @@ if [ "${CHECK_TEST_DISCIPLINE:-0}" = "1" ] && [ "${ALLOW_NO_TEST_DIFF:-0}" != "1
         fi
     fi
 fi
+
+# Localization integrity gate (zh-Hans / en / ja key parity & zero missing L10n references)
+L10N_DIR="Sources/TypeZero/Resources/Localization"
+if [ -d "$L10N_DIR" ]; then
+    for lang in zh-Hans en ja; do
+        plutil -lint "$L10N_DIR/${lang}.lproj/Localizable.strings" >/dev/null
+    done
+    python3 - "$L10N_DIR" <<'PYEOF'
+import os, re, sys
+
+l10n_dir = sys.argv[1]
+langs = ["zh-Hans", "en", "ja"]
+key_re = re.compile(r'^\s*"([^"]+)"\s*=\s*"((?:[^"\\]|\\.)*)"\s*;\s*$')
+
+tables = {}
+for lang in langs:
+    path = os.path.join(l10n_dir, f"{lang}.lproj", "Localizable.strings")
+    keys = {}
+    dups = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            m = key_re.match(line)
+            if m:
+                k, v = m.group(1), m.group(2)
+                if k in keys:
+                    dups.append(k)
+                keys[k] = v
+    if dups:
+        print(f"  ✗ Localization Gate: duplicate keys in {lang}: {dups[:10]}", file=sys.stderr)
+        sys.exit(1)
+    tables[lang] = keys
+
+base = set(tables["zh-Hans"].keys())
+for lang in langs[1:]:
+    other = set(tables[lang].keys())
+    missing = sorted(base - other)
+    extra = sorted(other - base)
+    if missing or extra:
+        print(f"  ✗ Localization Gate: key mismatch in {lang} (missing={missing[:10]}, extra={extra[:10]})", file=sys.stderr)
+        sys.exit(1)
+
+used_re = re.compile(r'L10n\.[tf]\(\s*"([^"]+)"')
+used = set()
+for root, _, files in os.walk("Sources/TypeZero"):
+    for fn in files:
+        if fn.endswith(".swift"):
+            with open(os.path.join(root, fn), encoding="utf-8") as f:
+                used.update(used_re.findall(f.read()))
+
+missing_in_tables = sorted(used - base)
+if missing_in_tables:
+    print(f"  ✗ Localization Gate: keys referenced in Swift but missing from Localizable.strings: {missing_in_tables[:15]}", file=sys.stderr)
+    sys.exit(1)
+print(f"  ✓ Localization Gate: zh-Hans/en/ja parity OK ({len(base)} keys, {len(used)} referenced)")
+PYEOF
+fi

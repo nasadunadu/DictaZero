@@ -39,6 +39,9 @@ let package = Package(
             name: "TypeZeroKit",
             dependencies: ["CSherpaOnnx"],
             path: "Sources/TypeZero",
+            resources: [
+                .copy("Resources/Localization")
+            ],
             swiftSettings: [
                 .swiftLanguageMode(.v5),
                 .unsafeFlags(["-warnings-as-errors"])

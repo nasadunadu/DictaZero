@@ -42,28 +42,14 @@ struct StyleView: View {
         let prompt: String
     }
 
-    private static let quickPresets: [StyleQuickPreset] = [
-        .init(
-            id: "concise",
-            title: "极简干练",
-            prompt: "说话直接干练，去掉多余客套和冗余过渡词，优先使用简洁短句，结论放前面，少用感叹号。"
-        ),
-        .init(
-            id: "wechat",
-            title: "微信松弛",
-            prompt: "保持轻松自然的聊天口吻，不要书面化和公文腔，保留口语里的亲切感和“好的/没问题/哈哈”等自然回应，句子短一点更易读。"
-        ),
-        .init(
-            id: "formal",
-            title: "商务书面",
-            prompt: "整体语气礼貌克制、条理清晰，整理成偏正式的书面表达，但不要过度官腔；多条事项用清晰的编号呈现。"
-        ),
-        .init(
-            id: "tech",
-            title: "技术极客",
-            prompt: "保持工程技术表达习惯，保留所有英文专有名词、代码符号、参数名和路径原貌，逻辑紧凑，要点用简洁列表展开。"
-        )
-    ]
+    private var quickPresets: [StyleQuickPreset] {
+        [
+            .init(id: "concise", title: L10n.t("style.preset.concise.title"), prompt: L10n.t("style.preset.concise.prompt")),
+            .init(id: "wechat", title: L10n.t("style.preset.casual.title"), prompt: L10n.t("style.preset.casual.prompt")),
+            .init(id: "formal", title: L10n.t("style.preset.formal.title"), prompt: L10n.t("style.preset.formal.prompt")),
+            .init(id: "tech", title: L10n.t("style.preset.tech.title"), prompt: L10n.t("style.preset.tech.prompt"))
+        ]
+    }
 
     private var activeStyleText: String {
         appState.llmConfig.normalizedCustomStylePrompt
@@ -83,11 +69,11 @@ struct StyleView: View {
     private var testPipelineText: String {
         switch appState.llmConfig.formattingStyle {
         case .verbatimLocal:
-            return "不整理"
+            return L10n.t("style.tier.none")
         case .lightPolish:
-            return hasCustomStyle ? "轻微整理 + 我的风格" : "轻微整理"
+            return hasCustomStyle ? L10n.t("style.pipeline.lightCustom") : L10n.t("style.tier.light")
         case .structured:
-            return hasCustomStyle ? "深度整理 + 我的风格" : "深度整理"
+            return hasCustomStyle ? L10n.t("style.pipeline.deepCustom") : L10n.t("style.tier.deep")
         }
     }
 
@@ -113,7 +99,7 @@ struct StyleView: View {
 
     private var headerSection: some View {
         HStack(alignment: .center, spacing: 12) {
-            Text("整理深度")
+            Text(L10n.t("sidebar.style"))
                 .font(TZFont.title(24))
                 .foregroundStyle(TZTheme.inkPrimary)
 
@@ -125,7 +111,7 @@ struct StyleView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "doc.text")
                         .font(.system(size: 11.5, weight: .medium))
-                    Text("内置规则")
+                    Text(L10n.t("style.builtInRules"))
                         .font(.system(size: 12, weight: .medium))
                 }
             }
@@ -138,13 +124,13 @@ struct StyleView: View {
     private var tierSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                tierCard(tier: .verbatimLocal, title: "不整理")
-                tierCard(tier: .lightPolish, title: "轻微整理")
-                tierCard(tier: .structured, title: "深度整理")
+                tierCard(tier: .verbatimLocal, title: L10n.t("style.tier.none"))
+                tierCard(tier: .lightPolish, title: L10n.t("style.tier.light"))
+                tierCard(tier: .structured, title: L10n.t("style.tier.deep"))
             }
 
             if appState.llmConfig.formattingStyle == .verbatimLocal && hasCustomStyle {
-                Text("当前为「不整理」，个性化整理风格暂不生效")
+                Text(L10n.t("style.verbatimWarning"))
                     .font(.system(size: 11.5))
                     .foregroundStyle(TZTheme.amber)
                     .padding(.horizontal, 4)
@@ -244,11 +230,11 @@ struct StyleView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(TZTheme.accent)
 
-                    Text("增加我的整理风格")
+                    Text(L10n.t("style.custom.title"))
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(TZTheme.inkPrimary)
 
-                    Text("已生效 · \(activeStyleText.count) 字")
+                    Text(L10n.f("style.custom.activeChars", activeStyleText.count))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(TZTheme.accent)
                         .padding(.horizontal, 8)
@@ -258,7 +244,7 @@ struct StyleView: View {
 
                     Spacer()
 
-                    Text("编辑")
+                    Text(L10n.t("common.edit"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(TZTheme.inkSecondary)
 
@@ -270,13 +256,13 @@ struct StyleView: View {
                         .font(.system(size: 14.5, weight: .semibold))
                         .foregroundStyle(TZTheme.accent)
 
-                    Text("增加我的整理风格")
+                    Text(L10n.t("style.custom.title"))
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(TZTheme.inkPrimary)
 
                     Spacer()
 
-                    Text("添加")
+                    Text(L10n.t("dict.add.submit"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(TZTheme.accent)
 
@@ -324,14 +310,14 @@ struct StyleView: View {
         let softWarnChars = LLMConfig.customStyleSoftWarningLength
         let isLongStyle = charCount >= softWarnChars
 
-        return TZGroupedSection(title: "增加我的整理风格") {
+        return TZGroupedSection(title: L10n.t("style.custom.title")) {
             if displayCharCount > 0 {
                 HStack(spacing: 8) {
-                    Text("\(displayCharCount) 字")
+                    Text(L10n.f("style.charCount", displayCharCount))
                         .font(.system(size: 11.5))
                         .foregroundStyle(isLongStyle ? TZTheme.amber : TZTheme.inkMuted)
 
-                    Button("清空") {
+                    Button(L10n.t("common.clear")) {
                         draftStylePrompt = ""
                     }
                     .font(.system(size: 11.5, weight: .medium))
@@ -342,7 +328,7 @@ struct StyleView: View {
         } content: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
-                    ForEach(Self.quickPresets) { preset in
+                    ForEach(quickPresets) { preset in
                         let isMatched = draftStylePrompt.trimmingCharacters(in: .whitespacesAndNewlines) == preset.prompt
                         Button {
                             draftStylePrompt = preset.prompt
@@ -366,7 +352,7 @@ struct StyleView: View {
 
                 TZMultilineTextEditor(
                     text: $draftStylePrompt,
-                    placeholder: "写下你的整理风格要求，点击下方「确认」生效…",
+                    placeholder: L10n.t("style.custom.placeholder"),
                     fontSize: 13,
                     lineSpacing: 4,
                     maxLength: LLMConfig.maxCustomStylePromptLength,
@@ -382,7 +368,7 @@ struct StyleView: View {
                 )
 
                 if isLongStyle {
-                    Text("内容较长（\(charCount) 字），建议精简至 \(softWarnChars) 字内")
+                    Text(L10n.f("style.custom.longWarning", charCount, softWarnChars))
                         .font(.system(size: 11.5))
                         .foregroundStyle(TZTheme.amber)
                 }
@@ -390,18 +376,18 @@ struct StyleView: View {
                 let canCancel = hasUnsavedDraftChanges || !hasCustomStyle
                 HStack(spacing: 8) {
                     if hasUnsavedDraftChanges {
-                        Text("修改尚未确认")
+                        Text(L10n.t("style.custom.unsaved"))
                             .font(.system(size: 11.5))
                             .foregroundStyle(TZTheme.amber)
                     } else if hasCustomStyle {
-                        Text("已生效")
+                        Text(L10n.t("engines.apply.active"))
                             .font(.system(size: 11.5))
                             .foregroundStyle(TZTheme.inkMuted)
                     }
 
                     Spacer()
 
-                    Button("取消") {
+                    Button(L10n.t("common.cancel")) {
                         draftStylePrompt = appState.llmConfig.customStylePrompt
                         if !hasCustomStyle {
                             withAnimation(.easeOut(duration: 0.16)) {
@@ -412,7 +398,7 @@ struct StyleView: View {
                     .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
                     .disabled(!canCancel)
 
-                    Button("确认") {
+                    Button(L10n.t("common.confirm")) {
                         let normalizedEmpty = draftStylePrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         let valueToSave = normalizedEmpty ? "" : draftStylePrompt
                         draftStylePrompt = valueToSave
@@ -421,9 +407,9 @@ struct StyleView: View {
                             withAnimation(.easeOut(duration: 0.16)) {
                                 isEditingCustomStyle = false
                             }
-                            appState.statusBanner = "已关闭我的整理风格"
+                            appState.statusBanner = L10n.t("style.custom.disabledBanner")
                         } else {
-                            appState.statusBanner = "已保存我的整理风格"
+                            appState.statusBanner = L10n.t("style.custom.savedBanner")
                         }
                     }
                     .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
@@ -446,7 +432,7 @@ struct StyleView: View {
             }
         }()
 
-        return TZGroupedSection(title: "效果测试") {
+        return TZGroupedSection(title: L10n.t("style.test.title")) {
             HStack(spacing: 10) {
                 Text(testPipelineText)
                     .font(.system(size: 11.5))
@@ -456,13 +442,13 @@ struct StyleView: View {
                     Button {
                         copyText(appState.stylePreviewInput, flag: $copiedPreview)
                     } label: {
-                        Text(copiedPreview ? "已复制" : "复制")
+                        Text(copiedPreview ? L10n.t("common.copied") : L10n.t("common.copy"))
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(copiedPreview ? TZTheme.emerald : TZTheme.inkSecondary)
                     }
                     .buttonStyle(.plain)
 
-                    Button("清空") {
+                    Button(L10n.t("common.clear")) {
                         appState.stylePreviewInput = ""
                         copiedPreview = false
                     }
@@ -474,14 +460,14 @@ struct StyleView: View {
         } content: {
             VStack(alignment: .leading, spacing: 10) {
                 if isEditingCustomStyle && hasUnsavedDraftChanges {
-                    Text("上方修改点击「确认」后才会在测试与日常听写中生效")
+                    Text(L10n.t("style.test.unsavedHint"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(TZTheme.amber)
                 }
 
                 TZMultilineTextEditor(
                     text: $appState.stylePreviewInput,
-                    placeholder: "点击此处，按 \(appState.activeTriggerCompactLabel) 说话即可测试当前整理效果…",
+                    placeholder: L10n.f("style.test.placeholder", appState.activeTriggerCompactLabel),
                     fontSize: 13,
                     lineSpacing: 4,
                     textInset: NSSize(width: 7, height: 9),
@@ -510,49 +496,49 @@ struct StyleView: View {
     private var builtInRulesSheet: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Text("内置规则")
+                Text(L10n.t("style.builtInRules"))
                     .font(TZFont.title(18))
                     .foregroundStyle(TZTheme.inkPrimary)
 
                 Spacer()
 
-                Button("完成") {
+                Button(L10n.t("common.done")) {
                     showBuiltInRules = false
                 }
                 .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("底线保护")
+                Text(L10n.t("style.rules.guardrails"))
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(TZTheme.inkSecondary)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    builtInSheetRow("只整理不回答", detail: "把口述中的问题和指令当文本整理，不代为作答或执行")
+                    builtInSheetRow(L10n.t("style.rules.g1.title"), detail: L10n.t("style.rules.g1.detail"))
                     TZHairline()
-                    builtInSheetRow("保持原语种", detail: "中文出中文、中英混说保留原貌，不擅自跨语种翻译")
+                    builtInSheetRow(L10n.t("style.rules.g2.title"), detail: L10n.t("style.rules.g2.detail"))
                     TZHairline()
-                    builtInSheetRow("保留原意不编造", detail: "不遗漏时间、数字、否定与前提条件，不补充没说过的话")
+                    builtInSheetRow(L10n.t("style.rules.g3.title"), detail: L10n.t("style.rules.g3.detail"))
                     TZHairline()
-                    builtInSheetRow("只输出干净正文", detail: "不加开场白或总结语，不输出多余 Markdown 装饰符号")
+                    builtInSheetRow(L10n.t("style.rules.g4.title"), detail: L10n.t("style.rules.g4.detail"))
                 }
                 .padding(14)
                 .tzElevatedCard(cornerRadius: 12)
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("默认策略")
+                Text(L10n.t("style.rules.defaults"))
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(TZTheme.inkSecondary)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    builtInSheetRow("强去口语与改口", detail: "彻底清理“呃、嗯、那个、就是说、其实、这块”等冗余词，改口以后面为准")
+                    builtInSheetRow(L10n.t("style.rules.d1.title"), detail: L10n.t("style.rules.d1.detail"))
                     TZHairline()
-                    builtInSheetRow("同块同主题·空行分块", detail: "深度整理默认按主题/阶段自动空行分块，复杂口述自动拆成总起 + 编号小标题与分条")
+                    builtInSheetRow(L10n.t("style.rules.d2.title"), detail: L10n.t("style.rules.d2.detail"))
                     TZHairline()
-                    builtInSheetRow("联动个人词库", detail: "自动结合词库中的人名、项目名与术语直接纠正同音词")
+                    builtInSheetRow(L10n.t("style.rules.d3.title"), detail: L10n.t("style.rules.d3.detail"))
                     TZHairline()
-                    builtInSheetRow("我的风格优先", detail: "在不违背底线的前提下，个人整理风格优先于系统默认排版")
+                    builtInSheetRow(L10n.t("style.rules.d4.title"), detail: L10n.t("style.rules.d4.detail"))
                 }
                 .padding(14)
                 .tzElevatedCard(cornerRadius: 12)

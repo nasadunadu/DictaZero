@@ -40,9 +40,9 @@ struct HistoryView: View {
         }
 
         var out: [(String, [DictationRecord])] = []
-        if !today.isEmpty { out.append(("今天", today)) }
-        if !yesterday.isEmpty { out.append(("昨天", yesterday)) }
-        if !earlier.isEmpty { out.append(("更早", earlier)) }
+        if !today.isEmpty { out.append((L10n.t("history.group.today"), today)) }
+        if !yesterday.isEmpty { out.append((L10n.t("history.group.yesterday"), yesterday)) }
+        if !earlier.isEmpty { out.append((L10n.t("history.group.earlier"), earlier)) }
         return out
     }
 
@@ -79,7 +79,7 @@ struct HistoryView: View {
                         category: .project,
                         weight: 9
                     )
-                    appState.statusBanner = "已加入词库纠偏：\(term)"
+                    appState.statusBanner = L10n.f("history.addedLexicon", term)
                     lexiconFixRecord = nil
                 },
                 onCancel: {
@@ -95,7 +95,7 @@ struct HistoryView: View {
     private var headerBar: some View {
         HStack(spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("历史")
+                Text(L10n.t("sidebar.history"))
                     .font(TZFont.title(24))
                     .foregroundStyle(TZTheme.inkPrimary)
                 Text("\(appState.history.count)")
@@ -109,7 +109,7 @@ struct HistoryView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(TZTheme.inkMuted)
-                TextField("搜索口述记录、应用…", text: $searchQuery)
+                TextField(L10n.t("history.searchPlaceholder"), text: $searchQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5))
                     .foregroundStyle(TZTheme.inkPrimary)
@@ -162,12 +162,12 @@ struct HistoryView: View {
                             .font(TZFont.mono(11))
                             .foregroundStyle(TZTheme.inkMuted)
 
-                        Text(rec.targetAppName.isEmpty ? "外部应用" : rec.targetAppName)
+                        Text(rec.targetAppName.isEmpty ? L10n.t("history.externalApp") : rec.targetAppName)
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(TZTheme.inkSecondary)
 
                         if rec.mode == .rewriteSelection {
-                            Text("改写")
+                            Text(L10n.t("mode.rewriteSelection"))
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(TZTheme.accent)
                                 .padding(.horizontal, 6)
@@ -175,7 +175,7 @@ struct HistoryView: View {
                                 .background(TZTheme.accentSoft)
                                 .clipShape(Capsule())
                         } else if rec.mode == .translate {
-                            Text(rec.translationSummary.map { "译 · \($0)" } ?? "翻译")
+                            Text(rec.translationSummary.map { "\(L10n.t("history.translatePrefix")) · \($0)" } ?? L10n.t("mode.translate"))
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(TZTheme.cyan)
                                 .padding(.horizontal, 6)
@@ -203,7 +203,7 @@ struct HistoryView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     if hasCorrectedSource {
                         HStack(alignment: .top, spacing: 8) {
-                            Text("纠错原稿")
+                            Text(L10n.t("history.correctedSource"))
                                 .font(TZFont.mono(10, weight: .semibold))
                                 .foregroundStyle(TZTheme.emerald)
                                 .padding(.top, 1.5)
@@ -216,7 +216,7 @@ struct HistoryView: View {
 
                     if !hasCorrectedSource || rec.rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines) != cleanCorrectedSource {
                         HStack(alignment: .top, spacing: 8) {
-                            Text("声学原稿")
+                            Text(L10n.t("history.rawTranscript"))
                                 .font(TZFont.mono(10, weight: .semibold))
                                 .foregroundStyle(TZTheme.inkMuted)
                                 .padding(.top, 1.5)
@@ -242,7 +242,7 @@ struct HistoryView: View {
             if isHovered || copiedRecordID == rec.id {
                 HStack(spacing: 3) {
                     rowActionButton(
-                        title: copiedRecordID == rec.id ? "已复制" : "复制",
+                        title: copiedRecordID == rec.id ? L10n.t("common.copied") : L10n.t("common.copy"),
                         icon: copiedRecordID == rec.id ? "checkmark" : "doc.on.doc",
                         accent: true
                     ) {
@@ -255,7 +255,7 @@ struct HistoryView: View {
 
                     if hasDiff {
                         rowActionButton(
-                            title: "原声",
+                            title: L10n.t("history.action.raw"),
                             icon: isExpandedRaw ? "chevron.up" : "waveform",
                             accent: isExpandedRaw
                         ) {
@@ -266,7 +266,7 @@ struct HistoryView: View {
                         }
                     }
 
-                    rowActionButton(title: "纠偏", icon: "book.closed", accent: false) {
+                    rowActionButton(title: L10n.t("history.action.fix"), icon: "book.closed", accent: false) {
                         fixTerm = ""
                         fixAlias = ""
                         lexiconFixRecord = rec
@@ -284,7 +284,7 @@ struct HistoryView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("删除此条记录")
+                    .help(L10n.t("history.action.deleteTooltip"))
                 }
                 .padding(4)
                 .background(.ultraThinMaterial)
@@ -330,11 +330,11 @@ struct HistoryView: View {
             Image(systemName: searchQuery.isEmpty ? "clock" : "magnifyingglass")
                 .font(.system(size: 22, weight: .medium))
                 .foregroundStyle(TZTheme.inkMuted)
-            Text(searchQuery.isEmpty ? "尚无口述历史" : "没有找到匹配「\(searchQuery)」的记录")
+            Text(searchQuery.isEmpty ? L10n.t("history.empty.title") : L10n.f("history.empty.noMatch", searchQuery))
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(TZTheme.inkPrimary)
             if searchQuery.isEmpty {
-                Text("按下 \(appState.activeTriggerCompactLabel) 开始语音输入，所有原声与成稿都会保存在本地。")
+                Text(L10n.f("history.empty.subtitle", appState.activeTriggerCompactLabel))
                     .font(.system(size: 12.5))
                     .foregroundStyle(TZTheme.inkSecondary)
             }

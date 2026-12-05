@@ -65,7 +65,7 @@ struct HomeView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text("v\(AppUpdater.compiledVersion) 新功能 · 语音翻译上线")
+                    Text(L10n.f("home.whatsNew.title", AppUpdater.compiledVersion))
                         .font(.system(size: 13.5, weight: .bold))
                         .foregroundStyle(TZTheme.inkPrimary)
                     Text("Beta")
@@ -77,7 +77,7 @@ struct HomeView: View {
                         .clipShape(Capsule())
                         .overlay(Capsule().strokeBorder(TZTheme.cyan.opacity(0.32), lineWidth: 0.7))
                 }
-                Text("按 \(keyLabel) 说话即可自动翻译为「\(targetName)」直接上屏（支持 10 国语言，先纠错源语原稿再翻译）；同步新增多麦克风选择与测音。")
+                Text(L10n.f("home.whatsNew.body", keyLabel, targetName))
                     .font(.system(size: 11.8))
                     .foregroundStyle(TZTheme.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -89,7 +89,7 @@ struct HomeView: View {
                 Button {
                     appState.selectedTab = .translation
                 } label: {
-                    Text("去配置")
+                    Text(L10n.t("home.action.configure"))
                 }
                 .buttonStyle(TZPrimaryButtonStyle(compact: true, capsule: true))
 
@@ -98,7 +98,7 @@ struct HomeView: View {
                         seenWhatsNewVersion = AppUpdater.compiledVersion
                     }
                 } label: {
-                    Text("知道了")
+                    Text(L10n.t("home.action.gotIt"))
                 }
                 .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
             }
@@ -117,7 +117,7 @@ struct HomeView: View {
 
     private var headerBar: some View {
         HStack(alignment: .center, spacing: 10) {
-            Text("主页")
+            Text(L10n.t("sidebar.home"))
                 .font(TZFont.title(25))
                 .foregroundStyle(TZTheme.inkPrimary)
 
@@ -132,7 +132,7 @@ struct HomeView: View {
                     Image(systemName: showSandbox ? "text.cursor" : "rectangle.and.pencil.and.ellipsis")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(showSandbox ? TZTheme.accent : TZTheme.inkMuted)
-                    Text("试音沙盒")
+                    Text(L10n.t("home.sandbox.toggle"))
                 }
             }
             .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
@@ -148,7 +148,7 @@ struct HomeView: View {
                 HStack(spacing: 6) {
                     Image(systemName: isRecordingNow ? "stop.fill" : "mic.fill")
                         .font(.system(size: 11, weight: .bold))
-                    Text(isRecordingNow ? "停止并润色" : "开始试音")
+                    Text(isRecordingNow ? L10n.t("home.sandbox.stopPolish") : L10n.t("home.sandbox.startTest"))
                 }
             }
             .buttonStyle(TZPrimaryButtonStyle(compact: false, capsule: true))
@@ -160,7 +160,7 @@ struct HomeView: View {
     private var readinessAuroraCard: some View {
         let isDark = (scheme == .dark)
         let heroAsset = isDark ? "hero-aurora-dark" : "hero-aurora-light"
-        let triggerHint = appState.triggerBehavior == .tapToggle ? "按一下" : "按住"
+        let triggerHint = appState.triggerBehavior == .tapToggle ? L10n.t("home.hero.tap") : L10n.t("home.hero.hold")
 
         return ZStack(alignment: .leading) {
             // Base calm milky-pearl (Light) / smoked obsidian (Dark) glass layer
@@ -224,7 +224,7 @@ struct HomeView: View {
                     .frame(width: 1, height: 54)
 
                 VStack(alignment: .leading, spacing: 7) {
-                    Text("\(triggerHint) \(appState.activeTriggerCompactLabel) 随时开口，\n说完自动上屏")
+                    Text(L10n.f("home.hero.headline", triggerHint, appState.activeTriggerCompactLabel))
                         .font(.system(size: 17, weight: .bold))
                         .lineSpacing(3)
                         .foregroundStyle(TZTheme.inkPrimary)
@@ -287,17 +287,17 @@ struct HomeView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("注册免费领取 1 个月超级 VIP")
+                    Text(L10n.t("home.vip.claimTitle"))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(TZTheme.inkPrimary)
-                    Text("解锁自研大模型 · 超快转换 · 智能整理 · 自动去语病")
+                    Text(L10n.t("home.vip.claimSubtitle"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(TZTheme.inkSecondary)
                 }
 
                 Spacer()
 
-                Button("免费领取超级 VIP") {
+                Button(L10n.t("home.vip.claimButton")) {
                     appState.showOnboardingSheet = true
                 }
                 .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
@@ -309,25 +309,25 @@ struct HomeView: View {
             .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(TZTheme.accent.opacity(0.28), lineWidth: 1))
         } else if appState.isCloudTrialLow && !appState.hasPersonalBYOKASRReady && !appState.lowTrialBannerDismissed,
                   let trial = appState.activeCloudTrial {
-            let daysPart = trial.daysRemaining.map { " · 剩 \($0) 天" } ?? ""
+            let daysPart = trial.daysRemaining.map { L10n.f("home.vip.daysSuffix", $0) } ?? ""
             HStack(spacing: 10) {
                 Image(systemName: "clock.badge.exclamationmark.fill")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(TZTheme.amber)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("1 个月免费体验剩余 \(trial.remainingPercent)%（约 \(Int(trial.asrRemainingMinutes.rounded())) 分钟\(daysPart)）")
+                    Text(L10n.f("home.vip.lowTitle", trial.remainingPercent, Int(trial.asrRemainingMinutes.rounded()), daysPart))
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(TZTheme.inkPrimary)
-                    Text("提前绑定个人 API Key（每天仅约 5 分钱），免费用完瞬间自动无感切换不断档")
+                    Text(L10n.t("home.vip.lowSubtitle"))
                         .font(.system(size: 11))
                         .foregroundStyle(TZTheme.inkSecondary)
                 }
                 Spacer()
-                Button("开通教程 ↗") {
+                Button(L10n.t("home.vip.guideButton")) {
                     NSWorkspace.shared.open(CloudAuthClient.byokGuideURL)
                 }
                 .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
-                Button("去配置") {
+                Button(L10n.t("home.action.configure")) {
                     appState.openCustomEngineSetup()
                 }
                 .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
@@ -352,19 +352,19 @@ struct HomeView: View {
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(TZTheme.amber)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("1 个月免费云端体验已完成")
+                    Text(L10n.t("home.vip.endedTitle"))
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(TZTheme.inkPrimary)
-                    Text("2 分钟绑定个人 API Key 继续无限用（每天约 5 分钱），或切本机离线永久 ¥0")
+                    Text(L10n.t("home.vip.endedSubtitle"))
                         .font(.system(size: 11))
                         .foregroundStyle(TZTheme.inkSecondary)
                 }
                 Spacer()
-                Button("查看教程 ↗") {
+                Button(L10n.t("home.vip.viewGuide")) {
                     NSWorkspace.shared.open(CloudAuthClient.byokGuideURL)
                 }
                 .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
-                Button("绑定个人 Key") {
+                Button(L10n.t("home.vip.bindKeyButton")) {
                     appState.openCustomEngineSetup()
                 }
                 .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
@@ -385,20 +385,20 @@ struct HomeView: View {
                 Circle()
                     .fill(isRecordingNow ? TZTheme.accent : TZTheme.emerald)
                     .frame(width: 7, height: 7)
-                Text(isRecordingNow ? "正在聆听，松开或再按快捷键即刻润色…" : "原位试音沙盒")
+                Text(isRecordingNow ? L10n.t("home.sandbox.listening") : L10n.t("home.sandbox.title"))
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(TZTheme.inkPrimary)
 
                 Spacer()
 
                 if !appState.sandboxText.isEmpty {
-                    Button("复制") {
+                    Button(L10n.t("common.copy")) {
                         ContextInjector.saveToSafetyClipboard(appState.sandboxText)
-                        appState.statusBanner = "已复制试音文本"
+                        appState.statusBanner = L10n.t("home.sandbox.copied")
                     }
                     .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
 
-                    Button("清空") {
+                    Button(L10n.t("common.clear")) {
                         appState.sandboxText = ""
                     }
                     .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
@@ -426,7 +426,7 @@ struct HomeView: View {
 
             TZMultilineTextEditor(
                 text: $appState.sandboxText,
-                placeholder: "按快捷键说一段话试试，例如：「今天做三件事，第一优化界面，第二测速接口，第三发版……」",
+                placeholder: L10n.t("home.sandbox.placeholder"),
                 fontSize: 13.5,
                 lineSpacing: 3,
                 textInset: NSSize(width: 7, height: 9),
@@ -451,7 +451,7 @@ struct HomeView: View {
         let savedVal: String = appState.timeSavedMinutes >= 60
             ? String(format: "%.1f", savedHours)
             : "\(appState.timeSavedMinutes)"
-        let savedUnit: String = appState.timeSavedMinutes >= 60 ? "小时" : "分钟"
+        let savedUnit: String = appState.timeSavedMinutes >= 60 ? L10n.t("unit.hours") : L10n.t("unit.minutes")
 
         return HStack(spacing: 13) {
             metricCard(
@@ -459,8 +459,8 @@ struct HomeView: View {
                 tint: TZTheme.accent,
                 softTint: TZTheme.accentSoft,
                 value: formatNumber(appState.totalCharactersDictated),
-                unit: "字",
-                label: "累计口述",
+                unit: L10n.t("unit.chars"),
+                label: L10n.t("home.metric.totalDictated"),
                 sparkValues: series
             )
             metricCard(
@@ -469,7 +469,7 @@ struct HomeView: View {
                 softTint: TZTheme.emeraldSoft,
                 value: savedVal,
                 unit: savedUnit,
-                label: "节省时间",
+                label: L10n.t("home.metric.timeSaved"),
                 sparkValues: series.map { $0 * 0.65 }
             )
             metricCard(
@@ -477,8 +477,8 @@ struct HomeView: View {
                 tint: TZTheme.cyan,
                 softTint: TZTheme.cyanSoft,
                 value: appState.averageCharactersPerMinute > 0 ? "\(appState.averageCharactersPerMinute)" : "—",
-                unit: "字/分",
-                label: "平均语速",
+                unit: L10n.t("unit.charsPerMin"),
+                label: L10n.t("home.metric.avgSpeed"),
                 sparkValues: Array(series.reversed())
             )
         }
@@ -540,10 +540,10 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 2.5) {
-                    Text("创作节律")
+                    Text(L10n.t("home.rhythm.title"))
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(TZTheme.inkPrimary)
-                    Text("今日 \(formatNumber(appState.todayCharactersDictated)) 字 · 累计活跃 \(appState.activeDaysCount) 天")
+                    Text(L10n.f("home.rhythm.subtitle", formatNumber(appState.todayCharactersDictated), appState.activeDaysCount))
                         .font(.system(size: 11.5))
                         .foregroundStyle(TZTheme.inkMuted)
                 }
@@ -551,13 +551,13 @@ struct HomeView: View {
                 Spacer()
 
                 HStack(spacing: 4.5) {
-                    Text("少").font(.system(size: 10.5)).foregroundStyle(TZTheme.inkMuted)
+                    Text(L10n.t("home.rhythm.less")).font(.system(size: 10.5)).foregroundStyle(TZTheme.inkMuted)
                     ForEach([0, 120, 450, 1000], id: \.self) { sample in
                         RoundedRectangle(cornerRadius: 3.2, style: .continuous)
                             .fill(TZActivityHeatmapGrid.cellColor(for: sample))
                             .frame(width: 11, height: 11)
                     }
-                    Text("多").font(.system(size: 10.5)).foregroundStyle(TZTheme.inkMuted)
+                    Text(L10n.t("home.rhythm.more")).font(.system(size: 10.5)).foregroundStyle(TZTheme.inkMuted)
                 }
             }
 
@@ -573,8 +573,8 @@ struct HomeView: View {
             quickJumpTile(
                 icon: "clock.fill",
                 tint: TZTheme.accent,
-                title: "口述历史",
-                subtitle: "\(appState.history.count) 条本地记录"
+                title: L10n.t("menubar.quick.history"),
+                subtitle: L10n.f("home.quick.historySub", appState.history.count)
             ) {
                 withAnimation(.easeOut(duration: 0.14)) { appState.selectedTab = .history }
             }
@@ -582,8 +582,8 @@ struct HomeView: View {
             quickJumpTile(
                 icon: "book.closed.fill",
                 tint: TZTheme.emerald,
-                title: "个人词库",
-                subtitle: "\(appState.lexiconStore.entries.count) 个专属热词"
+                title: L10n.t("menubar.quick.dictionary"),
+                subtitle: L10n.f("home.quick.dictionarySub", appState.lexiconStore.entries.count)
             ) {
                 withAnimation(.easeOut(duration: 0.14)) { appState.selectedTab = .dictionary }
             }
@@ -591,8 +591,8 @@ struct HomeView: View {
             quickJumpTile(
                 icon: "waveform",
                 tint: TZTheme.cyan,
-                title: "语音/文字引擎",
-                subtitle: appState.isOfficialCloudTrialActive ? "自研云端双引擎" : "自定义引擎与额度"
+                title: L10n.t("sidebar.engines"),
+                subtitle: appState.isOfficialCloudTrialActive ? L10n.t("home.quick.enginesOfficial") : L10n.t("home.quick.enginesCustom")
             ) {
                 withAnimation(.easeOut(duration: 0.14)) { appState.selectedTab = .engines }
             }
@@ -655,21 +655,21 @@ struct HomeView: View {
 
     private var activeEngineSummaryLine: String {
         if appState.isOfficialCloudTrialActive {
-            let modeText = appState.llmConfig.formattingStyle == .verbatimLocal ? "原声直出" : "智能整理"
+            let modeText = appState.llmConfig.formattingStyle == .verbatimLocal ? L10n.t("home.engine.verbatim") : L10n.t("home.engine.smartPolish")
             if appState.averagePolishLatencyMs > 0 {
-                return "超级 VIP · 自研大模型  ·  \(modeText)  ·  \(appState.averagePolishLatencyMs) ms"
+                return "\(L10n.t("sidebar.badge.superVIP")) · \(L10n.t("home.engine.managed"))  ·  \(modeText)  ·  \(appState.averagePolishLatencyMs) ms"
             }
-            return "超级 VIP · 自研大模型  ·  \(modeText)"
+            return "\(L10n.t("sidebar.badge.superVIP")) · \(L10n.t("home.engine.managed"))  ·  \(modeText)"
         }
         let asr: String = {
             switch appState.llmConfig.asrProvider {
-            case .volcSeedASR: return "豆包 2.0"
+            case .volcSeedASR: return L10n.t("asr.volcSeedASR.pill")
             case .openAIWhisper: return appState.isGroqASRSelected ? "Groq Whisper" : "OpenAI ASR"
-            case .localSenseVoice: return appState.senseVoiceFullFP32 ? "本地 FP32" : "本地离线"
+            case .localSenseVoice: return appState.senseVoiceFullFP32 ? L10n.t("home.engine.localFP32") : L10n.t("sidebar.badge.offline")
             }
         }()
         let llm: String = {
-            if appState.llmConfig.formattingStyle == .verbatimLocal { return "原声直出" }
+            if appState.llmConfig.formattingStyle == .verbatimLocal { return L10n.t("home.engine.verbatim") }
             return appState.llmConfig.selectedProvider.shortName
         }()
         if appState.averagePolishLatencyMs > 0 {
@@ -733,7 +733,7 @@ struct QuickLexiconFixSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("加入词库纠偏")
+                Text(L10n.t("lexicon.quickFix.title"))
                     .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(TZTheme.inkPrimary)
                 Spacer()
@@ -755,26 +755,26 @@ struct QuickLexiconFixSheet: View {
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("正确标准词")
+                Text(L10n.t("lexicon.quickFix.termLabel"))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(TZTheme.inkSecondary)
-                TextField("例如：DeepSeek / Antigravity / 张伟", text: $term)
+                TextField(L10n.t("lexicon.quickFix.termPlaceholder"), text: $term)
                     .tzRecessedInput()
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("被误听成的词（选填）")
+                Text(L10n.t("lexicon.quickFix.aliasLabel"))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(TZTheme.inkSecondary)
-                TextField("例如：迪普西克 / 反重力", text: $alias)
+                TextField(L10n.t("lexicon.quickFix.aliasPlaceholder"), text: $alias)
                     .tzRecessedInput()
             }
 
             HStack {
                 Spacer()
-                Button("取消", action: onCancel)
+                Button(L10n.t("common.cancel"), action: onCancel)
                     .buttonStyle(TZSecondaryButtonStyle(compact: true))
-                Button("记入词库") {
+                Button(L10n.t("lexicon.quickFix.save")) {
                     let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !trimmed.isEmpty else { return }
                     onSave(trimmed, alias.trimmingCharacters(in: .whitespacesAndNewlines))

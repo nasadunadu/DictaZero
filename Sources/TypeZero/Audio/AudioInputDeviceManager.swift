@@ -11,10 +11,10 @@ public enum AudioInputDeviceCategory: String, CaseIterable, Sendable {
 
     public var sectionTitle: String {
         switch self {
-        case .builtIn: return "本机麦克风"
-        case .recordingMic: return "外接录音麦克风"
-        case .headset: return "耳机麦克风"
-        case .other: return "其他输入"
+        case .builtIn: return L10n.t("mic.cat.builtIn")
+        case .recordingMic: return L10n.t("mic.cat.recordingMic")
+        case .headset: return L10n.t("mic.cat.headset")
+        case .other: return L10n.t("mic.cat.other")
         }
     }
 

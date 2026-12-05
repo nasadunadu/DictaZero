@@ -125,7 +125,7 @@ struct OnboardingSheetView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 11, weight: .semibold))
-                        Text("返回")
+                        Text(L10n.t("common.back"))
                             .font(.system(size: 12.5, weight: .medium))
                     }
                     .foregroundStyle(TZTheme.inkSecondary)
@@ -164,7 +164,7 @@ struct OnboardingSheetView: View {
             }
             .buttonStyle(.plain)
             .frame(width: 56, alignment: .trailing)
-            .help("稍后配置")
+            .help(L10n.t("onboarding.laterTooltip"))
         }
     }
 
@@ -180,7 +180,7 @@ struct OnboardingSheetView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "crown.fill")
                         .font(.system(size: 10.5, weight: .bold))
-                    Text("新用户专属礼遇 · 超级 VIP 1 个月")
+                    Text(L10n.t("onboarding.welcome.badge"))
                         .font(.system(size: 11.5, weight: .semibold))
                 }
                 .foregroundStyle(TZTheme.accent)
@@ -189,11 +189,11 @@ struct OnboardingSheetView: View {
                 .background(TZTheme.accentSoft)
                 .clipShape(Capsule())
 
-                Text("注册免费领超级 VIP")
+                Text(L10n.t("onboarding.welcome.title"))
                     .font(TZFont.title(24))
                     .foregroundStyle(TZTheme.inkPrimary)
 
-                Text("在任意软件按一下说话，比打字快 4 倍，开口即终稿")
+                Text(L10n.t("onboarding.welcome.subtitle"))
                     .font(.system(size: 13))
                     .foregroundStyle(TZTheme.inkSecondary)
             }
@@ -206,28 +206,28 @@ struct OnboardingSheetView: View {
                     vipBenefitTile(
                         icon: "cpu.fill",
                         tint: TZTheme.accent,
-                        title: "自研大模型",
-                        subtitle: "中英混说与术语极准"
+                        title: L10n.t("onboarding.benefit1.title"),
+                        subtitle: L10n.t("onboarding.benefit1.subtitle")
                     )
                     vipBenefitTile(
                         icon: "bolt.fill",
                         tint: Color(red: 0.95, green: 0.55, blue: 0.08),
-                        title: "超快转换",
-                        subtitle: "毫秒级实时流式出字"
+                        title: L10n.t("onboarding.benefit2.title"),
+                        subtitle: L10n.t("onboarding.benefit2.subtitle")
                     )
                 }
                 HStack(spacing: 10) {
                     vipBenefitTile(
                         icon: "sparkles",
                         tint: TZTheme.emerald,
-                        title: "智能整理",
-                        subtitle: "自动分段与标点排版"
+                        title: L10n.t("onboarding.benefit3.title"),
+                        subtitle: L10n.t("onboarding.benefit3.subtitle")
                     )
                     vipBenefitTile(
                         icon: "wand.and.stars",
                         tint: TZTheme.cyan,
-                        title: "自动去语病",
-                        subtitle: "过滤口癖与重复口误"
+                        title: L10n.t("onboarding.benefit4.title"),
+                        subtitle: L10n.t("onboarding.benefit4.subtitle")
                     )
                 }
             }
@@ -246,7 +246,7 @@ struct OnboardingSheetView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "crown.fill")
                             .font(.system(size: 12.5))
-                        Text(appState.cloudUser != nil ? "查看我的超级 VIP" : "免费注册领取 1 个月超级 VIP")
+                        Text(appState.cloudUser != nil ? L10n.t("onboarding.welcome.viewVIP") : L10n.t("onboarding.welcome.claimVIP"))
                             .font(.system(size: 14.5, weight: .semibold))
                         Image(systemName: "arrow.right")
                             .font(.system(size: 12, weight: .bold))
@@ -258,7 +258,7 @@ struct OnboardingSheetView: View {
 
                 HStack(spacing: 18) {
                     if appState.cloudUser != nil {
-                        Button("换个邮箱注册领取") {
+                        Button(L10n.t("onboarding.welcome.switchEmail")) {
                             appState.logoutCloudAccount()
                             appState.cloudAuthMessage = ""
                             goTo(.register)
@@ -268,7 +268,7 @@ struct OnboardingSheetView: View {
                         .buttonStyle(.plain)
                     }
 
-                    Button("已有自有 API Key？直接去配置") {
+                    Button(L10n.t("onboarding.welcome.useOwnKey")) {
                         appState.completeOnboarding()
                         appState.openCustomEngineSetup()
                     }
@@ -330,17 +330,17 @@ struct OnboardingSheetView: View {
                         .foregroundStyle(TZTheme.accent)
                 }
 
-                Text(appState.cloudCodeSent ? "输入 6 位验证码" : "输入邮箱，领取超级 VIP")
+                Text(appState.cloudCodeSent ? L10n.t("onboarding.register.enterCodeTitle") : L10n.t("onboarding.register.enterEmailTitle"))
                     .font(TZFont.title(22))
                     .foregroundStyle(TZTheme.inkPrimary)
 
                 if appState.cloudCodeSent {
                     HStack(spacing: 6) {
-                        Text("已发送至 \(appState.cloudEmailInput)")
+                        Text(L10n.f("onboarding.register.sentTo", appState.cloudEmailInput))
                             .font(.system(size: 12.5))
                             .foregroundStyle(TZTheme.inkSecondary)
                             .lineLimit(1)
-                        Button("更换邮箱") {
+                        Button(L10n.t("onboarding.register.changeEmail")) {
                             withAnimation(.easeOut(duration: 0.16)) {
                                 appState.cloudCodeSent = false
                                 appState.cloudCodeInput = ""
@@ -353,7 +353,7 @@ struct OnboardingSheetView: View {
                         .buttonStyle(.plain)
                     }
                 } else {
-                    Text("无需密码与绑卡，验证后立即开通超级 VIP 1 个月")
+                    Text(L10n.t("onboarding.register.noCardHint"))
                         .font(.system(size: 13))
                         .foregroundStyle(TZTheme.inkSecondary)
                 }
@@ -363,7 +363,7 @@ struct OnboardingSheetView: View {
 
             if !appState.cloudCodeSent {
                 VStack(spacing: 14) {
-                    TextField("输入常用邮箱（QQ / 163 / Gmail / Outlook）", text: $appState.cloudEmailInput)
+                    TextField(L10n.t("onboarding.register.emailPlaceholder"), text: $appState.cloudEmailInput)
                         .focused($focusedField, equals: .email)
                         .font(.system(size: 14))
                         .tzRecessedInput()
@@ -372,7 +372,7 @@ struct OnboardingSheetView: View {
                     Button {
                         submitSendCode()
                     } label: {
-                        Text(appState.isCloudAuthBusy ? "正在发送验证码…" : "获取验证码")
+                        Text(appState.isCloudAuthBusy ? L10n.t("onboarding.register.sending") : L10n.t("onboarding.register.sendCode"))
                             .font(.system(size: 14.5, weight: .semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 3)
@@ -383,7 +383,7 @@ struct OnboardingSheetView: View {
                 .frame(maxWidth: 380)
             } else {
                 VStack(spacing: 14) {
-                    TextField("6 位数字验证码", text: $appState.cloudCodeInput)
+                    TextField(L10n.t("onboarding.register.codePlaceholder"), text: $appState.cloudCodeInput)
                         .focused($focusedField, equals: .otp)
                         .multilineTextAlignment(.center)
                         .font(TZFont.mono(21, weight: .bold))
@@ -402,7 +402,7 @@ struct OnboardingSheetView: View {
                     Button {
                         submitVerifyCode()
                     } label: {
-                        Text(appState.isCloudAuthBusy ? "正在开通超级 VIP…" : "立即开通超级 VIP 1 个月")
+                        Text(appState.isCloudAuthBusy ? L10n.t("onboarding.register.activating") : L10n.t("onboarding.register.activateButton"))
                             .font(.system(size: 14.5, weight: .semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 3)
@@ -410,7 +410,7 @@ struct OnboardingSheetView: View {
                     .buttonStyle(TZPrimaryButtonStyle(compact: false, capsule: true))
                     .disabled(appState.isCloudAuthBusy)
 
-                    Button(resendCooldown > 0 ? "\(resendCooldown) 秒后可重发" : "没收到？重新发送验证码") {
+                    Button(resendCooldown > 0 ? L10n.f("onboarding.register.resendCooldown", resendCooldown) : L10n.t("onboarding.register.resend")) {
                         submitSendCode()
                     }
                     .font(.system(size: 12, weight: .medium))
@@ -432,7 +432,7 @@ struct OnboardingSheetView: View {
 
             Spacer(minLength: 24)
 
-            Text("🔒 语音实时流式转换不留存，词库与历史 100% 仅存本机")
+            Text(L10n.t("onboarding.register.privacyNote"))
                 .font(.system(size: 11.5))
                 .foregroundStyle(TZTheme.inkMuted)
                 .padding(.bottom, 4)
@@ -457,11 +457,11 @@ struct OnboardingSheetView: View {
                         .foregroundStyle(TZTheme.emerald)
                 }
 
-                Text("超级 VIP 1 个月已到账！")
+                Text(L10n.t("onboarding.reward.title"))
                     .font(TZFont.title(23))
                     .foregroundStyle(TZTheme.inkPrimary)
 
-                Text("👑 全部高阶语音与智能整理特权已免费解锁")
+                Text(L10n.t("onboarding.reward.badge"))
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(TZTheme.emerald)
                     .padding(.horizontal, 13)
@@ -476,20 +476,20 @@ struct OnboardingSheetView: View {
                 benefitRow(
                     icon: "bolt.fill",
                     tint: TZTheme.accent,
-                    title: "自研大模型 · 超快转文字",
-                    desc: "毫秒级实时响应，比打字快 4 倍，中英混说一次命中"
+                    title: L10n.t("onboarding.reward.b1.title"),
+                    desc: L10n.t("onboarding.reward.b1.desc")
                 )
                 benefitRow(
                     icon: "wand.and.stars",
                     tint: TZTheme.emerald,
-                    title: "智能整理 · 自动去语病",
-                    desc: "自动过滤“嗯、啊、那个”口癖与口误，智能分段加标点"
+                    title: L10n.t("onboarding.reward.b2.title"),
+                    desc: L10n.t("onboarding.reward.b2.desc")
                 )
                 benefitRow(
                     icon: "key.fill",
                     tint: TZTheme.cyan,
-                    title: "满月后可无缝绑定自有 API",
-                    desc: "软件永久免费；到期后按图文教程 2 分钟绑自有 API，每天仅 5 分钱"
+                    title: L10n.t("onboarding.reward.b3.title"),
+                    desc: L10n.t("onboarding.reward.b3.desc")
                 )
             }
             .padding(15)
@@ -504,7 +504,7 @@ struct OnboardingSheetView: View {
                     goTo(.ready)
                 } label: {
                     HStack(spacing: 6) {
-                        Text(readyPerms ? "下一步，确认快捷键开说" : "下一步，开启麦克风权限")
+                        Text(readyPerms ? L10n.t("onboarding.reward.nextHotkey") : L10n.t("onboarding.reward.nextPerm"))
                             .font(.system(size: 14.5, weight: .semibold))
                         Image(systemName: "arrow.right")
                             .font(.system(size: 12, weight: .bold))
@@ -514,7 +514,7 @@ struct OnboardingSheetView: View {
                 }
                 .buttonStyle(TZPrimaryButtonStyle(compact: false, capsule: true))
 
-                Button("想现在就去配置自有 API（附图文教程）→") {
+                Button(L10n.t("onboarding.reward.setupOwnKey")) {
                     appState.completeOnboarding()
                     appState.openCustomEngineSetup()
                 }
@@ -560,11 +560,11 @@ struct OnboardingSheetView: View {
                 TZKeycapView(label: keycapEngravingLabel(for: appState.triggerKey), size: .large, highlighted: true)
                     .padding(.bottom, 4)
 
-                Text("最后一步，按「\(appState.activeTriggerCompactLabel)」就能说")
+                Text(L10n.f("onboarding.ready.title", appState.activeTriggerCompactLabel))
                     .font(TZFont.title(21))
                     .foregroundStyle(TZTheme.inkPrimary)
 
-                Text("在微信、飞书、文档等任意输入框按一下说话，再按一下自动成稿")
+                Text(L10n.t("onboarding.ready.subtitle"))
                     .font(.system(size: 12.5))
                     .foregroundStyle(TZTheme.inkSecondary)
                     .multilineTextAlignment(.center)
@@ -602,7 +602,7 @@ struct OnboardingSheetView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(TZTheme.emerald)
-                    Text("麦克风与辅助功能权限已就绪")
+                    Text(L10n.t("onboarding.ready.permsGranted"))
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(TZTheme.emerald)
                 }
@@ -613,16 +613,16 @@ struct OnboardingSheetView: View {
             } else {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("开启麦克风与辅助功能，文字才能自动写入光标处")
+                        Text(L10n.t("onboarding.ready.permsNeeded"))
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(TZTheme.inkPrimary)
                         HStack(spacing: 8) {
-                            TZPermissionPill(title: "麦克风", ok: appState.micAuthorized)
-                            TZPermissionPill(title: "辅助功能", ok: appState.accessibilityGranted)
+                            TZPermissionPill(title: L10n.t("menubar.microphone"), ok: appState.micAuthorized)
+                            TZPermissionPill(title: L10n.t("onboarding.ready.accessibility"), ok: appState.accessibilityGranted)
                         }
                     }
                     Spacer()
-                    Button("一键授权") {
+                    Button(L10n.t("onboarding.ready.grantAll")) {
                         appState.requestAllPermissions()
                     }
                     .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
@@ -639,7 +639,7 @@ struct OnboardingSheetView: View {
                 appState.completeOnboarding()
                 appState.selectedTab = .home
             } label: {
-                Text("开始畅享超级 VIP")
+                Text(L10n.t("onboarding.ready.finish"))
                     .font(.system(size: 14.5, weight: .semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 3)
@@ -652,14 +652,14 @@ struct OnboardingSheetView: View {
     private func keycapEngravingLabel(for option: TriggerKeyOption) -> String {
         switch option {
         case .fnKey: return "Fn"
-        case .leftOption: return "左 ⌥"
-        case .rightOption: return "右 ⌥"
-        case .leftCommand: return "左 ⌘"
-        case .rightCommand: return "右 ⌘"
-        case .leftControl: return "左 ⌃"
-        case .rightControl: return "右 ⌃"
-        case .leftShift: return "左 ⇧"
-        case .rightShift: return "右 ⇧"
+        case .leftOption: return L10n.t("hotkey.compact.leftOption")
+        case .rightOption: return L10n.t("hotkey.compact.rightOption")
+        case .leftCommand: return L10n.t("hotkey.compact.leftCommand")
+        case .rightCommand: return L10n.t("hotkey.compact.rightCommand")
+        case .leftControl: return L10n.t("hotkey.compact.leftControl")
+        case .rightControl: return L10n.t("hotkey.compact.rightControl")
+        case .leftShift: return L10n.t("hotkey.compact.leftShift")
+        case .rightShift: return L10n.t("hotkey.compact.rightShift")
         case .optionSpace: return "⌥␣"
         case .custom: return "⌘"
         }

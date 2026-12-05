@@ -117,7 +117,7 @@ public struct MainDashboardView: View {
                     .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkSecondary)
                     .frame(width: 19)
 
-                Text(tab.rawValue)
+                Text(tab.title)
                     .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(isSelected ? TZTheme.inkPrimary : TZTheme.inkSecondary)
                     .lineLimit(1)
@@ -133,7 +133,7 @@ public struct MainDashboardView: View {
                         .font(TZFont.mono(10.5, weight: .medium))
                         .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkMuted)
                 } else if tab == .style && !appState.llmConfig.normalizedCustomStylePrompt.isEmpty {
-                    Text("已自定义")
+                    Text(L10n.t("sidebar.badge.custom"))
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkMuted)
                         .padding(.horizontal, 5.5)
@@ -151,13 +151,15 @@ public struct MainDashboardView: View {
                 } else if tab == .engines {
                     sidebarEnginesTabPill(isSelected: isSelected)
                 } else if tab == .pet && petController.isEnabled {
-                    Text("陪打中")
+                    Text(L10n.t("sidebar.badge.petActive"))
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(isSelected ? TZTheme.emerald : TZTheme.emerald)
                         .padding(.horizontal, 5.5)
                         .padding(.vertical, 2)
                         .background(TZTheme.emeraldSoft)
                         .clipShape(Capsule())
+                } else if tab == .language {
+                    sidebarLanguageTriBadges(isSelected: isSelected)
                 }
             }
             .padding(.leading, 12)
@@ -235,7 +237,7 @@ public struct MainDashboardView: View {
                         .fill(ready ? TZTheme.emerald : TZTheme.amber)
                         .frame(width: 7.5, height: 7.5)
                         .shadow(color: (ready ? TZTheme.emerald : TZTheme.amber).opacity(0.80), radius: 4.5)
-                    Text(ready ? "就绪" : "待授权")
+                    Text(ready ? L10n.t("status.ready") : L10n.t("status.needsPermission"))
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(TZTheme.inkPrimary)
                 }
@@ -292,7 +294,7 @@ public struct MainDashboardView: View {
                 Button {
                     appState.requestAllPermissions()
                 } label: {
-                    Text("开启辅助功能上屏")
+                    Text(L10n.t("sidebar.action.enableAccessibility"))
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(TZAccentButtonStyle(compact: true, capsule: false))
@@ -325,7 +327,7 @@ public struct MainDashboardView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.down.circle.fill")
                                 .font(.system(size: 10.5))
-                            Text(appState.isInstallingUpdate ? "更新中…" : "升级 \(upd.tag)")
+                            Text(appState.isInstallingUpdate ? L10n.t("update.installing") : L10n.f("update.upgradeTo", upd.tag))
                                 .font(.system(size: 11, weight: .semibold))
                         }
                         .foregroundStyle(TZTheme.accent)
@@ -334,7 +336,7 @@ public struct MainDashboardView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.triangle.2.circlepath")
                                 .font(.system(size: 10, weight: .medium))
-                            Text(appState.isCheckingForUpdate ? "检查中…" : "检查更新")
+                            Text(appState.isCheckingForUpdate ? L10n.t("update.checking") : L10n.t("update.check"))
                                 .font(.system(size: 11, weight: .medium))
                         }
                         .foregroundStyle(isHoveringSidebarUpdate ? TZTheme.accent : TZTheme.inkSecondary)
@@ -377,7 +379,7 @@ public struct MainDashboardView: View {
         .buttonStyle(.plain)
         .disabled(hasUpdate ? appState.isInstallingUpdate : (appState.isCheckingForUpdate || appState.isInstallingUpdate))
         .onHover { isHoveringSidebarUpdate = $0 }
-        .help(hasUpdate ? "点击立即下载并升级到最新版本" : "点击检查 TypeZero 新版本")
+        .help(hasUpdate ? L10n.t("update.tooltip.install") : L10n.t("update.tooltip.check"))
     }
 
     // MARK: Right Main Content Stage
@@ -408,6 +410,8 @@ public struct MainDashboardView: View {
                     EnginesView(appState: appState)
                 case .pet:
                     PetCompanionView(appState: appState, pet: petController)
+                case .language:
+                    LanguageView(appState: appState)
                 case .settings:
                     SettingsView(appState: appState)
                 }
@@ -425,19 +429,19 @@ public struct MainDashboardView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(TZTheme.accent)
                 VStack(alignment: .leading, spacing: 1.5) {
-                    Text("发现新版本 TypeZero \(upd.tag)")
+                    Text(L10n.f("update.banner.title", upd.tag))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(TZTheme.inkPrimary)
-                    Text(appState.isInstallingUpdate ? appState.updateStatusText : "支持应用内校验 SHA-256 无损升级，保留全部配置与词库")
+                    Text(appState.isInstallingUpdate ? appState.updateStatusText : L10n.t("update.banner.subtitle"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(TZTheme.inkSecondary)
                         .lineLimit(1)
                 }
                 Spacer()
                 if !appState.isInstallingUpdate {
-                    Button("稍后") { appState.dismissUpdateBanner() }
+                    Button(L10n.t("common.later")) { appState.dismissUpdateBanner() }
                         .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
-                    Button("一键升级") { Task { await appState.installAvailableUpdate() } }
+                    Button(L10n.t("update.banner.action")) { Task { await appState.installAvailableUpdate() } }
                         .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
                 }
             }
@@ -484,18 +488,51 @@ public struct MainDashboardView: View {
         appState.llmConfig.appearance.colorScheme ?? systemScheme
     }
 
+    private func sidebarLanguageTriBadges(isSelected: Bool) -> some View {
+        let activeLang = appState.resolvedAppLanguage
+        let badges: [(lang: ResolvedAppLanguage, glyph: String)] = [
+            (.en, "E"),
+            (.zhHans, "中"),
+            (.ja, "あ")
+        ]
+
+        return HStack(spacing: 2) {
+            ForEach(badges, id: \.lang.id) { item in
+                let active = (activeLang == item.lang)
+                Text(item.glyph)
+                    .font(.system(size: 8.8, weight: active ? .bold : .medium, design: .rounded))
+                    .foregroundStyle(active ? Color.white : TZTheme.inkMuted.opacity(0.85))
+                    .frame(width: 15.5, height: 14.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(active ? TZTheme.accent : Color.clear)
+                    )
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isSelected ? TZTheme.accentSoft.opacity(0.75) : TZTheme.recessedWell.opacity(0.85))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(isSelected ? TZTheme.accent.opacity(0.26) : TZTheme.cardBorder.opacity(0.7), lineWidth: 0.7)
+        )
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
     private func sidebarEnginesTabPill(isSelected: Bool) -> some View {
         let info: (text: String, fg: Color, bg: Color) = {
             if appState.isOfficialCloudTrialActive {
-                return ("云端", TZTheme.accent, TZTheme.accentSoft)
+                return (L10n.t("sidebar.enginePill.cloud"), TZTheme.accent, TZTheme.accentSoft)
             }
             if appState.llmConfig.asrProvider == .localSenseVoice && appState.senseVoiceLoaded {
-                return ("离线", TZTheme.emerald, TZTheme.emeraldSoft)
+                return (L10n.t("sidebar.enginePill.offline"), TZTheme.emerald, TZTheme.emeraldSoft)
             }
             if appState.hasPersonalBYOKASRReady {
-                return ("自有", isSelected ? TZTheme.accent : TZTheme.inkSecondary, isSelected ? TZTheme.accentSoft : TZTheme.recessedWell.opacity(0.8))
+                return (L10n.t("sidebar.enginePill.byok"), isSelected ? TZTheme.accent : TZTheme.inkSecondary, isSelected ? TZTheme.accentSoft : TZTheme.recessedWell.opacity(0.8))
             }
-            return ("待配置", TZTheme.amber, TZTheme.amberSoft)
+            return (L10n.t("sidebar.enginePill.setup"), TZTheme.amber, TZTheme.amberSoft)
         }()
 
         return Text(info.text)
@@ -510,36 +547,36 @@ public struct MainDashboardView: View {
 
     private var sidebarEngineBadge: (text: String, fg: Color, bg: Color, tooltip: String) {
         if appState.isOfficialCloudTrialActive, let trial = appState.activeCloudTrial {
-            let daysNote = trial.daysRemaining.map { "剩余 \($0) 天" } ?? "生效中"
-            let tip = "超级 VIP（自研大模型）· \(daysNote)"
+            let daysNote = trial.daysRemaining.map { L10n.f("sidebar.vip.daysLeft", $0) } ?? L10n.t("sidebar.vip.active")
+            let tip = L10n.f("sidebar.vip.tooltip", daysNote)
             if trial.isLow {
                 return ("VIP \(trial.remainingPercent)%", TZTheme.amber, TZTheme.amber.opacity(0.14), tip)
             }
-            return ("超级 VIP", TZTheme.emerald, TZTheme.emeraldSoft, tip)
+            return (L10n.t("sidebar.badge.superVIP"), TZTheme.emerald, TZTheme.emeraldSoft, tip)
         }
         if appState.llmConfig.asrProvider == .localSenseVoice && appState.senseVoiceLoaded {
-            return ("本机离线", TZTheme.emerald, TZTheme.emeraldSoft, "100% 本机离线引擎运行中（永久免费）")
+            return (L10n.t("sidebar.badge.offline"), TZTheme.emerald, TZTheme.emeraldSoft, L10n.t("sidebar.badge.offline.tooltip"))
         }
         if appState.hasPersonalBYOKASRReady {
-            return ("自有引擎", TZTheme.inkPrimary, TZTheme.recessedWell.opacity(0.85), "个人 API Key 引擎直连运行中")
+            return (L10n.t("sidebar.badge.byok"), TZTheme.inkPrimary, TZTheme.recessedWell.opacity(0.85), L10n.t("sidebar.badge.byok.tooltip"))
         }
         if appState.isCloudTrialEnded {
-            return ("绑定 API", TZTheme.amber, TZTheme.amber.opacity(0.14), "1 个月超级 VIP 已到期，点击绑定自有 API 无限续用")
+            return (L10n.t("sidebar.badge.bindAPI"), TZTheme.amber, TZTheme.amber.opacity(0.14), L10n.t("sidebar.badge.bindAPI.tooltip"))
         }
-        return ("领超级 VIP", TZTheme.accent, TZTheme.accentSoft, "注册免费领 1 个月超级 VIP（自研大模型）")
+        return (L10n.t("sidebar.badge.claimVIP"), TZTheme.accent, TZTheme.accentSoft, L10n.t("sidebar.badge.claimVIP.tooltip"))
     }
 
     private var compactSidebarKeyLabel: String {
         switch appState.triggerKey {
         case .fnKey: return "Fn"
-        case .leftOption: return "左⌥"
-        case .rightOption: return "右⌥"
-        case .leftCommand: return "左⌘"
-        case .rightCommand: return "右⌘"
-        case .leftControl: return "左⌃"
-        case .rightControl: return "右⌃"
-        case .leftShift: return "左⇧"
-        case .rightShift: return "右⇧"
+        case .leftOption: return L10n.t("hotkey.compact.leftOption")
+        case .rightOption: return L10n.t("hotkey.compact.rightOption")
+        case .leftCommand: return L10n.t("hotkey.compact.leftCommand")
+        case .rightCommand: return L10n.t("hotkey.compact.rightCommand")
+        case .leftControl: return L10n.t("hotkey.compact.leftControl")
+        case .rightControl: return L10n.t("hotkey.compact.rightControl")
+        case .leftShift: return L10n.t("hotkey.compact.leftShift")
+        case .rightShift: return L10n.t("hotkey.compact.rightShift")
         case .optionSpace: return "⌥␣"
         case .custom: return appState.customHotkey.label
         }

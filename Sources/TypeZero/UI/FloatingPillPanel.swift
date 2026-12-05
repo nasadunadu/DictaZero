@@ -487,9 +487,9 @@ struct FloatingPillView: View {
                 if mode == .translate {
                     let draft = appState.liveTranslationSourceDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                     translateOriginalDraftCapsule(
-                        badgeText: "译 · \(appState.translationCompactDirectionLabel)",
+                        badgeText: "\(L10n.t("history.translatePrefix")) · \(appState.translationCompactDirectionLabel)",
                         badgeColor: Color(red: 0.14, green: 0.74, blue: 0.98),
-                        draftText: draft.isEmpty ? "正在聆听原话…" : draft,
+                        draftText: draft.isEmpty ? L10n.t("pill.listeningSource") : draft,
                         isPlaceholder: draft.isEmpty,
                         isDark: isObsidian,
                         showWave: true,
@@ -535,8 +535,8 @@ struct FloatingPillView: View {
                         : " · \(appState.translationSourceOption.shortBadge)"
                     translateOriginalDraftCapsule(
                         badgeText: sourceCorrected
-                            ? "已纠错原稿\(sourceSuffix)"
-                            : "译 · \(appState.translationCompactDirectionLabel)",
+                            ? "\(L10n.t("pill.correctedSource"))\(sourceSuffix)"
+                            : "\(L10n.t("history.translatePrefix")) · \(appState.translationCompactDirectionLabel)",
                         badgeColor: sourceCorrected
                             ? Color(red: 0.16, green: 0.80, blue: 0.45)
                             : Color(red: 0.14, green: 0.74, blue: 0.98),
@@ -544,14 +544,14 @@ struct FloatingPillView: View {
                         isPlaceholder: false,
                         isDark: isObsidian,
                         showWave: false,
-                        shimmerLabel: sourceCorrected ? "按纠错稿翻译中" : "原稿纠错中",
+                        shimmerLabel: sourceCorrected ? L10n.t("pill.translatingCorrected") : L10n.t("pill.correctingSource"),
                         isCompleted: false
                     )
                 } else {
                     HStack(spacing: 8) {
                         MobiusMarkView(size: 15, monochromeWhite: false)
                         ShimmerDotsView(isDarkSurface: isObsidian)
-                        Text("润色")
+                        Text(L10n.t("pill.polishing"))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(isObsidian ? Color.white.opacity(0.75) : Color(red: 0.20, green: 0.21, blue: 0.27))
                     }
@@ -564,9 +564,9 @@ struct FloatingPillView: View {
                 if mode == .translate {
                     let fallbackDraft = appState.liveTranslationSourceDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                     let displayOriginal = sourceDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        ? (fallbackDraft.isEmpty ? "已识别原话" : fallbackDraft)
+                        ? (fallbackDraft.isEmpty ? L10n.t("pill.recognizedSource") : fallbackDraft)
                         : sourceDraft
-                    let badgePrefix = appState.liveTranslationSourceCorrected ? "已纠错原稿" : "原稿"
+                    let badgePrefix = appState.liveTranslationSourceCorrected ? L10n.t("pill.correctedSource") : L10n.t("pill.source")
                     let sourceSuffix = (appState.translationSourceOption == .auto)
                         ? ""
                         : " · \(appState.translationSourceOption.shortBadge)"
@@ -585,7 +585,7 @@ struct FloatingPillView: View {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(Color(red: 0.16, green: 0.80, blue: 0.45))
-                        Text("已上屏")
+                        Text(L10n.t("pill.inserted"))
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(isObsidian ? Color.white.opacity(0.92) : Color(red: 0.10, green: 0.11, blue: 0.14))
                     }
@@ -665,7 +665,7 @@ struct FloatingPillView: View {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(Color(red: 0.16, green: 0.80, blue: 0.45))
-                        Text("译文已上屏")
+                        Text(L10n.t("pill.translationInserted"))
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(Color(red: 0.16, green: 0.80, blue: 0.45))
                     }

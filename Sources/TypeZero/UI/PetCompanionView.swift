@@ -334,7 +334,7 @@ struct PetCompanionView: View {
 
     private var headerSection: some View {
         HStack(alignment: .center, spacing: 10) {
-            Text("桌面搭子")
+            Text(L10n.t("sidebar.pet"))
                 .font(TZFont.title(24))
                 .foregroundStyle(TZTheme.inkPrimary)
 
@@ -559,7 +559,7 @@ struct PetCompanionView: View {
 
     private var catsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            TZGroupedSection(title: "选择猫咪") {
+            TZGroupedSection(title: L10n.t("pet.section.chooseCat")) {
                 HStack(spacing: 12) {
                     Button("导入皮肤") {
                         pet.importSkinViaOpenPanel()
@@ -596,7 +596,7 @@ struct PetCompanionView: View {
                 .padding(14)
             }
 
-            TZGroupedSection(title: "画风与换班") {
+            TZGroupedSection(title: L10n.t("pet.section.styleShift")) {
                 EmptyView()
             } content: {
                 VStack(alignment: .leading, spacing: 12) {
@@ -773,7 +773,7 @@ struct PetCompanionView: View {
 
     private var fishSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            TZGroupedSection(title: "选择小鱼") {
+            TZGroupedSection(title: L10n.t("pet.section.chooseFish")) {
                 Button("导入皮肤") {
                     pet.importSkinViaOpenPanel()
                 }
@@ -799,7 +799,7 @@ struct PetCompanionView: View {
                 .padding(14)
             }
 
-            TZGroupedSection(title: "互动与名字") {
+            TZGroupedSection(title: L10n.t("pet.section.fishInteraction")) {
                 EmptyView()
             } content: {
                 VStack(alignment: .leading, spacing: 12) {
@@ -987,7 +987,7 @@ struct PetCompanionView: View {
 
     private var soundSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            TZGroupedSection(title: "键鼠音效") {
+            TZGroupedSection(title: L10n.t("pet.section.sound")) {
                 EmptyView()
             } content: {
                 VStack(alignment: .leading, spacing: 12) {
@@ -1100,7 +1100,7 @@ struct PetCompanionView: View {
                 .padding(14)
             }
 
-            TZGroupedSection(title: "语音联动") {
+            TZGroupedSection(title: L10n.t("pet.section.voiceLink")) {
                 EmptyView()
             } content: {
                 VStack(alignment: .leading, spacing: 12) {
@@ -1142,7 +1142,7 @@ struct PetCompanionView: View {
 
     private var appearanceAndPrefsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            TZGroupedSection(title: "键盘与外观") {
+            TZGroupedSection(title: L10n.t("pet.section.keyboardLook")) {
                 Button("重置姿态") {
                     pet.resetPoseAndPosition()
                 }

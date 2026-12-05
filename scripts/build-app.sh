@@ -69,6 +69,31 @@ if [ -d "$ROOT_DIR/Resources/PetAudio" ]; then
     cp -f "$ROOT_DIR/Resources/PetAudio/"*.wav "$RESOURCES_DIR/PetAudio/" 2>/dev/null || true
 fi
 
+# Embed Localization .lproj string tables (zh-Hans / en / ja) + SwiftPM resource bundle
+if [ -d "$ROOT_DIR/Sources/TypeZero/Resources/Localization" ]; then
+    mkdir -p "$RESOURCES_DIR/Localization"
+    cp -R "$ROOT_DIR/Sources/TypeZero/Resources/Localization/"* "$RESOURCES_DIR/Localization/"
+fi
+SPM_RES_BUNDLE="$(dirname "$BIN_PATH")/TypeZero_TypeZeroKit.bundle"
+if [ -d "$SPM_RES_BUNDLE" ]; then
+    ditto "$SPM_RES_BUNDLE" "$RESOURCES_DIR/TypeZero_TypeZeroKit.bundle"
+fi
+
+# Provide localized macOS permission dialog descriptions (InfoPlist.strings)
+mkdir -p "$RESOURCES_DIR/zh-Hans.lproj" "$RESOURCES_DIR/en.lproj" "$RESOURCES_DIR/ja.lproj"
+cat > "$RESOURCES_DIR/zh-Hans.lproj/InfoPlist.strings" <<'EOF'
+"NSMicrophoneUsageDescription" = "TypeZero 需要访问麦克风以通过本地或云端语音引擎实时转写文字。";
+"NSSpeechRecognitionUsageDescription" = "TypeZero 备用系统语音识别权限。";
+EOF
+cat > "$RESOURCES_DIR/en.lproj/InfoPlist.strings" <<'EOF'
+"NSMicrophoneUsageDescription" = "TypeZero needs microphone access to transcribe your speech in real time using local or cloud speech engines.";
+"NSSpeechRecognitionUsageDescription" = "Optional macOS system speech recognition fallback for TypeZero.";
+EOF
+cat > "$RESOURCES_DIR/ja.lproj/InfoPlist.strings" <<'EOF'
+"NSMicrophoneUsageDescription" = "TypeZero はローカルまたはクラウド音声エンジンでリアルタイムに文字起こしを行うため、マイクへのアクセスが必要です。";
+"NSSpeechRecognitionUsageDescription" = "TypeZero の予備システム音声認識権限です。";
+EOF
+
 ICONSET_TMP="$(mktemp -d -t typezero_iconset).iconset"
 mkdir -p "$ICONSET_TMP"
 swift "$ROOT_DIR/scripts/generate-icon.swift" "$ICONSET_TMP"
@@ -81,7 +106,13 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key>
-    <string>zh_CN</string>
+    <string>en</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>zh-Hans</string>
+        <string>en</string>
+        <string>ja</string>
+    </array>
     <key>CFBundleExecutable</key>
     <string>${APP_NAME}</string>
     <key>CFBundleIconFile</key>

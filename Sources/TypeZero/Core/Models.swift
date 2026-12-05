@@ -8,9 +8,24 @@ public enum SidebarTab: String, CaseIterable, Identifiable, Sendable {
     case translation = "双语翻译"
     case engines = "语音/文字引擎"
     case pet = "桌面搭子"
+    case language = "语言"
     case settings = "设置"
 
     public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .home: return L10n.t("sidebar.home")
+        case .history: return L10n.t("sidebar.history")
+        case .dictionary: return L10n.t("sidebar.dictionary")
+        case .style: return L10n.t("sidebar.style")
+        case .translation: return L10n.t("sidebar.translation")
+        case .engines: return L10n.t("sidebar.engines")
+        case .pet: return L10n.t("sidebar.pet")
+        case .language: return L10n.t("sidebar.language")
+        case .settings: return L10n.t("sidebar.settings")
+        }
+    }
 
     public var icon: String {
         switch self {
@@ -21,6 +36,7 @@ public enum SidebarTab: String, CaseIterable, Identifiable, Sendable {
         case .translation: return "globe"
         case .engines: return "waveform"
         case .pet: return "cat"
+        case .language: return "character.bubble"
         case .settings: return "gearshape"
         }
     }
@@ -34,6 +50,7 @@ public enum SidebarTab: String, CaseIterable, Identifiable, Sendable {
         case .translation: return "globe"
         case .engines: return "waveform"
         case .pet: return "cat.fill"
+        case .language: return "character.bubble.fill"
         case .settings: return "gearshape.fill"
         }
     }
@@ -44,6 +61,13 @@ public enum SettingsSectionTab: String, CaseIterable, Identifiable, Sendable {
     case account = "账户与关于"
 
     public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .general: return L10n.t("settings.tab.general")
+        case .account: return L10n.t("settings.tab.account")
+        }
+    }
 
     public var icon: String {
         switch self {
@@ -67,9 +91,9 @@ public enum AppAppearanceOption: String, CaseIterable, Codable, Identifiable, Se
 
     public var title: String {
         switch self {
-        case .system: return "跟随系统"
-        case .light: return "浅色"
-        case .dark: return "深色"
+        case .system: return L10n.t("appearance.system")
+        case .light: return L10n.t("appearance.light")
+        case .dark: return L10n.t("appearance.dark")
         }
     }
 }
@@ -83,9 +107,9 @@ public enum FloatingPillStyleOption: String, CaseIterable, Codable, Identifiable
 
     public var title: String {
         switch self {
-        case .obsidian: return "曜石灵动岛"
-        case .frostedLight: return "浅色磨砂"
-        case .system: return "跟随外观"
+        case .obsidian: return L10n.t("pillStyle.obsidian")
+        case .frostedLight: return L10n.t("pillStyle.frostedLight")
+        case .system: return L10n.t("pillStyle.system")
         }
     }
 }
@@ -106,31 +130,31 @@ public enum TranslationLanguage: String, CaseIterable, Codable, Identifiable, Se
 
     public var displayName: String {
         switch self {
-        case .zhCN: return "简体中文"
-        case .en: return "英语"
-        case .ja: return "日语"
-        case .es: return "西班牙语"
-        case .ko: return "韩语"
-        case .fr: return "法语"
-        case .de: return "德语"
-        case .zhTW: return "繁体中文"
-        case .ru: return "俄语"
-        case .pt: return "葡萄牙语"
+        case .zhCN: return L10n.t("lang.zhCN")
+        case .en: return L10n.t("lang.en")
+        case .ja: return L10n.t("lang.ja")
+        case .es: return L10n.t("lang.es")
+        case .ko: return L10n.t("lang.ko")
+        case .fr: return L10n.t("lang.fr")
+        case .de: return L10n.t("lang.de")
+        case .zhTW: return L10n.t("lang.zhTW")
+        case .ru: return L10n.t("lang.ru")
+        case .pt: return L10n.t("lang.pt")
         }
     }
 
     public var shortBadge: String {
         switch self {
-        case .zhCN: return "简中"
-        case .en: return "英语"
-        case .ja: return "日语"
-        case .es: return "西语"
-        case .ko: return "韩语"
-        case .fr: return "法语"
-        case .de: return "德语"
-        case .zhTW: return "繁中"
-        case .ru: return "俄语"
-        case .pt: return "葡语"
+        case .zhCN: return L10n.t("lang.short.zhCN")
+        case .en: return L10n.t("lang.short.en")
+        case .ja: return L10n.t("lang.short.ja")
+        case .es: return L10n.t("lang.short.es")
+        case .ko: return L10n.t("lang.short.ko")
+        case .fr: return L10n.t("lang.short.fr")
+        case .de: return L10n.t("lang.short.de")
+        case .zhTW: return L10n.t("lang.short.zhTW")
+        case .ru: return L10n.t("lang.short.ru")
+        case .pt: return L10n.t("lang.short.pt")
         }
     }
 
@@ -209,14 +233,14 @@ public enum TranslationSourceOption: Equatable, Hashable, Identifiable, Sendable
 
     public var displayName: String {
         switch self {
-        case .auto: return "自动识别"
+        case .auto: return L10n.t("lang.auto")
         case .language(let lang): return lang.displayName
         }
     }
 
     public var shortBadge: String {
         switch self {
-        case .auto: return "自动"
+        case .auto: return L10n.t("lang.short.auto")
         case .language(let lang): return lang.shortBadge
         }
     }
@@ -240,6 +264,14 @@ public enum DictationMode: String, Codable {
     case dictate = "口述成稿"
     case rewriteSelection = "选中改写"
     case translate = "语音翻译"
+
+    public var localizedTitle: String {
+        switch self {
+        case .dictate: return L10n.t("mode.dictate")
+        case .rewriteSelection: return L10n.t("mode.rewriteSelection")
+        case .translate: return L10n.t("mode.translate")
+        }
+    }
 }
 
 public enum PipelinePhase: Equatable {
@@ -274,49 +306,49 @@ public enum TriggerKeyOption: String, CaseIterable, Codable, Identifiable, Senda
 
     public var displayName: String {
         switch self {
-        case .fnKey: return "Fn (地球键)"
-        case .leftOption: return "左侧 Option (⌥)"
-        case .rightOption: return "右侧 Option (⌥)"
-        case .leftCommand: return "左侧 Command (⌘)"
-        case .rightCommand: return "右侧 Command (⌘)"
-        case .leftControl: return "左侧 Control (⌃)"
-        case .rightControl: return "右侧 Control (⌃)"
-        case .leftShift: return "左侧 Shift (⇧)"
-        case .rightShift: return "右侧 Shift (⇧)"
+        case .fnKey: return L10n.t("hotkey.fn.display")
+        case .leftOption: return L10n.t("hotkey.leftOption.display")
+        case .rightOption: return L10n.t("hotkey.rightOption.display")
+        case .leftCommand: return L10n.t("hotkey.leftCommand.display")
+        case .rightCommand: return L10n.t("hotkey.rightCommand.display")
+        case .leftControl: return L10n.t("hotkey.leftControl.display")
+        case .rightControl: return L10n.t("hotkey.rightControl.display")
+        case .leftShift: return L10n.t("hotkey.leftShift.display")
+        case .rightShift: return L10n.t("hotkey.rightShift.display")
         case .optionSpace: return "Option + Space (⌥Space)"
-        case .custom: return "自定义快捷键"
+        case .custom: return L10n.t("hotkey.custom.display")
         }
     }
 
     public var shortLabel: String {
         switch self {
-        case .fnKey: return "Fn 地球键"
-        case .leftOption: return "左侧 Option ⌥"
-        case .rightOption: return "右侧 Option ⌥"
-        case .leftCommand: return "左侧 Command ⌘"
-        case .rightCommand: return "右侧 Command ⌘"
-        case .leftControl: return "左侧 Control ⌃"
-        case .rightControl: return "右侧 Control ⌃"
-        case .leftShift: return "左侧 Shift ⇧"
-        case .rightShift: return "右侧 Shift ⇧"
+        case .fnKey: return L10n.t("hotkey.fn.short")
+        case .leftOption: return L10n.t("hotkey.leftOption.short")
+        case .rightOption: return L10n.t("hotkey.rightOption.short")
+        case .leftCommand: return L10n.t("hotkey.leftCommand.short")
+        case .rightCommand: return L10n.t("hotkey.rightCommand.short")
+        case .leftControl: return L10n.t("hotkey.leftControl.short")
+        case .rightControl: return L10n.t("hotkey.rightControl.short")
+        case .leftShift: return L10n.t("hotkey.leftShift.short")
+        case .rightShift: return L10n.t("hotkey.rightShift.short")
         case .optionSpace: return "⌥ + Space"
-        case .custom: return "自定义键"
+        case .custom: return L10n.t("hotkey.custom.short")
         }
     }
 
     public var compactSidebarLabel: String {
         switch self {
-        case .fnKey: return "Fn 地球键"
-        case .leftOption: return "左 Option ⌥"
-        case .rightOption: return "右 Option ⌥"
-        case .leftCommand: return "左 Command ⌘"
-        case .rightCommand: return "右 Command ⌘"
-        case .leftControl: return "左 Control ⌃"
-        case .rightControl: return "右 Control ⌃"
-        case .leftShift: return "左 Shift ⇧"
-        case .rightShift: return "右 Shift ⇧"
+        case .fnKey: return L10n.t("hotkey.fn.compact")
+        case .leftOption: return L10n.t("hotkey.leftOption.compact")
+        case .rightOption: return L10n.t("hotkey.rightOption.compact")
+        case .leftCommand: return L10n.t("hotkey.leftCommand.compact")
+        case .rightCommand: return L10n.t("hotkey.rightCommand.compact")
+        case .leftControl: return L10n.t("hotkey.leftControl.compact")
+        case .rightControl: return L10n.t("hotkey.rightControl.compact")
+        case .leftShift: return L10n.t("hotkey.leftShift.compact")
+        case .rightShift: return L10n.t("hotkey.rightShift.compact")
         case .optionSpace: return "⌥ + Space"
-        case .custom: return "自定义"
+        case .custom: return L10n.t("hotkey.custom.compact")
         }
     }
 
@@ -364,17 +396,17 @@ public enum ASRProviderOption: String, CaseIterable, Codable, Identifiable, Send
 
     public var title: String {
         switch self {
-        case .volcSeedASR: return "豆包流式语音大模型 2.0"
-        case .openAIWhisper: return "OpenAI / Groq 云端语音大模型"
-        case .localSenseVoice: return "纯本机 SenseVoice FP32 离线满血模型"
+        case .volcSeedASR: return L10n.t("asr.volcSeedASR.title")
+        case .openAIWhisper: return L10n.t("asr.openAIWhisper.title")
+        case .localSenseVoice: return L10n.t("asr.localSenseVoice.title")
         }
     }
 
     public var shortName: String {
         switch self {
-        case .volcSeedASR: return "豆包 Seed-ASR"
+        case .volcSeedASR: return L10n.t("asr.volcSeedASR.short")
         case .openAIWhisper: return "OpenAI / Groq"
-        case .localSenseVoice: return "本机 SenseVoice"
+        case .localSenseVoice: return L10n.t("asr.localSenseVoice.short")
         }
     }
 }
@@ -393,36 +425,36 @@ public enum LLMProviderOption: String, CaseIterable, Codable, Identifiable, Send
     public var title: String {
         switch self {
         case .deepseek: return "DeepSeek 4 Flash"
-        case .volcengine: return "火山方舟 Doubao-Seed"
-        case .dashscope: return "阿里百炼 Qwen-Flash"
+        case .volcengine: return L10n.t("llm.volcengine.title")
+        case .dashscope: return L10n.t("llm.dashscope.title")
         case .openai: return "OpenAI GPT"
         case .gemini: return "Google Gemini"
         case .anthropic: return "Anthropic Claude"
-        case .custom: return "自定义 OpenAI 兼容接口"
+        case .custom: return L10n.t("llm.custom.title")
         }
     }
 
     public var shortName: String {
         switch self {
         case .deepseek: return "DeepSeek"
-        case .volcengine: return "火山方舟"
-        case .dashscope: return "阿里百炼"
+        case .volcengine: return L10n.t("llm.volcengine.short")
+        case .dashscope: return L10n.t("llm.dashscope.short")
         case .openai: return "OpenAI"
         case .gemini: return "Gemini"
         case .anthropic: return "Claude"
-        case .custom: return "自定义接口"
+        case .custom: return L10n.t("llm.custom.short")
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .deepseek: return "极速主力推荐 · KV 缓存命中约 210ms 首包"
-        case .volcengine: return "字节豆包大模型 · 支持 Seed-2.1-lite 或 ep- 接入点"
-        case .dashscope: return "阿里云百炼兼容模式 · 通义极速轻量模型"
-        case .openai: return "OpenAI 官方直连 · 兼容 gpt-4.1-mini / gpt-5-mini / gpt-4o-mini"
-        case .gemini: return "Google AI Studio 官方兼容通道 · 支持 gemini-3.8-flash / 2.5-flash"
-        case .anthropic: return "Anthropic 原生 Messages 流式协议 · 支持 claude-haiku-5-5 / 4-5"
-        case .custom: return "支持 SiliconFlow / OpenRouter / MiniMax / 本地 Ollama"
+        case .deepseek: return L10n.t("llm.deepseek.subtitle")
+        case .volcengine: return L10n.t("llm.volcengine.subtitle")
+        case .dashscope: return L10n.t("llm.dashscope.subtitle")
+        case .openai: return L10n.t("llm.openai.subtitle")
+        case .gemini: return L10n.t("llm.gemini.subtitle")
+        case .anthropic: return L10n.t("llm.anthropic.subtitle")
+        case .custom: return L10n.t("llm.custom.subtitle")
         }
     }
 
@@ -470,8 +502,8 @@ public enum TriggerBehavior: String, CaseIterable, Codable, Identifiable {
 
     public var displayName: String {
         switch self {
-        case .tapToggle: return "按一下开始 · 再按停止（免按住）"
-        case .holdToTalk: return "按住说话 · 松开停止"
+        case .tapToggle: return L10n.t("trigger.tapToggle")
+        case .holdToTalk: return L10n.t("trigger.holdToTalk")
         }
     }
 }
@@ -485,9 +517,9 @@ public enum FormattingStyle: String, CaseIterable, Codable, Identifiable, Sendab
 
     public var displayName: String {
         switch self {
-        case .structured: return "深度整理（强去口语 · 空行分块 · 结构化列点）"
-        case .lightPolish: return "轻度纠错（仅删嗯啊 · 保留原句式）"
-        case .verbatimLocal: return "纯本地直出（零云端 · 原声秒出）"
+        case .structured: return L10n.t("style.structured.display")
+        case .lightPolish: return L10n.t("style.lightPolish.display")
+        case .verbatimLocal: return L10n.t("style.verbatimLocal.display")
         }
     }
 }
@@ -501,6 +533,17 @@ public enum LexiconCategory: String, CaseIterable, Codable, Identifiable, Sendab
     case autoLearned = "纠错自学习"
 
     public var id: String { rawValue }
+
+    public var localizedTitle: String {
+        switch self {
+        case .person: return L10n.t("lexicon.category.person")
+        case .project: return L10n.t("lexicon.category.project")
+        case .finance: return L10n.t("lexicon.category.finance")
+        case .memo: return L10n.t("lexicon.category.memo")
+        case .browser: return L10n.t("lexicon.category.browser")
+        case .autoLearned: return L10n.t("lexicon.category.autoLearned")
+        }
+    }
 }
 
 public struct LexiconEntry: Identifiable, Codable, Hashable, Sendable {
@@ -636,6 +679,7 @@ public struct LLMConfig: Codable, Equatable {
     public var enableTranslationHotkey: Bool
     public var translationSourceLanguage: String
     public var translationTargetLanguage: TranslationLanguage
+    public var appLanguage: AppLanguageOption
 
     public static let maxCustomStylePromptLength = 5000
     public static let customStyleSoftWarningLength = 800
@@ -697,7 +741,8 @@ public struct LLMConfig: Codable, Equatable {
         preferredMicDeviceName: String = "",
         enableTranslationHotkey: Bool = true,
         translationSourceLanguage: String = "auto",
-        translationTargetLanguage: TranslationLanguage = .en
+        translationTargetLanguage: TranslationLanguage = .en,
+        appLanguage: AppLanguageOption = .system
     ) {
         let resolvedProvider = selectedProvider ?? LLMProviderOption.infer(from: baseURL)
         self.selectedProvider = resolvedProvider
@@ -732,6 +777,7 @@ public struct LLMConfig: Codable, Equatable {
         self.enableTranslationHotkey = enableTranslationHotkey
         self.translationSourceLanguage = translationSourceLanguage
         self.translationTargetLanguage = translationTargetLanguage
+        self.appLanguage = appLanguage
     }
 
     public mutating func selectASRProvider(_ provider: ASRProviderOption) {
@@ -830,5 +876,6 @@ public struct LLMConfig: Codable, Equatable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         self.translationSourceLanguage = decodedTransSrc.isEmpty ? "auto" : decodedTransSrc
         self.translationTargetLanguage = (try? c.decode(TranslationLanguage.self, forKey: .translationTargetLanguage)) ?? .en
+        self.appLanguage = (try? c.decode(AppLanguageOption.self, forKey: .appLanguage)) ?? .system
     }
 }
