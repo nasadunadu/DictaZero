@@ -4,15 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>TypeZero — 話せば、即完成稿。| 無料オープンソース・BYOK対応 macOS AI音声入力</title>
-<meta name="description" content="TypeZero は純ネイティブ Swift + C++ で構築された無料オープンソースの macOS AI 音声入力アプリ（MIT）。121ms の超低遅延、OpenAI / Groq / DeepSeek / Gemini / Claude の BYOK 対応、886MB SenseVoice FP32 オフライン自動切替、自己学習する個人辞書、100% ローカルプライバシーを実現。">
-<meta name="keywords" content="TypeZero, macOS AI 音声入力, Typeless 無料代替, Wispr Flow オープンソース, BYOK 音声入力, OpenAI Whisper macOS, Groq Whisper, SenseVoice macOS, エンジニア 音声入力">
-<meta name="robots" content="index, follow, max-image-preview:large">
+<title>TypeZero（言法）— 話せば、即完成稿。| 無料オープンソース・BYOK対応 macOS &amp; Windows AI音声入力</title>
+<meta name="description" content="TypeZero（中国語名：言法／言出法随）は純ネイティブ Swift + C++ で構築された無料オープンソースの macOS &amp; Windows AI 音声入力アプリ（MIT）。121ms の超低遅延、OpenAI / Groq / DeepSeek / Gemini / Claude の BYOK 対応、886MB SenseVoice FP32 オフライン自動切替、自己学習する個人辞書、100% ローカルプライバシーを実現。">
+<meta name="keywords" content="TypeZero, 言法, macOS AI 音声入力, Windows AI 音声入力, Typeless 無料代替, Wispr Flow オープンソース, Superwhisper 代替, BYOK 音声入力, SenseVoice macOS, エンジニア 音声入力">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
 <link rel="canonical" href="https://typezero.mykkai.com/ja/">
 <link rel="alternate" hreflang="zh-Hans" href="https://typezero.mykkai.com/">
 <link rel="alternate" hreflang="en" href="https://typezero.mykkai.com/en/">
 <link rel="alternate" hreflang="ja" href="https://typezero.mykkai.com/ja/">
 <link rel="alternate" hreflang="x-default" href="https://typezero.mykkai.com/">
+<link rel="alternate" type="application/rss+xml" title="TypeZero 公式アップデート" href="https://typezero.mykkai.com/feed.xml">
 
 <!-- Open Graph / Twitter Card -->
 <meta property="og:type" content="website">
@@ -33,43 +34,67 @@
 
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23070A12'/%3E%3Cpath d='M14 32c0-9 8-14 18-6 10 8 18 14 18 6 0-8-8-14-18-6-10 8-18 14-18 6z' fill='none' stroke='%2300E5C3' stroke-width='5.2' stroke-linecap='round'/%3E%3C/svg%3E">
 
-<!-- SEO Structured Data: SoftwareApplication + FAQPage -->
+<!-- SEO & GEO Structured Data: @graph Entity Authority -->
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
-  "@type": "SoftwareApplication",
-  "name": "TypeZero",
-  "inLanguage": "ja",
-  "description": "純ネイティブ Swift + C++ 製の無料オープンソース macOS AI 音声入力アプリ（MIT）。121ms の超低遅延、OpenAI・Groq・DeepSeek・Gemini・Claude 対応、886MB SenseVoice FP32 オフライン自動フェイルオーバー、自己学習する個人辞書を搭載。",
-  "applicationCategory": "UtilitiesApplication",
-  "operatingSystem": "macOS 14.0+ (Apple Silicon arm64)",
-  "softwareVersion": "0.6.20",
-  "license": "https://opensource.org/licenses/MIT",
-  "url": "https://typezero.mykkai.com/ja/",
-  "downloadUrl": "https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg",
-  "codeRepository": "https://github.com/nasadunadu/TypeZero",
-  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "JPY" }
-}
-</script>
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "FAQPage",
-  "mainEntity": [
+  "@graph": [
     {
-      "@type": "Question",
-      "name": "TypeZero は本当に永久無料ですか？API の利用料金はどのくらいですか？",
-      "acceptedAnswer": { "@type": "Answer", "text": "アプリ本体は MIT ライセンスで永久無料・サブスクリプション不要です。内蔵の 886MB SenseVoice FP32 を使えば完全無料・オフラインで動作し、OpenAI や Groq 等の API を使う場合も公式従量課金のみで1日数千文字でも数円程度です。" }
+      "@type": "Organization",
+      "@id": "https://typezero.mykkai.com/#org",
+      "name": "TypeZero",
+      "alternateName": ["言法", "Yanfa"],
+      "url": "https://typezero.mykkai.com/ja/",
+      "sameAs": ["https://github.com/nasadunadu/TypeZero"]
     },
     {
-      "@type": "Question",
-      "name": "OpenAI の API キーだけで音声認識と整形の両方が使えますか？",
-      "acceptedAnswer": { "@type": "Answer", "text": "はい。v0.4.5 から OpenAI（gpt-4o-mini-transcribe）と Groq（whisper-large-v3-turbo）にネイティブ対応しており、OpenAI キーを一度入力するだけで音声認識と文章整形の両方に自動共有されます。" }
+      "@type": "SoftwareApplication",
+      "@id": "https://typezero.mykkai.com/#app",
+      "name": "TypeZero",
+      "alternateName": ["言法", "TypeZero AI音声入力"],
+      "inLanguage": ["ja", "en", "zh-Hans"],
+      "description": "純ネイティブ Swift + C++ 製の無料オープンソース macOS & Windows AI 音声入力アプリ（MIT）。121ms の超低遅延、OpenAI・Groq・DeepSeek・Gemini・Claude・Ollama 対応、886MB SenseVoice FP32 オフライン自動フェイルオーバー、自己学習する個人辞書を搭載。",
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "macOS 14.0+ (Apple Silicon arm64), Windows 10/11 (x64)",
+      "softwareVersion": "0.6.20",
+      "isAccessibleForFree": true,
+      "license": "https://opensource.org/licenses/MIT",
+      "url": "https://typezero.mykkai.com/ja/",
+      "downloadUrl": "https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg",
+      "codeRepository": "https://github.com/nasadunadu/TypeZero",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "JPY", "availability": "https://schema.org/InStock" }
     },
     {
-      "@type": "Question",
-      "name": "音声データや API キーが開発者のサーバーに送信されることはありますか？",
-      "acceptedAnswer": { "@type": "Answer", "text": "一切ありません。中継サーバー・アカウント登録・テレメトリはすべてゼロ。API キーは macOS キーチェーンに暗号化保存され、辞書と履歴も100%ローカル保存されます。" }
+      "@type": "VideoObject",
+      "@id": "https://typezero.mykkai.com/ja/#launch-video",
+      "name": "TypeZero（言法）公式デモ動画 — 話せば、即完成稿。",
+      "description": "TypeZero の 121ms 超低遅延音声入力、自動整形、オフライン自動切替、個人辞書学習の実機デモ。",
+      "thumbnailUrl": "https://typezero.mykkai.com/media/typezero-launch-ja-poster.jpg",
+      "contentUrl": "https://typezero.mykkai.com/media/typezero-launch-ja.mp4",
+      "uploadDate": "2026-11-20",
+      "inLanguage": "ja",
+      "publisher": { "@id": "https://typezero.mykkai.com/#org" }
+    },
+    {
+      "@type": "FAQPage",
+      "@id": "https://typezero.mykkai.com/ja/#faq",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "TypeZero は本当に永久無料ですか？API の利用料金はどのくらいですか？",
+          "acceptedAnswer": { "@type": "Answer", "text": "アプリ本体は MIT ライセンスで永久無料・サブスクリプション不要です。内蔵の 886MB SenseVoice FP32 を使えば完全無料・オフラインで動作し、OpenAI や Groq 等の API を使う場合も公式従量課金のみで1日数千文字でも数円程度です。" }
+        },
+        {
+          "@type": "Question",
+          "name": "OpenAI の API キーだけで音声認識と整形の両方が使えますか？",
+          "acceptedAnswer": { "@type": "Answer", "text": "はい。OpenAI（gpt-4o-mini-transcribe）と Groq（whisper-large-v3-turbo）にネイティブ対応しており、OpenAI キーを一度入力するだけで音声認識と文章整形の両方に自動共有されます。" }
+        },
+        {
+          "@type": "Question",
+          "name": "音声データや API キーが開発者のサーバーに送信されることはありますか？",
+          "acceptedAnswer": { "@type": "Answer", "text": "BYOK・オフラインモードでは一切ありません。中継サーバー・テレメトリはゼロ。API キーは macOS キーチェーンに暗号化保存され、辞書と履歴も100%ローカル保存されます。" }
+        }
+      ]
     }
   ]
 }
@@ -2257,14 +2282,15 @@ footer.knight-footer .foot-links a:hover {
         <div class="foot-motto">風を駆けるように、話せばそのまま完成稿。</div>
       </div>
       <div class="foot-bar">
-        <div>TypeZero v0.6.20 · Pure Native macOS AI Voice Dictation · MIT License</div>
+        <div>TypeZero（言法）v0.6.20 · Pure Native macOS &amp; Windows AI Voice Dictation · MIT License</div>
         <div class="foot-links">
-      <a href="../index.html" hreflang="zh-Hans">中文</a>
-      <a href="../en/index.html" hreflang="en">English</a>
-      <a href="./index.html" hreflang="ja">日本語</a>
+      <a href="/ja/best-mac-voice-input/">Mac AI音声入力比較 2026</a>
+      <a href="/en/vs-wispr-flow/">vs Wispr Flow (EN)</a>
+      <a href="/" hreflang="zh-Hans">中文 (言法)</a>
+      <a href="/en/" hreflang="en">English</a>
+      <a href="/ja/" hreflang="ja">日本語</a>
       <a href="https://github.com/nasadunadu/TypeZero" target="_blank" rel="noopener">GitHub</a>
       <a href="https://github.com/nasadunadu/TypeZero/releases/tag/v0.6.20" target="_blank" rel="noopener">v0.6.20 Release</a>
-      <a href="https://github.com/nasadunadu/TypeZero/issues" target="_blank" rel="noopener">Issues</a>
     </div>
       </div>
     </div>

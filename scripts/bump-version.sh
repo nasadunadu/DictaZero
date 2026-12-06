@@ -36,17 +36,14 @@ if cask_path.exists():
     cask_txt = re.sub(r'(version\s+")[^"]+(")', rf'\g<1>{new_ver}\2', cask_txt)
     cask_path.write_text(cask_txt, encoding="utf-8")
 
-for rel in [
-    "site/index.html",
-    "site/en/index.html",
-    "site/ja/index.html",
-    "site/vs-typeless/index.html",
-    "site/vs-shandianshuo/index.html",
+for p in list((root / "site").rglob("*.html")) + [
+    root / "site/llms.txt",
+    root / "site/llms-full.txt",
 ]:
-    p = root / rel
-    if p.exists():
-        txt = p.read_text(encoding="utf-8").replace(old_ver, new_ver)
-        p.write_text(txt, encoding="utf-8")
+    if p.exists() and not p.name.startswith("google"):
+        txt = p.read_text(encoding="utf-8")
+        if old_ver in txt:
+            p.write_text(txt.replace(old_ver, new_ver), encoding="utf-8")
 PY
 
 echo "==> Bumped TypeZero from v${OLD_VER} (Build ${OLD_BUILD}) -> v${NEW_VER} (Build ${NEW_BUILD})."

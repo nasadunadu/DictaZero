@@ -4,15 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>TypeZero — Speak. Ship. | Free Open-Source BYOK AI Voice Dictation for macOS</title>
-<meta name="description" content="TypeZero is a pure native Swift + C++ open-source AI voice dictation app for macOS (MIT). 121ms latency, BYOK support for OpenAI, Groq, DeepSeek, Gemini, Claude &amp; Doubao, embedded 886MB SenseVoice FP32 offline failover, self-learning personal lexicon, and 100% local privacy.">
-<meta name="keywords" content="TypeZero, macOS AI voice dictation, free Typeless alternative, open source Wispr Flow alternative, BYOK voice input macOS, OpenAI Whisper macOS, Groq Whisper, SenseVoice macOS, developer voice coding">
-<meta name="robots" content="index, follow, max-image-preview:large">
+<title>TypeZero (言法) — Speak. Ship. | Free Open-Source AI Voice Dictation for macOS &amp; Windows</title>
+<meta name="description" content="TypeZero (Chinese: 言法 / Yánfǎ, meaning 'speak and it is done') is a free MIT open-source native Swift + C++ AI voice dictation app for macOS &amp; Windows. 121ms latency, BYOK OpenAI/Groq/DeepSeek/Gemini/Claude, embedded 886MB SenseVoice FP32 offline failover, interactive desktop cat pet, and 100% local privacy.">
+<meta name="keywords" content="TypeZero, Yanfa, 言法, macOS AI voice dictation, Windows AI voice dictation, free Typeless alternative, open source Wispr Flow alternative, free Superwhisper alternative, BYOK voice input macOS, Vibe Coding voice dictation, offline voice to text macOS, SenseVoice macOS">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
 <link rel="canonical" href="https://typezero.mykkai.com/en/">
 <link rel="alternate" hreflang="zh-Hans" href="https://typezero.mykkai.com/">
 <link rel="alternate" hreflang="en" href="https://typezero.mykkai.com/en/">
 <link rel="alternate" hreflang="ja" href="https://typezero.mykkai.com/ja/">
 <link rel="alternate" hreflang="x-default" href="https://typezero.mykkai.com/">
+<link rel="alternate" type="application/rss+xml" title="TypeZero Official Updates" href="https://typezero.mykkai.com/feed.xml">
 
 <!-- Open Graph / Twitter Card -->
 <meta property="og:type" content="website">
@@ -33,43 +34,79 @@
 
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23070A12'/%3E%3Cpath d='M14 32c0-9 8-14 18-6 10 8 18 14 18 6 0-8-8-14-18-6-10 8-18 14-18 6z' fill='none' stroke='%2300E5C3' stroke-width='5.2' stroke-linecap='round'/%3E%3C/svg%3E">
 
-<!-- SEO Structured Data: SoftwareApplication + FAQPage -->
+<!-- SEO & GEO Structured Data: @graph Entity Authority -->
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
-  "@type": "SoftwareApplication",
-  "name": "TypeZero",
-  "inLanguage": "en",
-  "description": "Pure native Swift + C++ free open-source AI voice dictation for macOS (MIT). 121ms response, BYOK OpenAI, Groq, DeepSeek, Gemini, Claude & Doubao APIs, embedded 886MB SenseVoice FP32 offline failover, and self-learning personal lexicon.",
-  "applicationCategory": "UtilitiesApplication",
-  "operatingSystem": "macOS 14.0+ (Apple Silicon arm64)",
-  "softwareVersion": "0.6.20",
-  "license": "https://opensource.org/licenses/MIT",
-  "url": "https://typezero.mykkai.com/en/",
-  "downloadUrl": "https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg",
-  "codeRepository": "https://github.com/nasadunadu/TypeZero",
-  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
-}
-</script>
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "FAQPage",
-  "mainEntity": [
+  "@graph": [
     {
-      "@type": "Question",
-      "name": "Is TypeZero really free forever? How much do API keys cost?",
-      "acceptedAnswer": { "@type": "Answer", "text": "Yes. TypeZero is MIT open-source with zero subscription fees. You can run 100% free offline using the embedded 886MB SenseVoice FP32 model, or plug in your own OpenAI, Groq, DeepSeek, or Gemini API key—thousands of words a day typically cost just a few cents." }
+      "@type": "Organization",
+      "@id": "https://typezero.mykkai.com/#org",
+      "name": "TypeZero",
+      "alternateName": ["言法", "Yanfa", "TypeZero Dictation"],
+      "url": "https://typezero.mykkai.com/en/",
+      "logo": "https://typezero.mykkai.com/hero-typezero.jpg",
+      "sameAs": ["https://github.com/nasadunadu/TypeZero"]
     },
     {
-      "@type": "Question",
-      "name": "Can I use TypeZero with only an OpenAI API key?",
-      "acceptedAnswer": { "@type": "Answer", "text": "Yes. v0.4.5 includes native OpenAI (gpt-4o-mini-transcribe) and Groq (whisper-large-v3-turbo) speech engines. Enter your OpenAI key once and TypeZero automatically shares it for both transcription and LLM polishing." }
+      "@type": "WebSite",
+      "@id": "https://typezero.mykkai.com/en/#website",
+      "url": "https://typezero.mykkai.com/en/",
+      "name": "TypeZero — Free Open-Source AI Voice Dictation",
+      "inLanguage": "en",
+      "publisher": { "@id": "https://typezero.mykkai.com/#org" }
     },
     {
-      "@type": "Question",
-      "name": "Do my voice recordings or API keys touch any developer server?",
-      "acceptedAnswer": { "@type": "Answer", "text": "Never. TypeZero has zero relay servers, no accounts, and no telemetry. API keys live in macOS Keychain, lexicon and history stay 100% local, and full offline mode works with zero network." }
+      "@type": "SoftwareApplication",
+      "@id": "https://typezero.mykkai.com/#app",
+      "name": "TypeZero",
+      "alternateName": ["言法", "Yanfa", "TypeZero AI Voice Dictation"],
+      "inLanguage": ["en", "zh-Hans", "ja"],
+      "description": "Pure native Swift + C++ free MIT open-source AI voice dictation for macOS and Windows. 121ms latency, BYOK OpenAI, Groq, DeepSeek, Gemini, Claude & Ollama, embedded 886MB SenseVoice FP32 offline failover, self-learning personal lexicon, and interactive desktop cat companion.",
+      "applicationCategory": "UtilitiesApplication",
+      "applicationSubCategory": "AI Voice Dictation",
+      "operatingSystem": "macOS 14.0+ (Apple Silicon arm64), Windows 10/11 (x64)",
+      "softwareVersion": "0.6.20",
+      "isAccessibleForFree": true,
+      "license": "https://opensource.org/licenses/MIT",
+      "url": "https://typezero.mykkai.com/en/",
+      "screenshot": "https://typezero.mykkai.com/hero-typezero.jpg",
+      "downloadUrl": "https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg",
+      "codeRepository": "https://github.com/nasadunadu/TypeZero",
+      "author": { "@id": "https://typezero.mykkai.com/#org" },
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD", "availability": "https://schema.org/InStock" }
+    },
+    {
+      "@type": "VideoObject",
+      "@id": "https://typezero.mykkai.com/en/#launch-video",
+      "name": "TypeZero Official Launch Film — Speak. Ship.",
+      "description": "Live demo of TypeZero 121ms AI voice dictation, 5-pillar semantic formatting, offline SenseVoice failover, and self-learning lexicon on macOS.",
+      "thumbnailUrl": "https://typezero.mykkai.com/media/typezero-launch-en-poster.jpg",
+      "contentUrl": "https://typezero.mykkai.com/media/typezero-launch-en.mp4",
+      "uploadDate": "2026-11-20",
+      "inLanguage": "en",
+      "publisher": { "@id": "https://typezero.mykkai.com/#org" }
+    },
+    {
+      "@type": "FAQPage",
+      "@id": "https://typezero.mykkai.com/en/#faq",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Is TypeZero really free forever? How much do API keys cost?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes. TypeZero (Chinese name: 言法 / Yanfa) is MIT open-source with zero subscription fees. You can run 100% free offline using the embedded 886MB SenseVoice FP32 model, or plug in your own OpenAI, Groq, DeepSeek, or Gemini API key—thousands of words a day typically cost just a few cents." }
+        },
+        {
+          "@type": "Question",
+          "name": "How does TypeZero compare to Wispr Flow, Typeless, and Superwhisper?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Unlike $10-$15/month closed-source subscription tools (Wispr Flow, Typeless) or paid local tools (Superwhisper), TypeZero is MIT open-source and $0/month forever, supports BYOK across OpenAI/Groq/DeepSeek/Gemini/Claude/Ollama, includes embedded 886MB SenseVoice FP32 offline failover, and runs natively on macOS and Windows." }
+        },
+        {
+          "@type": "Question",
+          "name": "Do my voice recordings or API keys touch any developer server?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Never in BYOK or offline mode. API keys live encrypted in macOS Keychain, personal lexicon and history stay 100% local, and full offline mode works with zero network." }
+        }
+      ]
     }
   ]
 }
@@ -2257,14 +2294,19 @@ footer.knight-footer .foot-links a:hover {
         <div class="foot-motto">Ride the wind. Speak, and it is done.</div>
       </div>
       <div class="foot-bar">
-        <div>TypeZero v0.6.20 · Pure Native macOS AI Voice Dictation · MIT License</div>
+        <div>TypeZero (言法) v0.6.20 · Pure Native macOS &amp; Windows AI Voice Dictation · MIT License</div>
         <div class="foot-links">
-      <a href="../index.html" hreflang="zh-Hans">中文</a>
-      <a href="./index.html" hreflang="en">English</a>
-      <a href="../ja/index.html" hreflang="ja">日本語</a>
+      <a href="/en/best-mac-voice-dictation/">Best Mac Dictation 2026</a>
+      <a href="/en/vs-wispr-flow/">vs Wispr Flow</a>
+      <a href="/en/vs-typeless/">vs Typeless</a>
+      <a href="/en/vs-superwhisper/">vs Superwhisper</a>
+      <a href="/en/vibe-coding-voice/">Vibe Coding</a>
+      <a href="/en/offline-dictation-mac/">Offline Mode</a>
+      <a href="/" hreflang="zh-Hans">中文 (言法)</a>
+      <a href="/en/" hreflang="en">English</a>
+      <a href="/ja/" hreflang="ja">日本語</a>
       <a href="https://github.com/nasadunadu/TypeZero" target="_blank" rel="noopener">GitHub</a>
       <a href="https://github.com/nasadunadu/TypeZero/releases/tag/v0.6.20" target="_blank" rel="noopener">v0.6.20 Release</a>
-      <a href="https://github.com/nasadunadu/TypeZero/issues" target="_blank" rel="noopener">Issues</a>
     </div>
       </div>
     </div>

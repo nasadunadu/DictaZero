@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>100% Offline AI Voice Dictation for macOS: SenseVoice FP32 + Ollama Local Privacy Guide</title>
+<meta name="description" content="Run AI voice dictation 100% offline on Apple Silicon Mac with zero cloud uploads. TypeZero embeds C++ sherpa-onnx 886MB SenseVoice FP32 and connects to local Ollama or LM Studio under the MIT license.">
+<meta name="keywords" content="offline AI voice dictation macOS, local voice to text Mac, privacy voice dictation, SenseVoice macOS, Ollama voice dictation, TypeZero">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://typezero.mykkai.com/en/offline-dictation-mac/">
+<link rel="alternate" hreflang="en" href="https://typezero.mykkai.com/en/offline-dictation-mac/">
+<link rel="alternate" hreflang="zh-Hans" href="https://typezero.mykkai.com/offline-voice-input/">
+<link rel="alternate" hreflang="x-default" href="https://typezero.mykkai.com/en/offline-dictation-mac/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="TypeZero">
+<meta property="og:title" content="100% Offline AI Voice Dictation for macOS — TypeZero">
+<meta property="og:description" content="Zero bytes leave your Mac: embedded 886MB SenseVoice FP32 + local Ollama formatting, MIT open-source and Apple notarized.">
+<meta property="og:url" content="https://typezero.mykkai.com/en/offline-dictation-mac/">
+<meta property="og:image" content="https://typezero.mykkai.com/hero-typezero.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%2317181A'/%3E%3Cpath d='M16 45 L19 18 L30 27 L34 27 L45 18 L48 45 Q32 51 16 45 Z' fill='%2317181A' stroke='%23FFFFFF' stroke-width='2.5' stroke-linejoin='round'/%3E%3Cellipse cx='25.5' cy='34.5' rx='4.2' ry='4.6' fill='%23E5F672'/%3E%3Cellipse cx='38.5' cy='34.5' rx='4.2' ry='4.6' fill='%23E5F672'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/assets/seo-page.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "TypeZero Home", "item": "https://typezero.mykkai.com/en/" },
+        { "@type": "ListItem", "position": 2, "name": "100% Offline Mac Dictation", "item": "https://typezero.mykkai.com/en/offline-dictation-mac/" }
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Can TypeZero transcribe and format text with Wi-Fi completely turned off?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes. TypeZero runs an embedded C++ sherpa-onnx 886MB SenseVoice FP32 model locally for speech recognition (English, Chinese, Japanese, Korean, Cantonese) and connects to local Ollama or LM Studio on 127.0.0.1 for AI text polishing with zero internet access." }
+        }
+      ]
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="/en/">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 64 64" fill="none"><path d="M14 47 L18 16 L29 26 L35 26 L46 16 L50 47 Q32 53 14 47 Z" fill="#17181A" stroke="#FFFFFF" stroke-width="3" stroke-linejoin="round"/><ellipse cx="24.5" cy="35.5" rx="4.5" ry="5" fill="#E5F672"/><ellipse cx="39.5" cy="35.5" rx="4.5" ry="5" fill="#E5F672"/></svg>
+      </span>
+      <span>TypeZero <small>言法</small></span>
+    </a>
+    <nav class="nav-links" aria-label="Main navigation">
+      <a href="/en/best-mac-voice-dictation/">Best Mac 2026</a>
+      <a href="/en/vs-wispr-flow/">vs Wispr Flow</a>
+      <a href="/en/vs-superwhisper/">vs Superwhisper</a>
+      <a href="/en/vibe-coding-voice/">Vibe Coding</a>
+    </nav>
+    <a class="btn btn-dark" href="https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg">Download v0.6.20</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <nav class="breadcrumb" aria-label="Breadcrumb">
+    <a href="/en/">TypeZero Home</a> <span>/</span> <span>100% Offline AI Voice Dictation for macOS</span>
+  </nav>
+
+  <section class="hero">
+    <div class="kicker">Zero Cloud · Local SenseVoice FP32 + Ollama</div>
+    <h1>100% Offline AI Voice Dictation on macOS: Keep Every Word On-Device</h1>
+    <p class="lead">Working on confidential code, legal drafts, medical notes, or offline on a flight? <strong>TypeZero</strong> combines embedded C++ SenseVoice FP32 speech recognition with local Ollama / LM Studio formatting so zero bytes ever leave your Mac.</p>
+    <div class="cta-row">
+      <a class="btn btn-accent" href="https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg">Download macOS DMG (v0.6.20)</a>
+      <a class="btn btn-outline" href="/offline-voice-input/" hreflang="zh-Hans">中文离线隐私方案</a>
+    </div>
+
+    <div class="answer-capsule">
+      <div class="cap-label">Privacy Architecture Summary</div>
+      <p><strong>Zero relay servers · Zero telemetry · MIT Open Source.</strong> Speech recognition runs natively via embedded C++ <code>sherpa-onnx</code> (886MB SenseVoice FP32); optional LLM structuring connects to <code>http://127.0.0.1:11434/v1</code> (Ollama / LM Studio); personal lexicon and history are stored strictly on local disk.</p>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>30-Second Local Ollama Setup</h2>
+    <pre><code>ollama pull qwen2.5:7b
+ollama serve
+# In TypeZero Settings -> Formatting LLM -> Custom OpenAI Endpoint:
+# Base URL: http://127.0.0.1:11434/v1
+# Model:    qwen2.5:7b</code></pre>
+  </section>
+
+  <section class="cta-banner">
+    <h2>True Local Privacy Without Sacrificing Intelligence</h2>
+    <p>Apple Developer ID notarized · Auditable MIT source code · $0 forever</p>
+    <div class="cta-row" style="justify-content:center;">
+      <a class="btn btn-light" href="https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg">Download macOS DMG</a>
+      <a class="btn btn-ghost" href="https://github.com/nasadunadu/TypeZero" target="_blank" rel="noopener">Inspect GitHub Repo</a>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap foot-bar">
+    <div>TypeZero (言法) v0.6.20 · MIT License</div>
+    <div class="foot-links">
+      <a href="/en/">Home</a>
+      <a href="/en/best-mac-voice-dictation/">Best Mac 2026</a>
+      <a href="/en/vs-superwhisper/">vs Superwhisper</a>
+      <a href="/en/vibe-coding-voice/">Vibe Coding</a>
+      <a href="/offline-voice-input/" hreflang="zh-Hans">中文</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

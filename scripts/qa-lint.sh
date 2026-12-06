@@ -100,11 +100,11 @@ if [ -d "cloud/tests" ]; then
 fi
 echo "  ✓ Node.js syntax valid."
 
-echo "==> [QA-Lint 5/7] Running Lychee offline static link & asset check..."
-lychee --config "$ROOT_DIR/.lychee.toml" --offline --root-dir "$ROOT_DIR/site" \
-    site/*.html site/en/*.html site/ja/*.html site/guide/*.html \
-    site/vs-typeless/*.html site/vs-shandianshuo/*.html
-echo "  ✓ All website HTML internal links & assets resolved."
+echo "==> [QA-Lint 5/7] Running Lychee offline static link & asset check + SEO/GEO audit..."
+find "$ROOT_DIR/site" -name '*.html' ! -name 'google*.html' -exec \
+    lychee --config "$ROOT_DIR/.lychee.toml" --offline --root-dir "$ROOT_DIR/site" {} +
+python3 "$ROOT_DIR/scripts/seo-audit.py"
+echo "  ✓ All website HTML internal links, assets & SEO/GEO invariants verified."
 
 if [ "$MODE" != "--site-only" ]; then
     echo "==> [QA-Lint 6/7] Running SwiftLint AST safety gate (--strict)..."

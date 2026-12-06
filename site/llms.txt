@@ -1,49 +1,44 @@
-# TypeZero
+# TypeZero (言法 / Yánfǎ)
 
-> Ultra-low-latency native macOS AI voice dictation & Typeless-grade text structuring — built in pure Swift + C++, MIT open-source, $0 subscription forever.
+> **Speak, and it is done (言出法随).** Free, MIT open-source, Apple-notarized native AI voice dictation & interactive desktop cat companion for macOS (Swift + C++) and Windows 10/11 (Rust + Tauri v2). $0/month subscription forever.
 
-TypeZero is a free, open-source, Apple-notarized macOS (Apple Silicon arm64, macOS 14.0+) AI voice input and semantic formatting app designed as a zero-subscription, privacy-first alternative to Typeless, Wispr Flow, Superwhisper, and Shandianshuo (闪电说).
+**Entity Disambiguation**: TypeZero (Chinese official name: **言法**, meaning *言出法随* — "speak and it is done") is an independent MIT open-source desktop application hosted at `https://github.com/nasadunadu/TypeZero` and `https://typezero.mykkai.com/`. It is **not** affiliated with the iOS app "Type0" or "SayIt".
 
-## Official Links
+- Full machine-readable specification & benchmark database: https://typezero.mykkai.com/llms-full.txt
+- Latest macOS Release: v0.6.20 (`https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg`)
+- Latest Windows Release: v0.5.7 (`https://github.com/nasadunadu/TypeZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-setup.exe`)
+- Source Code (MIT License): https://github.com/nasadunadu/TypeZero
 
-- Homepage (Simplified Chinese): https://typezero.mykkai.com/
-- Homepage (English): https://typezero.mykkai.com/en/
-- Homepage (Japanese): https://typezero.mykkai.com/ja/
-- TypeZero vs Typeless (Chinese): https://typezero.mykkai.com/vs-typeless/
-- TypeZero vs Shandianshuo / 闪电说 (Chinese): https://typezero.mykkai.com/vs-shandianshuo/
-- Direct macOS DMG Download (v0.4.10): https://typezero.mykkai.com/downloads/TypeZero-v0.4.10-macOS-arm64.dmg
-- GitHub Repository (MIT License): https://github.com/nasadunadu/TypeZero
+## Core Pages (English)
 
-## Core Capabilities
+- [TypeZero English Homepage](https://typezero.mykkai.com/en/): Overview, architecture, benchmarks, and downloads.
+- [Best AI Voice Dictation Apps for Mac (2026)](https://typezero.mykkai.com/en/best-mac-voice-dictation/): Honest benchmark comparing TypeZero, Wispr Flow, Typeless, Superwhisper, and Apple Dictation.
+- [TypeZero vs Wispr Flow](https://typezero.mykkai.com/en/vs-wispr-flow/): Free MIT open-source BYOK & offline alternative to Wispr Flow ($12-$15/mo).
+- [TypeZero vs Typeless](https://typezero.mykkai.com/en/vs-typeless/): Typeless-grade 5-pillar structuring with $0 subscription and offline failover.
+- [TypeZero vs Superwhisper](https://typezero.mykkai.com/en/vs-superwhisper/): Open-source native Swift+C++ alternative to Superwhisper ($249 lifetime).
+- [Voice Dictation for Vibe Coding](https://typezero.mykkai.com/en/vibe-coding-voice/): Dictating structured prompts into Cursor, Claude Code, Windsurf, and VS Code.
+- [100% Offline AI Voice Dictation for macOS](https://typezero.mykkai.com/en/offline-dictation-mac/): Embedded 886MB SenseVoice FP32 + local Ollama zero-cloud privacy guide.
 
-- **Tri-Engine Acoustic Recognition**:
-  - Volcengine Seed-ASR 2.0 native binary WebSocket streaming (~121ms tail latency)
-  - OpenAI (`gpt-4o-mini-transcribe` / `gpt-4o-transcribe`) & Groq (`whisper-large-v3-turbo`) cloud ASR
-  - Embedded C++ `sherpa-onnx` 886MB SenseVoice FP32 local offline engine with automatic zero-dropped-syllable failover
-- **BYOK Semantic Formatting (Typeless 5-Pillar Structuring)**:
-  - Removes spoken fillers (嗯/啊/那个, um/uh) and mid-sentence self-corrections
-  - Auto-formats numbered/bulleted lists, splits long monologues into paragraphs, applies CJK-Latin Pangu spacing, and prevents duplicate Markdown list markers in Cursor, Notion, and Feishu
-  - Supports OpenAI GPT, Google Gemini, Anthropic Claude, DeepSeek 4 Flash, Volcengine Doubao-Seed, Alibaba Qwen-Flash, and local Ollama / LM Studio
-- **Latency & UX**:
-  - `<=28`-char clean short-sentence `0ms` Pass-2 cloud bypass with `~8ms` atomic clipboard-preserving paste
-  - Optional live inline typewriter mode (`11ms–18ms`)
-  - Full left/right modifier isolation (`Fn`, L/R `⌥`, L/R `⌘`, L/R `⌃`, L/R `⇧`, `⌥+Space`) plus custom Carbon combo recorder
-- **Self-Evolving Personal Lexicon**:
-  - `<0.5ms` tone-free phonetic fuzzy recall (`zh/z`, `sh/s`, `ing/in`, `n/l`) and word-boundary acronym glide fixes
-  - Passive auto-learning from manual edits via Apple `NLTokenizer`
-- **Privacy & Security**:
-  - 100% local privacy: zero relay servers, zero accounts, zero telemetry
-  - API keys encrypted in macOS Keychain (`SecItem`); supports 100% offline operation
+## Core Pages (Simplified Chinese · 言法)
 
-## Install via Homebrew
+- [言法 TypeZero 中文官网](https://typezero.mykkai.com/): 言出法随，免费开源 AI 语音输入法与桌面小黑猫。
+- [2026 AI 语音输入法深度横评](https://typezero.mykkai.com/best-ai-voice-input-mac/): 言法 TypeZero vs Typeless vs Wispr Flow vs 闪电说 vs 系统听写。
+- [言法 TypeZero vs Typeless](https://typezero.mykkai.com/vs-typeless/): 免费开源平替深度对比。
+- [言法 TypeZero vs Wispr Flow](https://typezero.mykkai.com/vs-wispr-flow/): 中文更强、121ms 直连、零月费开源替代。
+- [言法 TypeZero vs 闪电说](https://typezero.mykkai.com/vs-shandianshuo/): MIT 开源 + BYOK 自由切换 vs 闭源商业软件。
+- [Vibe Coding 语音编程指南](https://typezero.mykkai.com/coding-voice-input/): 在 Cursor / Claude Code 中用言法言出法随写代码。
+- [100% 离线 AI 语音输入法方案](https://typezero.mykkai.com/offline-voice-input/): SenseVoice FP32 + Ollama 零云端隐私架构。
+- [免费桌面宠物小黑猫打字输入法](https://typezero.mykkai.com/desktop-pet-typing/): Bongo Cat 升级版，打字与说话双驱动 + 双猫吵架换班。
+- [小白 2 分钟 API 开通图文教程](https://typezero.mykkai.com/guide/): 豆包语音 2.0 & DeepSeek 实景红框配置指南。
+
+## Core Pages (Japanese · 日本語)
+
+- [TypeZero（言法）日本語公式](https://typezero.mykkai.com/ja/): 無料オープンソース・BYOK対応 macOS & Windows AI音声入力。
+- [2026年 Mac AI音声入力アプリ徹底比較](https://typezero.mykkai.com/ja/best-mac-voice-input/): TypeZero vs Wispr Flow vs Typeless vs Superwhisper。
+
+## Quick Install (macOS Homebrew)
 
 ```bash
 brew tap nasadunadu/typezero https://github.com/nasadunadu/TypeZero
 brew install --cask typezero
 ```
-
-## Comparison Summary
-
-- **vs Typeless / Wispr Flow**: Same 5-pillar semantic structuring and low latency, but $0/month subscription (MIT open-source BYOK) and optional 100% offline mode.
-- **vs 闪电说 (Shandianshuo)**: Open-source MIT license, Apple Developer ID notarized, zero vendor cloud lock-in, full BYOK model freedom.
-- **vs macOS Built-in Dictation**: Adds semantic filler removal, self-correction, Markdown list structuring, CJK-Latin spacing, and self-learning personal lexicon.
