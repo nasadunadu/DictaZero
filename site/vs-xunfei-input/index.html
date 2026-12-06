@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>言说输入法（DictaZero）vs 讯飞输入法：2026 零广告开源 AI 语音输入法深度对比</title>
+<meta name="description" content="受够了电脑端讯飞输入法弹窗广告、口语顺嘴词不润色或隐私顾虑？深度对比言说输入法（DictaZero / 原 TypeZero）vs 讯飞语音输入法：MIT 开源零广告、121ms 极速上屏、AI 自动去口癖排版、886MB SenseVoice 断网离线、支持 macOS &amp; Windows。">
+<meta name="keywords" content="言说输入法, DictaZero, 讯飞输入法替代, 讯飞语音输入法 Mac, 电脑无广告语音输入法, AI 语音输入法对比, TypeZero, 开源语音输入法">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://dictazero.mykkai.com/vs-xunfei-input/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="言说输入法 DictaZero">
+<meta property="og:title" content="言说输入法（DictaZero）vs 讯飞输入法：2026 电脑端零广告 AI 语音输入对比">
+<meta property="og:description" content="MIT 开源零广告、121ms 极速、AI 去口癖排版、886MB SenseVoice 本地离线，macOS 与 Windows 双端原生。">
+<meta property="og:url" content="https://dictazero.mykkai.com/vs-xunfei-input/">
+<meta property="og:image" content="https://dictazero.mykkai.com/hero-typezero.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%2317181A'/%3E%3Cpath d='M16 45 L19 18 L30 27 L34 27 L45 18 L48 45 Q32 51 16 45 Z' fill='%2317181A' stroke='%23FFFFFF' stroke-width='2.5' stroke-linejoin='round'/%3E%3Cellipse cx='25.5' cy='34.5' rx='4.2' ry='4.6' fill='%23E5F672'/%3E%3Cellipse cx='38.5' cy='34.5' rx='4.2' ry='4.6' fill='%23E5F672'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/assets/seo-page.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "言说输入法（DictaZero）首页", "item": "https://dictazero.mykkai.com/" },
+        { "@type": "ListItem", "position": 2, "name": "对比讯飞输入法", "item": "https://dictazero.mykkai.com/vs-xunfei-input/" }
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "言说输入法（DictaZero）和讯飞语音输入法在电脑端最大的区别是什么？",
+          "acceptedAnswer": { "@type": "Answer", "text": "讯飞输入法主打传统手机/桌面拼音键盘叠加语音转写，属于闭源商业软件且以逐字直出为主；言说输入法（DictaZero / 原 TypeZero，寓意言出法随）是专为 macOS 与 Windows 打造的 MIT 开源 AI 语音输入法，全程零广告零弹窗，不仅直连豆包 Seed-ASR 2.0 达到 121ms 极速，还内置 AI 大模型自动去除「嗯、啊、那个」等口癖、按当前应用切换专业排版，并提供 886MB SenseVoice 全精度断网离线引擎。" }
+        },
+        {
+          "@type": "Question",
+          "name": "言说输入法支持方言和中英混说吗？",
+          "acceptedAnswer": { "@type": "Answer", "text": "支持。言说输入法云端可直连豆包 Seed-ASR 2.0（对粤语、四川话及中英代码术语混说识别极强），离线端内置 886MB SenseVoice 模型覆盖中/英/日/韩/粤五语，同时支持自定义热词与自动从修改记录学习专属术语。" }
+        },
+        {
+          "@type": "Question",
+          "name": "完全免费无广告，言说输入法怎么赚钱？安全吗？",
+          "acceptedAnswer": { "@type": "Answer", "text": "言说输入法采用 MIT 协议全量开源（GitHub 源码公开可审计），通过 BYOK（自配 API Key）模式让用户直接向火山引擎/DeepSeek/OpenAI 官方结算，软件本身不收月费、不插广告、不上传遥测数据；macOS 安装包已通过 Apple Developer ID 官方公证。" }
+        }
+      ]
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 64 64" fill="none"><path d="M14 47 L18 16 L29 26 L35 26 L46 16 L50 47 Q32 53 14 47 Z" fill="#17181A" stroke="#FFFFFF" stroke-width="3" stroke-linejoin="round"/><ellipse cx="24.5" cy="35.5" rx="4.5" ry="5" fill="#E5F672"/><ellipse cx="39.5" cy="35.5" rx="4.5" ry="5" fill="#E5F672"/></svg>
+      </span>
+      <span>言说输入法 <small>DictaZero</small></span>
+    </a>
+    <nav class="nav-links" aria-label="主导航">
+      <a href="/best-ai-voice-input-mac/">Mac 横评</a>
+      <a href="/best-ai-voice-input-windows/">Windows 版</a>
+      <a href="/vs-doubao-input/">vs 豆包</a>
+      <a href="/vs-shandianshuo/">vs 闪电说</a>
+      <a href="/offline-voice-input/">离线隐私</a>
+    </nav>
+    <a class="btn btn-dark" href="https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg">免费下载 v0.6.20</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <nav class="breadcrumb" aria-label="面包屑">
+    <a href="/">言说输入法（DictaZero）首页</a> <span>/</span> <span>对比讯飞输入法</span>
+  </nav>
+
+  <section class="hero">
+    <div class="kicker">2026 电脑端无广告 AI 语音输入替代方案</div>
+    <h1>言说输入法（DictaZero）vs 讯飞输入法：告别弹窗广告，从「逐字转写」升级为「言出法随」</h1>
+    <p class="lead">讯飞在手机语音键盘时代立下汗马功劳，但放到 2026 年的 macOS 与 Windows 桌面办公里，<strong>闭源弹窗、口语原样照抄、写代码混排错乱</strong>让效率大打折扣。看看 MIT 开源的言说输入法如何重新定义电脑端语音输入。</p>
+    <div class="cta-row">
+      <a class="btn btn-accent" href="https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg">下载 macOS 原生版 (v0.6.20)</a>
+      <a class="btn btn-outline" href="https://github.com/nasadunadu/TypeZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-setup.exe">下载 Windows 原生版</a>
+    </div>
+
+    <div class="answer-capsule">
+      <div class="cap-label">核心结论（一句话选型）</div>
+      <p>如果你只在手机上偶尔语音发微信，讯飞足够；但如果你每天在电脑上写文档、回邮件、用 Cursor / Claude Code 写提示词，<strong>言说输入法（DictaZero，原 TypeZero）</strong>提供 <strong>MIT 开源零广告、121ms 豆包 Seed-ASR 2.0 极速识别、AI 自动去口癖与分场景排版、886MB SenseVoice 断网离线热备</strong>，一次安装永久免费。</p>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>桌面端核心体验 6 维实测对比</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>对比维度</th><th>讯飞语音输入法（桌面端）</th><th>言说输入法 DictaZero（v0.6.20）</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>广告与纯净度</strong></td><td class="muted">闭源商业软件，常带推荐/皮肤/会员入口</td><td class="win">MIT 全量开源 · 零广告 · 零弹窗 · 零遥测</td></tr>
+          <tr><td><strong>AI 去口癖与自动排版</strong></td><td class="muted">以逐字听写为主，保留大量「嗯/那个/就是说」</td><td class="win">DeepSeek / OpenAI / 本地 Ollama 语境润色，按微信/邮件/IDE 自动切风格</td></tr>
+          <tr><td><strong>中英混排与代码术语</strong></td><td class="muted">编程词、API 名称易误识别，缺中英自动空格</td><td class="win">&lt;0.5ms 音素模糊召回个人词库 + 被动自学习 + 自动中英盘古空格</td></tr>
+          <tr><td><strong>离线隐私兜底</strong></td><td class="muted">离线包能力受限，主力依赖云端</td><td class="win">内置 886MB SenseVoice FP32 全精度离线模型，断网自动 0 丢字热备</td></tr>
+          <tr><td><strong>系统底层架构</strong></td><td class="muted">需接管系统输入法候选框，易与 IDE 快捷键冲突</td><td class="win">纯原生 Swift/C++ (Mac) &amp; Rust/Win32 (Win)，140ms 防误触 + ~8ms 剪贴板无损上屏</td></tr>
+          <tr><td><strong>使用成本</strong></td><td>基础免费，高级 AI 增值需会员</td><td class="win">永久免费无月费 · BYOK 自配 API（月均 ¥1~3）或 100% 离线 0 费用</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>常见问题（FAQ）</h2>
+    <div class="faq-list">
+      <div class="faq-item">
+        <h3>我原来习惯用系统拼音输入法，装言说输入法会冲突吗？</h3>
+        <p>完全不冲突。言说输入法不是传统键盘皮肤，而是独立的系统级按住说话（Push-to-Talk）引擎：你继续保留自己喜欢的 macOS/Windows 拼音输入法，需要开口输入时按住快捷键（默认右 ⌘ 或自定义键）说话，松手瞬间通过 8ms 无损剪贴板直接落字。</p>
+      </div>
+      <div class="faq-item">
+        <h3>Windows 10/11 和 Apple Silicon Mac 都能用吗？</h3>
+        <p>都支持。macOS 端采用原生 Swift + C++（支持 M1/M2/M3/M4 并经 Apple Developer ID 公证），Windows 端采用原生 Rust + Tauri v2 + Win32 钩子，双端均可直接免费下载安装包使用。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="cta-banner">
+    <h2>把电脑端语音输入升级到 2026 AI 原生时代</h2>
+    <p>言说输入法（DictaZero）· 言出法随，开口即终稿 · MIT 永久开源</p>
+    <div class="cta-row" style="justify-content:center;">
+      <a class="btn btn-light" href="https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg">下载 macOS DMG</a>
+      <a class="btn btn-ghost" href="/best-ai-voice-input-windows/">查看 Windows 专题</a>
+      <a class="btn btn-ghost" href="/best-ai-voice-input-mac/">查看 2026 总横评</a>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap foot-bar">
+    <div>言说输入法 DictaZero (TypeZero) v0.6.20 · 言出法随 · MIT License</div>
+    <div class="foot-links">
+      <a href="/">官网首页</a>
+      <a href="/best-ai-voice-input-mac/">Mac 横评</a>
+      <a href="/best-ai-voice-input-windows/">Windows 版</a>
+      <a href="/vs-doubao-input/">对比豆包</a>
+      <a href="/vs-shandianshuo/">对比闪电说</a>
+      <a href="/offline-voice-input/">离线隐私</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
