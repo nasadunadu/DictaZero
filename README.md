@@ -4,8 +4,8 @@
 >
 > **Official Website**: [dictazero.mykkai.com/en/](https://dictazero.mykkai.com/en/) · **中文官网（言说输入法）**: [dictazero.mykkai.com/](https://dictazero.mykkai.com/) · **2026 Mac Dictation Benchmark**: [Compare vs Wispr Flow / Typeless / Superwhisper / VoiceInk](https://dictazero.mykkai.com/en/best-mac-voice-dictation/)
 
-[![macOS Release](https://img.shields.io/badge/macOS-v0.4.10%20%7C%20Apple%20Silicon-17161B?style=flat-square)](https://github.com/nasadunadu/TypeZero/releases/tag/v0.4.10)
-[![Windows Release](https://img.shields.io/badge/Windows-v0.5.0%20%7C%20Win10%2F11%20x64-0078D4?style=flat-square)](https://github.com/nasadunadu/TypeZero/releases/tag/v0.5.0-windows)
+[![macOS Release](https://img.shields.io/badge/macOS-v0.6.20%20%7C%20Apple%20Silicon-17161B?style=flat-square)](https://github.com/nasadunadu/TypeZero/releases/tag/v0.6.20)
+[![Windows Release](https://img.shields.io/badge/Windows-v0.5.7%20%7C%20Win10%2F11%20x64-0078D4?style=flat-square)](https://github.com/nasadunadu/TypeZero/releases/tag/v0.5.7)
 [![Notarized](https://img.shields.io/badge/Gatekeeper-Apple%20Notarized%20%C2%B7%20Developer%20ID-14804A?style=flat-square)](https://github.com/nasadunadu/TypeZero/releases/latest)
 [![ASR](https://img.shields.io/badge/ASR-Seed--ASR%202.0%20%2B%20SenseVoice%20FP32-14804A?style=flat-square)](#dual-engine-architecture)
 [![Privacy](https://img.shields.io/badge/Security-BYOK%20%C2%B7%20Keychain%20%2F%20CredMan-5A46E8?style=flat-square)](./SECURITY.md)
@@ -13,7 +13,7 @@
 
 **English** · [简体中文](./README.zh-CN.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md) · [Français](./README.fr.md)
 
-[**Download macOS DMG (v0.4.10)**](https://github.com/nasadunadu/TypeZero/releases/download/v0.4.10/TypeZero-v0.4.10-macOS-arm64.dmg) · [**Download Windows Setup .exe (v0.5.0)**](https://github.com/nasadunadu/TypeZero/releases/download/v0.5.0-windows/TypeZero-v0.5.0-Windows-x64-setup.exe) · [**Windows Portable .zip**](https://github.com/nasadunadu/TypeZero/releases/download/v0.5.0-windows/TypeZero-v0.5.0-Windows-x64-portable.zip) · [Architecture Log](./docs/STATUS_LOG.md)
+[**Download macOS DMG (v0.6.20)**](https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg) · [**Download Windows Setup .exe (v0.5.7)**](https://github.com/nasadunadu/TypeZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-setup.exe) · [**Windows Portable .zip**](https://github.com/nasadunadu/TypeZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-portable.zip) · [Architecture Log](./docs/STATUS_LOG.md)
 
 ![TypeZero Hero Showcase](./docs/images/hero-showcase-en.svg)
 
@@ -22,7 +22,7 @@
 ## Install in 10 Seconds
 
 ### Direct Download (Recommended)
-1. Download [**`TypeZero-v0.4.10-macOS-arm64.dmg`**](https://github.com/nasadunadu/TypeZero/releases/latest/download/TypeZero-v0.4.10-macOS-arm64.dmg) and drag **`TypeZero.app`** into **`Applications`**.
+1. Download [**`TypeZero-v0.6.20-macOS-arm64.dmg`**](https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg) and drag **`TypeZero.app`** into **`Applications`**.
 2. Open **TypeZero** — the built-in 3-step onboarding wizard guides you through Microphone & Accessibility permissions, API keys (stored solely in your macOS Keychain), and your preferred global hotkey.
 
 ### Homebrew Cask (macOS)
@@ -32,7 +32,7 @@ brew install --cask typezero
 ```
 
 ### Windows 10 / 11 (x64)
-1. Download [**`TypeZero-v0.5.0-Windows-x64-setup.exe`**](https://github.com/nasadunadu/TypeZero/releases/download/v0.5.0-windows/TypeZero-v0.5.0-Windows-x64-setup.exe) (per-user installer, no Admin UAC prompt) or the [**Portable `.zip`**](https://github.com/nasadunadu/TypeZero/releases/download/v0.5.0-windows/TypeZero-v0.5.0-Windows-x64-portable.zip).
+1. Download [**`TypeZero-v0.5.7-Windows-x64-setup.exe`**](https://github.com/nasadunadu/TypeZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-setup.exe) (per-user installer, no Admin UAC prompt) or the [**Portable `.zip`**](https://github.com/nasadunadu/TypeZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-portable.zip).
 2. If Windows SmartScreen appears on first launch (unsigned open-source build), click **More info → Run anyway**. Default trigger key is **`Right Alt`** (with Alt menu-bar focus suppression), credentials are encrypted in Windows Credential Manager, and it works across WeChat, Feishu, Word, Chrome, VS Code, and Windows Terminal. See [windows/README.md](./windows/README.md).
 
 ---

@@ -1,9 +1,11 @@
-# TypeZero — La meilleure saisie vocale IA gratuite et open-source (macOS & Windows)
+# DictaZero (ex-TypeZero) — La meilleure saisie vocale IA gratuite et open-source (macOS & Windows)
 
 > **Parlez. C'est prêt.** — Application native **macOS (Swift + C++) & Windows 10/11 (Rust + Win32 + Tauri v2)** de dictée vocale IA à latence ultra-faible et structuration de texte. Open-source MIT, BYOK sans abonnement, `121ms`, 100% confidentialité locale.
+>
+> **Site officiel**: [dictazero.mykkai.com/en/](https://dictazero.mykkai.com/en/)
 
-[![Release](https://img.shields.io/badge/release-v0.4.10-5A46E8?style=flat-square)](https://github.com/nasadunadu/TypeZero/releases/latest)
-[![Platform](https://img.shields.io/badge/macOS-14--27%20%7C%20Apple%20Silicon%20arm64-17161B?style=flat-square)](https://github.com/nasadunadu/TypeZero/releases/latest)
+[![Release](https://img.shields.io/badge/macOS-v0.6.20%20%7C%20Apple%20Silicon-17161B?style=flat-square)](https://github.com/nasadunadu/TypeZero/releases/tag/v0.6.20)
+[![Windows](https://img.shields.io/badge/Windows-v0.5.7%20%7C%20Win10%2F11%20x64-0078D4?style=flat-square)](https://github.com/nasadunadu/TypeZero/releases/tag/v0.5.7)
 [![Notarized](https://img.shields.io/badge/Gatekeeper-Apple%20Notarized%20%C2%B7%20Developer%20ID-14804A?style=flat-square)](https://github.com/nasadunadu/TypeZero/releases/latest)
 [![ASR](https://img.shields.io/badge/ASR-Seed--ASR%202.0%20%2B%20SenseVoice%20FP32-14804A?style=flat-square)](#architecture-double-moteur)
 [![Privacy](https://img.shields.io/badge/Security-BYOK%20%C2%B7%20macOS%20Keychain-5A46E8?style=flat-square)](./SECURITY.md)
@@ -11,7 +13,7 @@
 
 [English](./README.md) · [简体中文](./README.zh-CN.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md) · **Français**
 
-[**Télécharger l'installeur macOS (DMG v0.4.10)**](https://github.com/nasadunadu/TypeZero/releases/latest/download/TypeZero-v0.4.10-macOS-arm64.dmg) · [Journal d'architecture](./docs/STATUS_LOG.md)
+[**Télécharger l'installeur macOS (DMG v0.6.20)**](https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg) · [**Windows Setup (.exe v0.5.7)**](https://github.com/nasadunadu/TypeZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-setup.exe) · [Journal d'architecture](./docs/STATUS_LOG.md)
 
 ![TypeZero Hero Showcase](./docs/images/hero-showcase-en.svg)
 
@@ -20,7 +22,7 @@
 ## Installation en 10 secondes
 
 ### Téléchargement direct (Recommandé · Notarié par Apple)
-1. Téléchargez [**`TypeZero-v0.4.10-macOS-arm64.dmg`**](https://github.com/nasadunadu/TypeZero/releases/latest/download/TypeZero-v0.4.10-macOS-arm64.dmg) et glissez **`TypeZero.app`** dans **`Applications`**.
+1. Téléchargez [**`TypeZero-v0.6.20-macOS-arm64.dmg`**](https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg) et glissez **`TypeZero.app`** dans **`Applications`**.
 2. Lancez **TypeZero** : l'assistant intégré en 3 étapes vous guide pour activer le micro et l'accessibilité, enregistrer vos clés API (uniquement dans le Trousseau macOS) et choisir votre raccourci global.
 
 ### Homebrew Cask
