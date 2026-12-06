@@ -201,7 +201,7 @@ impl PolishEngine {
         }
         let client = self.client_for(&trimmed).clone();
         let key = api_key.trim().to_string();
-        tokio::spawn(async move {
+        tauri::async_runtime::spawn(async move {
             let url = format!("{trimmed}/models");
             let mut req = client.get(&url).timeout(Duration::from_secs(3));
             if !key.is_empty() {
