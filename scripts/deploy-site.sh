@@ -51,7 +51,7 @@ else
     echo "==> [Deploy-Site 2/3] No --dmg provided; skipping DMG upload."
 fi
 
-echo "==> [Deploy-Site 3/3] Probing live https://typezero.mykkai.com/ ..."
+echo "==> [Deploy-Site 3/3] Probing live https://dictazero.mykkai.com/ ..."
 if [ "$DRY_RUN" -eq 1 ]; then
     echo "  [dry-run] ./scripts/qa.sh --tier t0 --online-probe"
 else

@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-HOST="typezero.mykkai.com"
+HOST="dictazero.mykkai.com"
 KEY="typezero2026a9f3e7b1c4d8920f6b1a"
 KEY_LOC="https://${HOST}/${KEY}.txt"
 

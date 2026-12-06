@@ -2,50 +2,50 @@
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
   <channel>
     <title>言说输入法 DictaZero (TypeZero) — Official Updates &amp; Guides</title>
-    <link>https://typezero.mykkai.com/</link>
-    <atom:link href="https://typezero.mykkai.com/feed.xml" rel="self" type="application/rss+xml"/>
+    <link>https://dictazero.mykkai.com/</link>
+    <atom:link href="https://dictazero.mykkai.com/feed.xml" rel="self" type="application/rss+xml"/>
     <description>言说输入法（DictaZero / 原 TypeZero，寓意言出法随）免费开源 AI 语音输入法与桌面小黑猫官方更新、评测对比与使用指南。</description>
     <language>zh-Hans</language>
     <item>
       <title>言说输入法（DictaZero）vs 豆包输入法 / 千问输入法：2026 桌面端开源 AI 语音输入对比</title>
-      <link>https://typezero.mykkai.com/vs-doubao-input/</link>
-      <guid>https://typezero.mykkai.com/vs-doubao-input/</guid>
+      <link>https://dictazero.mykkai.com/vs-doubao-input/</link>
+      <guid>https://dictazero.mykkai.com/vs-doubao-input/</guid>
       <description>既能直连豆包 Seed-ASR 2.0 享受 121ms 极速，又保持 MIT 开源、不锁模型、断网可用与本地隐私。</description>
     </item>
     <item>
       <title>DictaZero (TypeZero) vs VoiceInk (2026): Free MIT Open-Source AI Voice Dictation</title>
-      <link>https://typezero.mykkai.com/en/vs-voiceink/</link>
-      <guid>https://typezero.mykkai.com/en/vs-voiceink/</guid>
+      <link>https://dictazero.mykkai.com/en/vs-voiceink/</link>
+      <guid>https://dictazero.mykkai.com/en/vs-voiceink/</guid>
       <description>Compare MIT-licensed DictaZero against VoiceInk on price, cross-platform macOS &amp; Windows support, and offline failover.</description>
     </item>
     <item>
       <title>2026 最强 AI 语音输入法深度横评：言法 TypeZero vs Typeless vs Wispr Flow vs 闪电说</title>
-      <link>https://typezero.mykkai.com/best-ai-voice-input-mac/</link>
-      <guid>https://typezero.mykkai.com/best-ai-voice-input-mac/</guid>
+      <link>https://dictazero.mykkai.com/best-ai-voice-input-mac/</link>
+      <guid>https://dictazero.mykkai.com/best-ai-voice-input-mac/</guid>
       <description>从响应延迟、去口水话排版、中英混排、离线隐私与年化成本全面对比 2026 年 5 款主流 macOS &amp; Windows AI 语音输入法。</description>
     </item>
     <item>
       <title>Best AI Voice Dictation Apps for Mac in 2026: Honest Latency, Privacy &amp; Cost Benchmark</title>
-      <link>https://typezero.mykkai.com/en/best-mac-voice-dictation/</link>
-      <guid>https://typezero.mykkai.com/en/best-mac-voice-dictation/</guid>
+      <link>https://dictazero.mykkai.com/en/best-mac-voice-dictation/</link>
+      <guid>https://dictazero.mykkai.com/en/best-mac-voice-dictation/</guid>
       <description>Comparing TypeZero (MIT open-source), Wispr Flow, Typeless, Superwhisper, and Apple Dictation on macOS.</description>
     </item>
     <item>
       <title>Vibe Coding 语音编程指南：在 Cursor / Claude Code 中用「言法 TypeZero」言出法随写代码</title>
-      <link>https://typezero.mykkai.com/coding-voice-input/</link>
-      <guid>https://typezero.mykkai.com/coding-voice-input/</guid>
+      <link>https://dictazero.mykkai.com/coding-voice-input/</link>
+      <guid>https://dictazero.mykkai.com/coding-voice-input/</guid>
       <description>口述 Prompt 比手敲快 4 倍，专为 Cursor、Claude Code 与 VS Code 打造的开源 AI 语音输入法。</description>
     </item>
     <item>
       <title>100% Offline AI Voice Dictation for macOS: SenseVoice FP32 + Ollama Local Privacy Guide</title>
-      <link>https://typezero.mykkai.com/en/offline-dictation-mac/</link>
-      <guid>https://typezero.mykkai.com/en/offline-dictation-mac/</guid>
+      <link>https://dictazero.mykkai.com/en/offline-dictation-mac/</link>
+      <guid>https://dictazero.mykkai.com/en/offline-dictation-mac/</guid>
       <description>Run AI voice dictation 100% offline on Apple Silicon Mac with embedded 886MB SenseVoice FP32 and local Ollama.</description>
     </item>
     <item>
       <title>免费桌面宠物小黑猫打字输入法：比 Bongo Cat 更强，说话与敲键盘双驱动</title>
-      <link>https://typezero.mykkai.com/desktop-pet-typing/</link>
-      <guid>https://typezero.mykkai.com/desktop-pet-typing/</guid>
+      <link>https://dictazero.mykkai.com/desktop-pet-typing/</link>
+      <guid>https://dictazero.mykkai.com/desktop-pet-typing/</guid>
       <description>四只桌面小猫陪你打字与语音成文，支持鼠标点击穿透与双猫顶额头吵架换班。</description>
     </item>
   </channel>

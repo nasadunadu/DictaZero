@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Automated SEO & GEO Quality Gate for https://typezero.mykkai.com/"""
+"""Automated SEO & GEO Quality Gate for https://dictazero.mykkai.com/"""
 import json
 import pathlib
 import re
@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SITE = ROOT / "site"
-BASE_URL = "https://typezero.mykkai.com"
+BASE_URL = "https://dictazero.mykkai.com"
 
 errors = []
 
