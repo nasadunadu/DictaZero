@@ -840,6 +840,12 @@ async function createApp(customDbPath, options = {}) {
     throw new Error("飞书提醒通道尚未配置（请配置飞书应用或 Webhook）");
   }
 
+  function buildFeishuAdminUrl() {
+    return ADMIN_TOKEN
+      ? `${PUBLIC_BASE_URL}/admin/#key=${encodeURIComponent(ADMIN_TOKEN)}`
+      : `${PUBLIC_BASE_URL}/admin/`;
+  }
+
   async function notifyFeishuVoucherExhausted(voucherRow) {
     const v = formatVoucherPublic(voucherRow);
     const cfg = resolveFeishuConfig();
@@ -849,7 +855,7 @@ async function createApp(customDbPath, options = {}) {
       `**备注/朋友**：${v.note || "未填写"}`,
       `**已用 / 总额度**：${v.usedMinutes} 分钟 / ${v.quotaMinutes} 分钟（共 ${v.sessionCount} 次听写）`,
       `**状态**：已自动停止该兑换码的豆包语音中转，客户端已同步提醒用户。`,
-      `[打开 TypeZero 管理后台一键续期](${PUBLIC_BASE_URL}/admin)`,
+      `[免密打开管理后台一键续期](${buildFeishuAdminUrl()})`,
     ].join("\n");
 
     if (typeof options.onFeishuNotify === "function") {
@@ -876,7 +882,7 @@ async function createApp(customDbPath, options = {}) {
       `**今日消耗**：¥${(b.todaySpentMicroCny / MICRO_PER_CNY).toFixed(3)} / ¥${(b.dailyBudgetMicroCny / MICRO_PER_CNY).toFixed(2)}`,
       `**累计总消耗**：¥${(b.totalSpentMicroCny / MICRO_PER_CNY).toFixed(3)} / ¥${(b.totalBudgetMicroCny / MICRO_PER_CNY).toFixed(2)}`,
       `**当前状态**：${is100 ? "已自动触发熔断保护，避免超支" : "仍在正常运行，请提前留意水位"}`,
-      `[打开 TypeZero 管理后台调整预算](${PUBLIC_BASE_URL}/admin)`,
+      `[免密打开管理后台调整预算](${buildFeishuAdminUrl()})`,
     ].join("\n");
 
     if (typeof options.onFeishuNotify === "function") {
@@ -1388,7 +1394,7 @@ async function createApp(customDbPath, options = {}) {
       `**使用场景**：${useCase}`,
       `**申请理由**：${reason}`,
       `**联系方式**：${row.contact || "未填写"}`,
-      `[打开管理后台一键发码](${PUBLIC_BASE_URL}/admin)`,
+      `[👉 点此免密直达管理后台一键发码](${buildFeishuAdminUrl()})`,
     ].join("\n");
 
     const feishuTitle = isExhaustedTopup
@@ -1829,7 +1835,7 @@ async function createApp(customDbPath, options = {}) {
         markdown: [
           "TypeZero 预算水位与兑换码到期提醒已成功接入飞书！",
           "当日预算/总预算达到 80%/100% 或兑换码用完时，系统会自动推送卡片通知。",
-          `[打开 TypeZero 管理后台](${PUBLIC_BASE_URL}/admin)`,
+          `[免密打开管理后台](${buildFeishuAdminUrl()})`,
         ].join("\n"),
       });
       res.json({ ok: true, channel: result.channel || "webhook", message: "测试消息已成功发送到飞书！" });
@@ -1887,6 +1893,69 @@ async function createApp(customDbPath, options = {}) {
     });
     if (!updated) return res.status(404).json({ error: "官方兑换码不存在" });
     res.json({ ok: true, vipCode: formatVipRedeemPublic(updated) });
+  });
+
+  app.post("/api/admin/vip-applications/:id/approve", requireAdmin, (req, res) => {
+    const appRow = db.findVipCodeApplicationById(req.params.id);
+    if (!appRow) {
+      return res.status(404).json({ error: "申请记录不存在" });
+    }
+    const amountCny = Number(req.body?.amountCny ?? 5);
+    if (!Number.isFinite(amountCny) || amountCny < 0.5 || amountCny > 10_000) {
+      return res.status(400).json({ error: "请输入有效高值上限（0.5 ~ 10000 元）" });
+    }
+    const autoRedeem = req.body?.autoRedeem !== false;
+    const note = String(
+      req.body?.note || `${appRow.occupation || "用户"}${appRow.contact ? "·" + appRow.contact : ""}`,
+    ).trim().slice(0, 80);
+
+    const [created] = db.createVipRedeemCodes({ count: 1, amountCny, note });
+    let autoRedeemed = false;
+    let creditedAccount = "";
+    let finalCodeRow = created;
+
+    if (autoRedeem) {
+      let targetUser = null;
+      if (appRow.user_email) {
+        targetUser = db.findUserByEmail(appRow.user_email);
+      }
+      if (!targetUser && appRow.contact && appRow.contact.includes("@")) {
+        targetUser = db.findUserByEmail(appRow.contact);
+      }
+      if (!targetUser && appRow.device_id) {
+        targetUser = db.findUserByDeviceId(appRow.device_id);
+      }
+      if (targetUser) {
+        const redeemedRes = db.redeemVipCode({ code: created.code, userId: targetUser.id });
+        if (redeemedRes.ok) {
+          autoRedeemed = true;
+          creditedAccount = CloudDB.isGuestEmail(targetUser.email) ? "本机免登录设备" : targetUser.email;
+          finalCodeRow = redeemedRes.codeRow;
+        }
+      }
+    }
+
+    const updatedApp = db.markVipCodeApplicationIssued(appRow.id, {
+      status: autoRedeemed ? "approved" : "issued",
+      issuedCode: created.code,
+    });
+
+    const formattedCode = formatVipRedeemPublic(finalCodeRow);
+    const shareText = autoRedeemed
+      ? `你的言说输入法（DictaZero）自研大模型已审核通过并直接为你激活到账（账号：${creditedAccount}，编号 ${created.code}）！打开软件点一下「刷新」或直接开口说话就能畅用，未用完自然延续不过期～`
+      : `这是你的言说输入法（DictaZero）自研大模型 VIP 兑换码：${created.code}（畅用不限次，未用完自然延续不过期，用完后可再次申请补充）。打开软件「语音/文字引擎 → 言说自研大模型」，粘贴兑换即可免配置直用！`;
+
+    res.json({
+      ok: true,
+      autoRedeemed,
+      creditedAccount,
+      vipCode: formattedCode,
+      application: updatedApp,
+      shareText,
+      message: autoRedeemed
+        ? `已审核通过并自动直充到账（${creditedAccount}），对方软件刷新即可用！`
+        : `已生成兑换码 ${created.code}，请复制发给用户兑换。`,
+    });
   });
 
   app.post("/api/admin/settings", requireAdmin, (req, res) => {

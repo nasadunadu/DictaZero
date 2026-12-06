@@ -1399,7 +1399,7 @@ public final class AppState: ObservableObject {
                 voucherExhaustedOrRevoked: isDoubaoVoucherExhaustedOrRevoked
             )
             guard !key.isEmpty else {
-                let err = "❌ 无法生效：请先填入您自己的豆包语音 API Key（或在下方填入朋友兑换码）"
+                let err = "❌ 无法生效：请先填入您自己的豆包语音 API Key"
                 asrActivationErrors[provider] = err
                 statusBanner = err
                 return false
@@ -1751,7 +1751,9 @@ public final class AppState: ObservableObject {
         let trimmed = doubaoVoucherInput.trimmingCharacters(in: .whitespacesAndNewlines)
         asrActivationErrors[.volcSeedASR] = nil
         if trimmed.isEmpty {
-            clearDoubaoVoucherCode()
+            let err = "请先输入兑换码"
+            asrActivationErrors[.volcSeedASR] = err
+            statusBanner = err
             return
         }
         guard CloudAuthClient.isVoucherCode(trimmed) else {

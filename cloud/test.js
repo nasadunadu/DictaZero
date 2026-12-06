@@ -224,8 +224,8 @@ async function run() {
     const adminHtml = await fetch(`${base}/admin`);
     assert.equal(adminHtml.status, 200);
     const htmlText = await adminHtml.text();
-    assert.ok(htmlText.includes("TypeZero Cloud"));
-    assert.ok(htmlText.includes("豆包语音兑换码"));
+    assert.ok(htmlText.includes("申请审核与发码台"));
+    assert.ok(htmlText.includes("需要我处理的申请"));
 
     // 10. Doubao ASR Voucher lifecycle: create (500 min) -> status check -> usage deduction -> exhaustion triggers Feishu once -> top-up resets
     const createVRes = await fetch(`${base}/api/admin/vouchers`, {
@@ -521,18 +521,30 @@ async function run() {
     });
     assert.equal(dupTopupRes.status, 429);
 
-    // (f) Author issues a fresh ¥5 code -> redeeming after exhaustion restores balance cleanly to ¥5 (100%)
-    const [vipCode4] = db.createVipRedeemCodes({ count: 1, amountCny: 5, note: "topup-charlie" }).map((c) => c.code);
-    const topupRedeemRes = await fetch(`${base}/api/vip/redeem`, {
+    // (f) Admin approves top-up application with autoRedeem=true -> generates code & credits user directly without manual copy-paste!
+    const approveRes = await fetch(`${base}/api/admin/vip-applications/${topupApplied.application.id}/approve`, {
       method: "POST",
-      headers: { Authorization: `Bearer ${bound.token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ code: vipCode4 }),
+      headers: {
+        "X-Admin-Token": process.env.ADMIN_TOKEN,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ amountCny: 5, autoRedeem: true }),
     });
-    assert.equal(topupRedeemRes.status, 200);
-    const topupRedeem = await topupRedeemRes.json();
-    assert.equal(topupRedeem.user.balanceCny, 5);
-    assert.equal(topupRedeem.user.trial.remainingPercent, 100);
-    assert.equal(topupRedeem.user.trial.daysRemaining, null);
+    assert.equal(approveRes.status, 200);
+    const approved = await approveRes.json();
+    assert.equal(approved.ok, true);
+    assert.equal(approved.autoRedeemed, true);
+    assert.equal(approved.creditedAccount, bindEmail);
+    assert.equal(approved.application.status, "approved");
+    assert.ok(approved.vipCode.code.startsWith("TZV-"));
+
+    // Verify user's balance was restored cleanly to ¥5 (100%) immediately
+    const meAfterApprove = await (await fetch(`${base}/api/me`, {
+      headers: { Authorization: `Bearer ${bound.token}` },
+    })).json();
+    assert.equal(meAfterApprove.user.balanceCny, 5);
+    assert.equal(meAfterApprove.user.trial.remainingPercent, 100);
+    assert.equal(meAfterApprove.user.trial.daysRemaining, null);
 
     console.log("✅ All 15 TypeZero Cloud backend test suites passed!");
   } finally {
