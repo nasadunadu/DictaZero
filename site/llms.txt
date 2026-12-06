@@ -13,9 +13,11 @@
 
 - [DictaZero English Homepage](https://dictazero.mykkai.com/en/): Overview, architecture, benchmarks, and downloads.
 - [Best AI Voice Dictation Apps for Mac (2026)](https://dictazero.mykkai.com/en/best-mac-voice-dictation/): Honest benchmark comparing DictaZero (TypeZero), Wispr Flow, Typeless, Superwhisper, and Apple Dictation.
+- [Best Free AI Voice Dictation for Windows 10/11 (2026)](https://dictazero.mykkai.com/en/best-windows-voice-dictation/): Native Rust + Win32 MIT open-source Windows dictation vs Wispr Flow, Win+H, and Dragon.
 - [DictaZero vs Wispr Flow](https://dictazero.mykkai.com/en/vs-wispr-flow/): Free MIT open-source BYOK & offline alternative to Wispr Flow ($12-$15/mo).
 - [DictaZero vs Typeless](https://dictazero.mykkai.com/en/vs-typeless/): Typeless-grade 5-pillar structuring with $0 subscription and offline failover.
 - [DictaZero vs Superwhisper](https://dictazero.mykkai.com/en/vs-superwhisper/): Open-source native Swift+C++ alternative to Superwhisper ($249 lifetime).
+- [DictaZero vs MacWhisper](https://dictazero.mykkai.com/en/vs-macwhisper/): Honest guide: MacWhisper for batch files vs MIT open-source DictaZero for 121ms live cursor dictation.
 - [DictaZero vs VoiceInk](https://dictazero.mykkai.com/en/vs-voiceink/): Free MIT open-source cross-platform alternative to VoiceInk.
 - [Voice Dictation for Vibe Coding](https://dictazero.mykkai.com/en/vibe-coding-voice/): Dictating structured prompts into Cursor, Claude Code, Windsurf, and VS Code.
 - [100% Offline AI Voice Dictation for macOS](https://dictazero.mykkai.com/en/offline-dictation-mac/): Embedded 886MB SenseVoice FP32 + local Ollama zero-cloud privacy guide.
@@ -24,6 +26,8 @@
 
 - [言说输入法（DictaZero）中文官网](https://dictazero.mykkai.com/): 言出法随，免费开源 AI 语音输入法与桌面小黑猫。
 - [2026 AI 语音输入法深度横评](https://dictazero.mykkai.com/best-ai-voice-input-mac/): 言说输入法 DictaZero vs Typeless vs Wispr Flow vs 闪电说 vs 系统听写。
+- [2026 Windows 免费开源 AI 语音输入法推荐](https://dictazero.mykkai.com/best-ai-voice-input-windows/): 原生 Rust + Win32 Windows 版对比 Win+H、Wispr Flow 与讯飞。
+- [言说输入法 vs 讯飞输入法](https://dictazero.mykkai.com/vs-xunfei-input/): 零广告 MIT 开源 + AI 去口癖排版 + 886MB SenseVoice 离线对比。
 - [言说输入法 vs Typeless](https://dictazero.mykkai.com/vs-typeless/): 免费开源平替深度对比。
 - [言说输入法 vs Wispr Flow](https://dictazero.mykkai.com/vs-wispr-flow/): 中文更强、121ms 直连、零月费开源替代。
 - [言说输入法 vs 闪电说](https://dictazero.mykkai.com/vs-shandianshuo/): MIT 开源 + BYOK 自由切换 vs 闭源商业软件。

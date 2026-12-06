@@ -7,6 +7,30 @@
     <description>言说输入法（DictaZero / 原 TypeZero，寓意言出法随）免费开源 AI 语音输入法与桌面小黑猫官方更新、评测对比与使用指南。</description>
     <language>zh-Hans</language>
     <item>
+      <title>言说输入法（DictaZero）vs 讯飞输入法：2026 零广告开源 AI 语音输入法深度对比</title>
+      <link>https://dictazero.mykkai.com/vs-xunfei-input/</link>
+      <guid>https://dictazero.mykkai.com/vs-xunfei-input/</guid>
+      <description>MIT 开源零广告、121ms 极速、AI 自动去口癖排版、886MB SenseVoice 本地离线，macOS 与 Windows 双端原生。</description>
+    </item>
+    <item>
+      <title>2026 Windows 免费开源 AI 语音输入法推荐：言说输入法（DictaZero）Rust 原生版评测</title>
+      <link>https://dictazero.mykkai.com/best-ai-voice-input-windows/</link>
+      <guid>https://dictazero.mykkai.com/best-ai-voice-input-windows/</guid>
+      <description>原生 Rust + Win32 打造的 Windows 10/11 免费开源 AI 语音输入法，告别 Win+H 漏标点与 $15/月 订阅费。</description>
+    </item>
+    <item>
+      <title>DictaZero (TypeZero) vs MacWhisper (2026): Free MIT Open-Source Real-Time Dictation</title>
+      <link>https://dictazero.mykkai.com/en/vs-macwhisper/</link>
+      <guid>https://dictazero.mykkai.com/en/vs-macwhisper/</guid>
+      <description>Honest comparison: MacWhisper for batch audio files vs MIT open-source DictaZero for 121ms live push-to-talk dictation and BYOK AI rewrite.</description>
+    </item>
+    <item>
+      <title>Best Free Open-Source AI Voice Dictation for Windows 10/11 (2026): DictaZero vs Wispr Flow &amp; Win+H</title>
+      <link>https://dictazero.mykkai.com/en/best-windows-voice-dictation/</link>
+      <guid>https://dictazero.mykkai.com/en/best-windows-voice-dictation/</guid>
+      <description>Native Rust + Win32 MIT open-source AI dictation for Windows 10/11 with $0/month BYOK polish and portable ZIP support.</description>
+    </item>
+    <item>
       <title>言说输入法（DictaZero）vs 豆包输入法 / 千问输入法：2026 桌面端开源 AI 语音输入对比</title>
       <link>https://dictazero.mykkai.com/vs-doubao-input/</link>
       <guid>https://dictazero.mykkai.com/vs-doubao-input/</guid>

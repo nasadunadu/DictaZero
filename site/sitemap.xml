@@ -171,6 +171,36 @@
     <priority>0.85</priority>
   </url>
   <url>
+    <loc>https://dictazero.mykkai.com/vs-xunfei-input/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.85</priority>
+  </url>
+  <url>
+    <loc>https://dictazero.mykkai.com/en/vs-macwhisper/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.85</priority>
+  </url>
+  <url>
+    <loc>https://dictazero.mykkai.com/best-ai-voice-input-windows/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/best-ai-voice-input-windows/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/best-windows-voice-dictation/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/best-windows-voice-dictation/"/>
+  </url>
+  <url>
+    <loc>https://dictazero.mykkai.com/en/best-windows-voice-dictation/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/best-ai-voice-input-windows/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/best-windows-voice-dictation/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/best-windows-voice-dictation/"/>
+  </url>
+  <url>
     <loc>https://dictazero.mykkai.com/guide/</loc>
     <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
