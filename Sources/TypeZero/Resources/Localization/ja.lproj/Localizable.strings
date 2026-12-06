@@ -42,7 +42,9 @@
 "sidebar.vip.daysLeft" = "残り %d 日";
 "sidebar.vip.active" = "有効";
 "sidebar.vip.tooltip" = "スーパー VIP（公式クラウド）· %@";
-"sidebar.badge.superVIP" = "スーパー VIP";
+"brand.name" = "言説入力";
+"brand.shortName" = "言説";
+"sidebar.badge.superVIP" = "言説独自AI";
 "sidebar.badge.offline" = "オフライン";
 "sidebar.badge.offline.tooltip" = "100% ローカル処理エンジン稼働中（永久無料）";
 "sidebar.badge.byok" = "独自 API";
@@ -60,8 +62,8 @@
 "update.checking" = "確認中…";
 "update.check" = "アップデート確認";
 "update.tooltip.install" = "クリックして最新バージョンをダウンロード・適用";
-"update.tooltip.check" = "TypeZero の新しいバージョンを確認";
-"update.banner.title" = "新しいバージョン TypeZero %@ が利用可能です";
+"update.tooltip.check" = "言説入力の新しいバージョンを確認";
+"update.banner.title" = "新しいバージョン 言説入力 %@ が利用可能です";
 "update.banner.subtitle" = "アプリ内で SHA-256 検証済みの安全アップデート（設定・辞書を保持）";
 "update.banner.action" = "今すぐ更新";
 
@@ -228,7 +230,7 @@
 "engines.vip.signedInManage" = "ログイン済み · 管理";
 "engines.vip.quotaEnded" = "無料枠終了";
 "engines.vip.signInFree" = "登録で 1 ヶ月無料";
-"engines.vip.cardTitle" = "TypeZero スーパー VIP";
+"engines.vip.cardTitle" = "言説 公式 AI";
 "engines.section.asrProviders" = "音声認識プロバイダー";
 "engines.section.llmProviders" = "文章整形プロバイダー";
 "engines.badge.official" = "公式";
@@ -254,7 +256,7 @@
 "menubar.stat.today" = "今日の入力";
 "menubar.stat.total" = "累計文字数";
 "menubar.updateAvailable" = "新バージョン %@ を適用";
-"menubar.openMainWindow" = "TypeZero を開く";
+"menubar.openMainWindow" = "言説入力を開く";
 "menubar.quick.history" = "入力履歴";
 "menubar.quick.historyCount" = "%d 件";
 "menubar.quick.dictionary" = "マイ辞書";
@@ -314,7 +316,7 @@
 /* Lexicon Quick Fix */
 "lexicon.quickFix.title" = "辞書へ補正語を追加";
 "lexicon.quickFix.termLabel" = "正しい表記";
-"lexicon.quickFix.termPlaceholder" = "例：TypeZero / Kubernetes / Anthropic";
+"lexicon.quickFix.termPlaceholder" = "例：言説入力 / Kubernetes / Anthropic";
 "lexicon.quickFix.aliasLabel" = "誤認識されやすい語（任意）";
 "lexicon.quickFix.aliasPlaceholder" = "例：タイプゼロ、クバネティス";
 "lexicon.quickFix.save" = "辞書に登録";
@@ -370,7 +372,7 @@
 "dict.field.aliasesPlaceholder" = "誤認識1, 誤認識2…";
 "dict.field.category" = "カテゴリ";
 "dict.add.termLabel" = "標準表記（人名・製品名・専門用語）";
-"dict.add.termPlaceholder" = "例：TypeZero / OpenAI / Gemini";
+"dict.add.termPlaceholder" = "例：言説入力 / OpenAI / Gemini";
 "dict.add.aliasLabel" = "誤認識されやすい語（任意・カンマ区切り）";
 "dict.add.aliasPlaceholder" = "例：タイプゼロ, ジェミニ";
 "dict.add.pinCore" = "★ 優先固定";
@@ -461,7 +463,7 @@
 /* Trial Exhausted Sheet */
 "trial.ended.expiredTitle" = "1 ヶ月間の無料クラウド体験が終了しました";
 "trial.ended.quotaTitle" = "無料クラウド体験枠を使い切りました";
-"trial.ended.subtitle" = "TypeZero 本体は永久無料です。マイ辞書とスタイル設定は 100% 保持されています";
+"trial.ended.subtitle" = "言説入力本体は永久無料です。マイ辞書とスタイル設定は 100% 保持されています";
 "trial.stat.chars" = "累計入力文字";
 "trial.stat.timeSaved" = "節約した時間";
 "trial.stat.sessions" = "累計整形回数";
@@ -526,7 +528,7 @@
 "settings.mic.test" = "マイクテスト";
 "settings.mic.bluetoothNotice" = "注意：Bluetooth イヤホンは録音中のみ一時的に通話モードへ切り替わり、終了後すぐにステレオ音質へ戻ります。";
 "settings.mic.testingHint" = "テスト中 · 話して音量を確認";
-"settings.account.sectionTitle" = "TypeZero アカウント";
+"settings.account.sectionTitle" = "言説アカウント";
 "settings.account.usageSummary" = "累計 %d 文字入力 · 約 %.1f 時間節約";
 "settings.account.expired" = "期限切れ";
 "settings.account.exhausted" = "残量なし";
@@ -594,7 +596,7 @@
 "onboarding.ready.permsNeeded" = "カーソル位置へ自動入力するため、マイクとアクセシビリティを許可してください";
 "onboarding.ready.accessibility" = "アクセシビリティ";
 "onboarding.ready.grantAll" = "権限を許可";
-"onboarding.ready.finish" = "TypeZero を使い始める";
+"onboarding.ready.finish" = "言説入力を使い始める";
 
 /* Audio Input Categories & Engines Sheets */
 "mic.cat.builtIn" = "内蔵マイク";
@@ -602,6 +604,27 @@
 "mic.cat.headset" = "ヘッドセットマイク";
 "mic.cat.other" = "その他の入力";
 "engines.vip.stripRemaining" = "残り %d%% · 残り %d 日";
+"engines.vip.stripRemainingPermanent" = "残り %d%% · 無期限";
+"engines.vip.permanentBadge" = "無期限";
+"engines.vip.guestAccountLabel" = "デバイスアカウント";
+"engines.vip.guestBannerRedeem" = "ログイン不要：コード入力ですぐ開始、またはメール認証";
+"engines.vip.bindEmailBtn" = "メール連携";
+"engines.vip.bindEmailHint" = "メール連携すると現在の残高が自動的に統合され、端末間で同期されます。";
+"engines.vip.quotaTitle" = "公式クラウド残高";
+"engines.vip.quotaRemainingLabel" = "利用可能な残高";
+"engines.vip.notActivatedHint" = "未有効 · 下のコード入力ですぐ開始できます";
+"engines.vip.redeemSectionTitle" = "引き換えコードチャージ";
+"engines.vip.redeemSectionBadge" = "ログイン不要 · 無期限";
+"engines.vip.redeemDesc" = "APIキー不要。コード入力ですぐ利用可能。使い切っても新しいコードで追加チャージできます。";
+"engines.vip.redeemPlaceholder" = "コードを入力（例: TZV-XXXX-XXXX）";
+"engines.vip.redeemAction" = "引き換える";
+"engines.vip.redeeming" = "引き換え中…";
+"engines.vip.recentRedemptions" = "最近の引き換え履歴";
+"engines.vip.rechargeTitle" = "オンラインチャージ";
+"engines.vip.rechargeComingSoon" = "近日公開";
+"engines.vip.rechargeDesc" = "オンラインチャージと任意金額チャージは近日公開予定です。現在は上の引き換えコードをご利用ください。";
+"engines.vip.rechargeCustomAmount" = "任意金額";
+"engines.vip.rechargeBtn" = "チャージ";
 "engines.vip.expired" = "体験期限終了";
 "engines.vip.exhausted" = "無料枠終了";
 "engines.vip.guestBanner" = "メール認証で 1 ヶ月間の無料公式クラウドを獲得";
@@ -616,8 +639,10 @@
 "engines.vip.remainingLabel" = "無料体験枠の残量";
 "engines.vip.asrQuota" = "音声 %.1f / %d 分";
 "engines.vip.llmQuota" = "整形 %d / %d 回";
+"engines.vip.monthlyAsrUsed" = "利用中 · %.1f 分使用";
+"engines.vip.monthlyLlmUsed" = "整形 %d 回";
 "engines.action.enableNow" = "今すぐ有効化";
-"engines.vip.justClaimed" = "TypeZero 公式クラウド 1 ヶ月分が有効化されました。";
+"engines.vip.justClaimed" = "言説独自AIが有効化されました。";
 "engines.vip.emailPlaceholder" = "メールアドレスを入力";
 "engines.vip.sending" = "送信中…";
 "engines.vip.codeSentTo" = "6 桁のコードを %@ に送信しました";

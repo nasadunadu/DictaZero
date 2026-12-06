@@ -58,7 +58,9 @@ enum TZWindowPlacement {
 
     @MainActor
     static func isMainDashboardWindow(_ window: NSWindow) -> Bool {
-        window.identifier?.rawValue == "main" || window.title == "TypeZero"
+        if window.identifier?.rawValue == "main" { return true }
+        let title = window.title
+        return title == "言说输入法" || title == "DictaZero" || title == "言説入力" || title == "TypeZero"
     }
 
     @MainActor
@@ -358,98 +360,45 @@ struct TZVisualEffectView: NSViewRepresentable {
     }
 }
 
-// MARK: - Razor-Sharp Precision Sapphire-Indigo Optical Jewel Brand Squircle Emblem
+// MARK: - Unified Studio Brand Squircle Emblem (All Languages: 言说输入法 / DictaZero / 言説入力)
 
 struct TZBrandEmblemView: View {
     var size: CGFloat = 40
+    var language: ResolvedAppLanguage? = nil
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let isDark = (scheme == .dark)
-        let corner = size * 0.245
+        let corner = size * 0.228
         let squircle = RoundedRectangle(cornerRadius: corner, style: .continuous)
 
-        ZStack {
-            // 1. Rich deep sapphire-indigo optical crystal body (high-contrast anchor on both Light & Dark sidebars)
-            squircle
-                .fill(
-                    LinearGradient(
-                        stops: [
-                            .init(color: Color(red: 0.33, green: 0.29, blue: 0.94), location: 0.0),
-                            .init(color: Color(red: 0.23, green: 0.19, blue: 0.84), location: 0.52),
-                            .init(color: Color(red: 0.11, green: 0.09, blue: 0.54), location: 1.0)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-
-            // 2. Subtle internal bottom-right cyan-sapphire optical crystal refraction (crisp, zero blur mud)
-            squircle
-                .fill(
-                    RadialGradient(
-                        colors: [
-                            Color(red: 0.22, green: 0.74, blue: 0.98).opacity(0.36),
-                            Color(red: 0.26, green: 0.56, blue: 1.00).opacity(0.10),
-                            Color.clear
-                        ],
-                        center: UnitPoint(x: 0.86, y: 0.88),
-                        startRadius: 0,
-                        endRadius: size * 0.72
-                    )
-                )
-
-            // 3. Clean upper curved optical-glass specular meniscus
-            squircle
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(0.28),
-                            Color.white.opacity(0.06),
-                            Color.clear
-                        ],
-                        startPoint: .top,
-                        endPoint: UnitPoint(x: 0.5, y: 0.52)
-                    )
-                )
-                .padding(1)
-
-            // 4. Precision-cut inner specular bevel rim (bright top-left catchlight -> deep shaded bottom-right chamfer)
-            squircle
-                .strokeBorder(
-                    LinearGradient(
-                        stops: [
-                            .init(color: Color.white.opacity(0.66), location: 0.0),
-                            .init(color: Color(red: 0.66, green: 0.74, blue: 1.00).opacity(0.24), location: 0.48),
-                            .init(color: Color(red: 0.07, green: 0.05, blue: 0.34).opacity(0.46), location: 1.0)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 1.0
-                )
-
-            // 5. Razor-sharp 3D woven Pure-White / Ice-Silver Möbius centerpiece (>11:1 contrast)
-            MobiusMarkView(size: size * 0.76, monochromeWhite: true)
-                .shadow(
-                    color: Color(red: 0.06, green: 0.04, blue: 0.30).opacity(0.42),
-                    radius: max(1.2, size * 0.04),
-                    x: 0,
-                    y: max(0.8, size * 0.028)
-                )
+        Group {
+            if let logoImage = TZAssetStore.image(named: "brand-logo") {
+                logoImage
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: size, height: size)
+            } else {
+                ZStack {
+                    squircle
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 0.36, green: 0.22, blue: 0.86),
+                                    Color(red: 0.16, green: 0.10, blue: 0.50)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                    MobiusMarkView(size: size * 0.72, monochromeWhite: true)
+                }
+                .frame(width: size, height: size)
+            }
         }
-        .frame(width: size, height: size)
-        // Tight outer edge anchor so the squircle silhouette is razor-sharp against light sidebars
-        .overlay(
-            squircle
-                .stroke(
-                    Color(red: 0.14, green: 0.11, blue: 0.52).opacity(isDark ? 0.52 : 0.24),
-                    lineWidth: 0.5
-                )
-        )
-        // Crisp physical contact shadow + subtle lift (no blurry neon fog!)
-        .shadow(color: Color.black.opacity(isDark ? 0.42 : 0.20), radius: 1.5, x: 0, y: 0.8)
-        .shadow(color: Color(red: 0.22, green: 0.18, blue: 0.74).opacity(isDark ? 0.34 : 0.22), radius: 5.5, x: 0, y: 3)
+        .shadow(color: Color.black.opacity(isDark ? 0.42 : 0.18), radius: 1.5, x: 0, y: 0.8)
+        .shadow(color: Color(red: 0.32, green: 0.18, blue: 0.78).opacity(isDark ? 0.36 : 0.22), radius: 5.5, x: 0, y: 3)
     }
 }
 
@@ -801,21 +750,27 @@ struct TZElevatedCardModifier: ViewModifier {
 }
 
 struct TZRecessedInputModifier: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
     var compact: Bool = false
 
     func body(content: Content) -> some View {
+        let isDark = (scheme == .dark)
         content
             .textFieldStyle(.plain)
             .font(.system(size: compact ? 12.5 : 13))
             .foregroundStyle(TZTheme.inkPrimary)
             .padding(.horizontal, compact ? 10 : 12)
             .padding(.vertical, compact ? 6.5 : 8)
-            .background(TZTheme.recessedWell)
+            .background(isDark ? Color.white.opacity(0.08) : Color.white)
             .clipShape(RoundedRectangle(cornerRadius: compact ? 8 : 9.5, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: compact ? 8 : 9.5, style: .continuous)
-                    .strokeBorder(TZTheme.cardBorder, lineWidth: 1)
+                    .strokeBorder(
+                        isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.14),
+                        lineWidth: 1
+                    )
             )
+            .shadow(color: Color.black.opacity(isDark ? 0.18 : 0.04), radius: 2, y: 1)
     }
 }
 

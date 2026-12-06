@@ -23,8 +23,18 @@ struct EnginesView: View {
     @State private var resendCooldown: Int = 0
     @State private var cooldownTimer: Timer? = nil
 
+    // Apply for Official VIP Redeem Code form state
+    @State private var applyUseCase: String = ""
+    @State private var applyOccupation: String = ""
+    @State private var applyReason: String = ""
+    @State private var applyContact: String = ""
+    @State private var isSubmittingApplication: Bool = false
+    @State private var applyFeedback: String = ""
+    @State private var applyFeedbackIsError: Bool = false
+
     private enum EngineConfigSheet: Identifiable {
         case officialVIP
+        case applyVipCode
         case volcASR
         case openAIASR
         case localASR
@@ -33,6 +43,7 @@ struct EnginesView: View {
         var id: String {
             switch self {
             case .officialVIP: return "officialVIP"
+            case .applyVipCode: return "applyVipCode"
             case .volcASR: return "volcASR"
             case .openAIASR: return "openAIASR"
             case .localASR: return "localASR"
@@ -118,7 +129,7 @@ struct EnginesView: View {
         VStack(alignment: .leading, spacing: 16) {
             headerSection
 
-            if Self.shouldShowRecommendationGuide(
+            if draftMode == .custom && Self.shouldShowRecommendationGuide(
                 hasPersonalASR: hasPersonalASRConfigured,
                 hasPersonalLLM: hasPersonalLLMConfigured,
                 dismissed: guideDismissed
@@ -127,8 +138,14 @@ struct EnginesView: View {
             }
 
             masterEngineSection
-            asrProvidersSection
-            llmProvidersSection
+
+            if draftMode == .official {
+                officialBenefitsBannerSection
+            } else {
+                asrProvidersSection
+                llmProvidersSection
+            }
+
             speechLocaleSection
         }
         .sheet(item: $activeSheet) { sheet in
@@ -173,6 +190,23 @@ struct EnginesView: View {
                 .foregroundStyle(TZTheme.inkPrimary)
 
             Spacer()
+
+            Button {
+                appState.showOnboardingSheet = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "book.pages")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text("新手引导")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .foregroundStyle(TZTheme.inkSecondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(TZTheme.recessedWell)
+                .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
 
             HStack(spacing: 5.5) {
                 Circle()
@@ -300,49 +334,47 @@ struct EnginesView: View {
                     .onChange(of: draftASR) { _, _ in applyEngineError = "" }
                     .onChange(of: draftLLM) { _, _ in applyEngineError = "" }
                 } else {
-                    officialSummaryStrip
+                    officialCompactPanel
                 }
 
-                TZHairline()
+                if hasPendingChanges || isApplyingEngineChange || !applyEngineError.isEmpty {
+                    TZHairline()
 
-                HStack(spacing: 10) {
-                    if isApplyingEngineChange {
-                        HStack(spacing: 6) {
-                            ProgressView()
-                                .controlSize(.small)
-                            Text(L10n.t("engines.apply.verifying"))
+                    HStack(spacing: 10) {
+                        if isApplyingEngineChange {
+                            HStack(spacing: 6) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text(L10n.t("engines.apply.verifying"))
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(TZTheme.inkSecondary)
+                            }
+                        } else if !applyEngineError.isEmpty {
+                            Text(applyEngineError)
                                 .font(.system(size: 11.5))
-                                .foregroundStyle(TZTheme.inkSecondary)
+                                .foregroundStyle(TZTheme.crimson)
+                                .lineLimit(2)
+                        } else if hasPendingChanges {
+                            Text(L10n.t("engines.apply.pending"))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(TZTheme.amber)
                         }
-                    } else if !applyEngineError.isEmpty {
-                        Text(applyEngineError)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(TZTheme.crimson)
-                            .lineLimit(2)
-                    } else if hasPendingChanges {
-                        Text(L10n.t("engines.apply.pending"))
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(TZTheme.amber)
-                    } else {
-                        Text(L10n.t("engines.apply.active"))
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(TZTheme.inkMuted)
-                    }
 
-                    Spacer()
+                        Spacer()
 
-                    if hasPendingChanges && !isApplyingEngineChange {
-                        Button(L10n.t("common.cancel")) {
-                            resetDraftsToActive()
+                        if hasPendingChanges && !isApplyingEngineChange {
+                            Button(L10n.t("common.cancel")) {
+                                resetDraftsToActive()
+                            }
+                            .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
                         }
-                        .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
-                    }
 
-                    Button(isApplyingEngineChange ? L10n.t("engines.apply.switching") : L10n.t("engines.apply.confirm")) {
-                        confirmEngineSelection()
+                        Button(isApplyingEngineChange ? L10n.t("engines.apply.switching") : L10n.t("engines.apply.confirm")) {
+                            confirmEngineSelection()
+                        }
+                        .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
+                        .disabled(!hasPendingChanges || isApplyingEngineChange)
                     }
-                    .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
-                    .disabled(!hasPendingChanges || isApplyingEngineChange)
                 }
             }
             .padding(14)
@@ -448,79 +480,309 @@ struct EnginesView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder
-    private var officialSummaryStrip: some View {
-        if let user = appState.cloudUser {
-            let trial = user.effectiveTrial
-            HStack(spacing: 12) {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(trial.isUsable ? (trial.isLow ? TZTheme.amber : TZTheme.emerald) : TZTheme.inkMuted)
-                        .frame(width: 6.5, height: 6.5)
-                    Text(user.email)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(TZTheme.inkPrimary)
-                        .lineLimit(1)
-                }
+    // MARK: - Block 1b: 官方自研极简面板（额度 + 兑换码 + 灰显充值，零重复）
 
-                if trial.isUsable {
-                    Text(L10n.f("engines.vip.stripRemaining", trial.remainingPercent, trial.daysRemaining ?? 0))
-                        .font(TZFont.mono(11, weight: .medium))
-                        .foregroundStyle(trial.isLow ? TZTheme.amber : TZTheme.inkSecondary)
+    private var officialCompactPanel: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            if let user = appState.cloudUser {
+                let trial = user.effectiveTrial
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(trial.isUsable ? (trial.isLow ? TZTheme.amber : TZTheme.emerald) : TZTheme.inkMuted)
+                            .frame(width: 6.5, height: 6.5)
+
+                        Text(user.displayAccountName)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(TZTheme.inkPrimary)
+                            .lineLimit(1)
+
+                        if trial.isUsable {
+                            let badgeText: String = {
+                                if let days = trial.daysRemaining, days > 0 {
+                                    return L10n.f("sidebar.vip.daysLeft", days)
+                                }
+                                return L10n.t("engines.vip.permanentBadge")
+                            }()
+                            Text(badgeText)
+                                .font(TZFont.mono(10, weight: .semibold))
+                                .foregroundStyle(TZTheme.emerald)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(TZTheme.emeraldSoft)
+                                .clipShape(Capsule())
+                        } else {
+                            Text(trial.isExpired ? L10n.t("engines.vip.expired") : L10n.t("engines.vip.exhausted"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(TZTheme.amber)
+                        }
+
+                        Spacer()
+
+                        Text("\(trial.remainingPercent)%")
+                            .font(TZFont.metric(15))
+                            .foregroundStyle(trial.isUsable ? (trial.isLow ? TZTheme.amber : TZTheme.emerald) : TZTheme.inkMuted)
+
+                        Button {
+                            Task { await appState.refreshCloudAccount() }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(TZTheme.inkSecondary)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(L10n.t("common.refresh"))
+
+                        Button(user.isGuestAccount ? L10n.t("engines.vip.bindEmailBtn") : L10n.t("common.details")) {
+                            activeSheet = .officialVIP
+                        }
+                        .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
+                    }
 
                     ProgressView(value: Double(trial.remainingPercent) / 100.0)
-                        .tint(trial.isLow ? TZTheme.amber : TZTheme.accent)
-                        .frame(maxWidth: 140)
-                } else {
-                    Text(trial.isExpired ? L10n.t("engines.vip.expired") : L10n.t("engines.vip.exhausted"))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(TZTheme.amber)
+                        .tint(trial.isUsable ? (trial.isLow ? TZTheme.amber : TZTheme.accent) : TZTheme.inkMuted)
+
+                    HStack(spacing: 14) {
+                        if trial.isMonthlyUnlimited {
+                            Label(
+                                L10n.f("engines.vip.monthlyAsrUsed", trial.asrUsedMinutes),
+                                systemImage: "mic.fill"
+                            )
+                            Label(
+                                L10n.f("engines.vip.monthlyLlmUsed", trial.llmUsedCount),
+                                systemImage: "sparkles"
+                            )
+                        } else {
+                            Label(
+                                L10n.f("engines.vip.asrQuota", trial.asrUsedMinutes, trial.asrQuotaMinutes),
+                                systemImage: "mic.fill"
+                            )
+                            Label(
+                                L10n.f("engines.vip.llmQuota", trial.llmUsedCount, trial.llmQuotaCount),
+                                systemImage: "sparkles"
+                            )
+                        }
+                        Spacer()
+                    }
+                    .font(TZFont.mono(10.5))
+                    .foregroundStyle(TZTheme.inkMuted)
+                }
+            } else {
+                HStack(spacing: 10) {
+                    Text(L10n.t("engines.vip.guestBannerRedeem"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(TZTheme.inkSecondary)
+                    Spacer()
+                    Button(L10n.t("common.signIn")) {
+                        activeSheet = .officialVIP
+                    }
+                    .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
+                }
+            }
+
+            TZHairline()
+
+            // Single-row Redeem + Grayed-out Online Recharge
+            HStack(spacing: 8) {
+                TextField(L10n.t("engines.vip.redeemPlaceholder"), text: $appState.vipRedeemCodeInput)
+                    .tzRecessedInput(compact: true)
+                    .font(TZFont.mono(12, weight: .medium))
+                    .onSubmit {
+                        Task {
+                            if await appState.redeemVipCode() {
+                                draftMode = .official
+                            }
+                        }
+                    }
+
+                Button(appState.isRedeemingVipCode ? L10n.t("engines.vip.redeeming") : L10n.t("engines.vip.redeemAction")) {
+                    Task {
+                        if await appState.redeemVipCode() {
+                            draftMode = .official
+                        }
+                    }
+                }
+                .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
+                .disabled(appState.isRedeemingVipCode)
+
+                Button("\(L10n.t("engines.vip.rechargeTitle"))（\(L10n.t("engines.vip.rechargeComingSoon"))）") {}
+                    .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
+                    .disabled(true)
+                    .opacity(0.48)
+            }
+
+            if !appState.vipRedeemFeedback.isEmpty {
+                TZInlineFeedbackBanner(message: appState.vipRedeemFeedback, isWarning: appState.vipRedeemIsError)
+            }
+
+            if let redemptions = appState.cloudUser?.redemptions, !redemptions.isEmpty {
+                HStack(spacing: 8) {
+                    Text(L10n.t("engines.vip.recentRedemptions"))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(TZTheme.inkMuted)
+                    ForEach(redemptions.prefix(3)) { rec in
+                        Text("\(rec.code)")
+                            .font(TZFont.mono(10, weight: .medium))
+                            .foregroundStyle(TZTheme.emerald)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(TZTheme.emeraldSoft.opacity(0.7))
+                            .clipShape(Capsule())
+                    }
+                    Spacer()
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 11)
+        .background(TZTheme.recessedWell.opacity(0.55))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    // MARK: - Block 1c: 自研大模型核心优势 & 免费 VIP 使用码申请入口
+
+    private var officialBenefitsBannerSection: some View {
+        let isDark = (scheme == .dark)
+        return TZGroupedSection(title: "为什么选择 \(L10n.t("brand.shortName"))自研大模型") {
+            Text("语音识别 + 智能成文双引擎专线")
+                .font(.system(size: 11))
+                .foregroundStyle(TZTheme.inkMuted)
+        } content: {
+            VStack(alignment: .leading, spacing: 13) {
+                LazyVGrid(columns: gridColumns, spacing: 10) {
+                    officialAdvantageTile(
+                        icon: "waveform.badge.checkmark",
+                        tint: TZTheme.accent,
+                        metric: "99.2%",
+                        title: "超高精度语音识别",
+                        desc: "中英混说、快语速与专业术语精准捕捉，大幅减少返工修改"
+                    )
+                    officialAdvantageTile(
+                        icon: "wand.and.stars",
+                        tint: Color(red: 0.08, green: 0.72, blue: 0.45),
+                        metric: "智能纠错",
+                        title: "语境级去口癖与纠偏",
+                        desc: "自动消除「嗯、啊、那个」等口语赘词，同音错字结合上下文实时修正"
+                    )
+                    officialAdvantageTile(
+                        icon: "bolt.fill",
+                        tint: Color(red: 0.94, green: 0.56, blue: 0.08),
+                        metric: "毫秒级",
+                        title: "流式专线极速上屏",
+                        desc: "端到端低延迟直连，松手即成稿，支持中英日双语直出"
+                    )
+                    officialAdvantageTile(
+                        icon: "lock.open.fill",
+                        tint: Color(red: 0.14, green: 0.56, blue: 0.96),
+                        metric: "0 配置",
+                        title: "免 API Key 畅用",
+                        desc: "无需注册海外账号与折腾密钥，份额未用完自然延续不过期、用完再申请补充"
+                    )
                 }
 
-                Spacer()
+                // High-Conversion Free VIP Code Application CTA Strip
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2.5) {
+                        Text("还没有使用码？免费向作者申请体验额度")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(TZTheme.inkPrimary)
+                        Text("填写使用场景与职业即可免费申请；份额未用完自然延续，用完后可再次向作者申请补充")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(TZTheme.inkSecondary)
+                    }
 
-                Button(L10n.t("common.details")) {
-                    activeSheet = .officialVIP
+                    Spacer(minLength: 8)
+
+                    Button {
+                        openApplyVipCodeSheet()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "gift.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("向作者申请免费 VIP 自研大模型使用码")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                    }
+                    .buttonStyle(TZAccentButtonStyle(compact: false, capsule: true))
                 }
-                .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(
+                    LinearGradient(
+                        colors: isDark
+                            ? [TZTheme.accent.opacity(0.20), Color(red: 0.08, green: 0.45, blue: 0.42).opacity(0.18)]
+                            : [TZTheme.accentSoft.opacity(0.70), Color(red: 0.91, green: 0.98, blue: 0.96)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(TZTheme.accent.opacity(0.28), lineWidth: 1)
+                )
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(TZTheme.recessedWell.opacity(0.60))
-            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-        } else {
-            HStack(spacing: 10) {
-                Text(L10n.t("engines.vip.guestBanner"))
-                    .font(.system(size: 12))
-                    .foregroundStyle(TZTheme.inkSecondary)
-                Spacer()
-                Button(L10n.t("common.signIn")) {
-                    activeSheet = .officialVIP
-                }
-                .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(TZTheme.recessedWell.opacity(0.60))
-            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .padding(14)
         }
     }
 
-    // MARK: - Block 2: 语音识别服务商 (2-Column Minimalist Cards)
+    private func officialAdvantageTile(
+        icon: String,
+        tint: Color,
+        metric: String,
+        title: String,
+        desc: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 7) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(tint.opacity(0.14))
+                        .frame(width: 24, height: 24)
+                    Image(systemName: icon)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(tint)
+                }
+
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(TZTheme.inkPrimary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                Text(metric)
+                    .font(TZFont.mono(10.5, weight: .bold))
+                    .foregroundStyle(tint)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2)
+                    .background(tint.opacity(0.12))
+                    .clipShape(Capsule())
+            }
+
+            Text(desc)
+                .font(.system(size: 11.5))
+                .foregroundStyle(TZTheme.inkSecondary)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(TZTheme.recessedWell.opacity(0.55))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(TZTheme.cardBorder, lineWidth: 0.8)
+        )
+    }
+
+    // MARK: - Block 2: 语音识别服务商 (2-Column Minimalist Cards — Custom Engine Only)
 
     private var asrProvidersSection: some View {
         let vipActive = appState.isOfficialCloudTrialActive
-        let vipReady = (appState.cloudUser?.effectiveTrial.isUsable == true)
-        let vipStatus: String = {
-            if vipActive, let rem = appState.cloudUser?.effectiveTrial.remainingPercent {
-                return L10n.f("engines.vip.activeRemaining", rem)
-            }
-            if let user = appState.cloudUser {
-                return user.effectiveTrial.isUsable ? L10n.t("engines.vip.signedInManage") : L10n.t("engines.vip.quotaEnded")
-            }
-            return L10n.t("engines.vip.signInFree")
-        }()
-
         let recommendedASR = ASRProviderOption.recommended(for: appState.resolvedAppLanguage)
 
         return VStack(alignment: .leading, spacing: 9) {
@@ -529,19 +791,6 @@ struct EnginesView: View {
                 .foregroundStyle(TZTheme.inkPrimary)
 
             LazyVGrid(columns: gridColumns, spacing: 10) {
-                providerCard(
-                    title: L10n.t("engines.vip.cardTitle"),
-                    badge: L10n.t("engines.badge.official"),
-                    badgeAccent: true,
-                    statusText: vipStatus,
-                    isReady: vipReady,
-                    isActive: vipActive,
-                    icon: "crown.fill",
-                    gradient: [Color(red: 0.44, green: 0.36, blue: 1.0), Color(red: 0.06, green: 0.72, blue: 0.64)]
-                ) {
-                    activeSheet = .officialVIP
-                }
-
                 ForEach(appState.orderedASRProviders) { provider in
                     asrProviderCard(provider, vipActive: vipActive, isRecommended: provider == recommendedASR)
                 }
@@ -809,6 +1058,8 @@ struct EnginesView: View {
             switch sheet {
             case .officialVIP:
                 officialVIPSheetContent
+            case .applyVipCode:
+                applyVipCodeSheetContent
             case .volcASR:
                 volcASRSheetContent
             case .openAIASR:
@@ -827,6 +1078,7 @@ struct EnginesView: View {
     private func sheetTitle(_ sheet: EngineConfigSheet) -> String {
         switch sheet {
         case .officialVIP: return L10n.t("engines.vip.cardTitle")
+        case .applyVipCode: return "向作者申请免费 VIP 自研大模型使用码"
         case .volcASR: return L10n.t("asr.volcSeedASR.cardTitle")
         case .openAIASR: return L10n.t("engines.sheet.openAIASRTitle")
         case .localASR: return L10n.t("engines.sheet.localASRTitle")
@@ -834,54 +1086,199 @@ struct EnginesView: View {
         }
     }
 
+    private func openApplyVipCodeSheet() {
+        applyFeedback = ""
+        applyFeedbackIsError = false
+        if applyOccupation.isEmpty {
+            applyOccupation = UserDefaults.standard.string(forKey: "tz_onboarding_work_role") ?? ""
+        }
+        if applyContact.isEmpty, let user = appState.cloudUser, !user.isGuestAccount {
+            applyContact = user.email
+        }
+        activeSheet = .applyVipCode
+    }
+
+    private var applyVipCodeSheetContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            let isExhausted = appState.cloudUser?.effectiveTrial.status == "exhausted"
+            Text(
+                isExhausted
+                    ? "检测到您当前份额已用完，本次将作为「补充份额申请」发送给作者审核，通过后会为你重新发放新兑换码。"
+                    : "份额未用完将自然延续（长期有效，无需重复申请）；当份额用完后再来申请补充分额。填写以下简单调研即可发送。"
+            )
+                .font(.system(size: 12))
+                .foregroundStyle(TZTheme.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("使用场景 *")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(TZTheme.inkPrimary)
+                TextField("如：写文档、微信沟通、写代码、会议纪要", text: $applyUseCase)
+                    .tzRecessedInput(compact: true)
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("您的职业 *")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(TZTheme.inkPrimary)
+                TextField("如：产品经理 / 开发者 / 创业者 / 运营 / 学生", text: $applyOccupation)
+                    .tzRecessedInput(compact: true)
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("申请理由 *")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(TZTheme.inkPrimary)
+                TextField("如：每天高频语音输入，希望免配置体验官方自研模型", text: $applyReason, axis: .vertical)
+                    .lineLimit(3...5)
+                    .tzRecessedInput(compact: true)
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("联系方式（用于接收兑换码）")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(TZTheme.inkPrimary)
+                TextField("邮箱或微信号（选填）", text: $applyContact)
+                    .tzRecessedInput(compact: true)
+            }
+
+            if !applyFeedback.isEmpty {
+                TZInlineFeedbackBanner(message: applyFeedback, isWarning: applyFeedbackIsError)
+            }
+
+            HStack {
+                Spacer()
+                Button(isSubmittingApplication ? "发送中…" : "发送申请") {
+                    isSubmittingApplication = true
+                    applyFeedback = ""
+                    Task {
+                        let res = await appState.submitVipCodeApplication(
+                            useCase: applyUseCase,
+                            occupation: applyOccupation,
+                            reason: applyReason,
+                            contact: applyContact
+                        )
+                        await MainActor.run {
+                            isSubmittingApplication = false
+                            applyFeedbackIsError = !res.ok
+                            applyFeedback = res.message
+                            if res.ok {
+                                applyUseCase = ""
+                                applyReason = ""
+                            }
+                        }
+                    }
+                }
+                .buttonStyle(TZAccentButtonStyle(compact: false, capsule: true))
+                .disabled(isSubmittingApplication)
+            }
+            .padding(.top, 4)
+        }
+        .padding(14)
+        .tzElevatedCard(cornerRadius: 12)
+    }
+
     @ViewBuilder
     private var officialVIPSheetContent: some View {
-        if let user = appState.cloudUser {
+        if let user = appState.cloudUser, !user.isGuestAccount {
             let trial = user.effectiveTrial
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2.5) {
-                        Text(user.email)
-                            .font(.system(size: 14, weight: .semibold))
+            let isDark = (scheme == .dark)
+            VStack(alignment: .leading, spacing: 13) {
+                // Shandianshuo-style warm highlight service banner
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.90, green: 0.56, blue: 0.08))
+                        Text("官方自研免配置服务")
+                            .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(TZTheme.inkPrimary)
-                        Text(trial.isUsable ? L10n.t("engines.vip.dualReady") : (trial.isExpired ? L10n.t("engines.vip.expired") : L10n.t("engines.vip.exhausted")))
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(TZTheme.inkSecondary)
+                        Spacer()
+                        if trial.isUsable {
+                            let badgeText: String = {
+                                if let days = trial.daysRemaining, days > 0 {
+                                    return L10n.f("sidebar.vip.daysLeft", days)
+                                }
+                                return L10n.t("engines.vip.permanentBadge")
+                            }()
+                            Text(badgeText)
+                                .font(TZFont.mono(10.5, weight: .semibold))
+                                .foregroundStyle(TZTheme.emerald)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2.5)
+                                .background(TZTheme.emeraldSoft)
+                                .clipShape(Capsule())
+                        }
                     }
-                    Spacer()
-                    if let days = trial.daysRemaining, trial.isUsable {
-                        Text(L10n.f("sidebar.vip.daysLeft", days))
-                            .font(TZFont.mono(11, weight: .semibold))
-                            .foregroundStyle(TZTheme.accent)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3.5)
-                            .background(TZTheme.accentSoft)
-                            .clipShape(Capsule())
-                    }
+                    Text(trial.isUsable ? "已激活（\(user.email)），份额未用完自然延续，无需配置 API 密钥，开箱即用。" : "当前份额已用完，可点击「向作者申请免费 VIP 自研大模型使用码」申请补充份额。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(TZTheme.inkSecondary)
+                }
+                .padding(13)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(isDark ? Color(red: 0.24, green: 0.19, blue: 0.08).opacity(0.45) : Color(red: 1.0, green: 0.985, blue: 0.91))
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(Color(red: 0.96, green: 0.78, blue: 0.28).opacity(isDark ? 0.35 : 0.65), lineWidth: 1)
+                )
+
+                // Built-in Official Models List (Matching Shandianshuo Modal)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("内置模型")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(TZTheme.inkSecondary)
+
+                    officialModelRow(
+                        icon: "waveform",
+                        title: "\(L10n.t("brand.shortName"))语音识别引擎",
+                        badge: "推荐",
+                        status: trial.isUsable ? "已就绪" : "需续充",
+                        ready: trial.isUsable
+                    )
+                    officialModelRow(
+                        icon: "sparkles",
+                        title: "\(L10n.t("brand.shortName"))智能成文引擎",
+                        badge: nil,
+                        status: trial.isUsable ? "已就绪" : "需续充",
+                        ready: trial.isUsable
+                    )
                 }
 
                 if trial.isUsable {
                     VStack(alignment: .leading, spacing: 7) {
                         HStack {
-                            Text(L10n.t("engines.vip.remainingLabel"))
+                            Text(L10n.t("engines.vip.quotaRemainingLabel"))
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(TZTheme.inkSecondary)
                             Spacer()
                             Text("\(trial.remainingPercent)%")
-                                .font(TZFont.metric(18))
+                                .font(TZFont.metric(17))
                                 .foregroundStyle(trial.isLow ? TZTheme.amber : TZTheme.emerald)
                         }
                         ProgressView(value: Double(trial.remainingPercent) / 100.0)
                             .tint(trial.isLow ? TZTheme.amber : TZTheme.accent)
                         HStack(spacing: 16) {
-                            Label(
-                                L10n.f("engines.vip.asrQuota", trial.asrUsedMinutes, trial.asrQuotaMinutes),
-                                systemImage: "mic.fill"
-                            )
-                            Label(
-                                L10n.f("engines.vip.llmQuota", trial.llmUsedCount, trial.llmQuotaCount),
-                                systemImage: "sparkles"
-                            )
+                            if trial.isMonthlyUnlimited {
+                                Label(
+                                    L10n.f("engines.vip.monthlyAsrUsed", trial.asrUsedMinutes),
+                                    systemImage: "mic.fill"
+                                )
+                                Label(
+                                    L10n.f("engines.vip.monthlyLlmUsed", trial.llmUsedCount),
+                                    systemImage: "sparkles"
+                                )
+                            } else {
+                                Label(
+                                    L10n.f("engines.vip.asrQuota", trial.asrUsedMinutes, trial.asrQuotaMinutes),
+                                    systemImage: "mic.fill"
+                                )
+                                Label(
+                                    L10n.f("engines.vip.llmQuota", trial.llmUsedCount, trial.llmQuotaCount),
+                                    systemImage: "sparkles"
+                                )
+                            }
                         }
                         .font(TZFont.mono(11))
                         .foregroundStyle(TZTheme.inkMuted)
@@ -917,9 +1314,15 @@ struct EnginesView: View {
             .tzElevatedCard(cornerRadius: 12)
         } else {
             VStack(alignment: .leading, spacing: 12) {
-                Text(L10n.t("engines.vip.guestBanner"))
+                Text(appState.cloudUser?.isGuestAccount == true ? L10n.t("engines.vip.bindEmailBtn") : L10n.t("engines.vip.guestBanner"))
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(TZTheme.inkPrimary)
+
+                if appState.cloudUser?.isGuestAccount == true {
+                    Text(L10n.t("engines.vip.bindEmailHint"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(TZTheme.inkSecondary)
+                }
 
                 if !appState.cloudCodeSent {
                     HStack(spacing: 8) {
@@ -978,6 +1381,44 @@ struct EnginesView: View {
             .padding(14)
             .tzElevatedCard(cornerRadius: 12)
         }
+    }
+
+    private func officialModelRow(icon: String, title: String, badge: String?, status: String, ready: Bool) -> some View {
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(TZTheme.accentSoft)
+                    .frame(width: 28, height: 28)
+                Image(systemName: icon)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(TZTheme.accent)
+            }
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(TZTheme.inkPrimary)
+            if let badge {
+                Text(badge)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.85, green: 0.45, blue: 0.08))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color(red: 1.0, green: 0.94, blue: 0.86))
+                    .clipShape(Capsule())
+            }
+            Spacer()
+            Text(status)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(ready ? TZTheme.emerald : TZTheme.inkMuted)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3.5)
+                .background(ready ? TZTheme.emeraldSoft : TZTheme.recessedWell)
+                .clipShape(Capsule())
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(TZTheme.recessedWell.opacity(0.45))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(TZTheme.cardBorder, lineWidth: 0.8))
     }
 
     private var volcASRSheetContent: some View {

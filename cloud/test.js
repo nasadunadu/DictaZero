@@ -329,7 +329,212 @@ async function run() {
     });
     assert.equal(badMultiImgRes.status, 400);
 
-    console.log("✅ All 13 TypeZero Cloud backend test suites passed!");
+    // 14. Official VIP Redeem Codes: guest zero-login redeem -> permanent quota -> stack 2nd code -> reject replay/revoke/legacy -> merge on email bind
+    const createVipRes = await fetch(`${base}/api/admin/vip-codes`, {
+      method: "POST",
+      headers: {
+        "X-Admin-Token": process.env.ADMIN_TOKEN,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ note: "好友测试", amountCny: 5, count: 3 }),
+    });
+    assert.equal(createVipRes.status, 200);
+    const createdVip = await createVipRes.json();
+    assert.equal(createdVip.vipCodes.length, 3);
+    const [vipCode1, vipCode2, vipCode3] = createdVip.vipCodes.map((c) => c.code);
+    assert.ok(vipCode1.startsWith("TZV-"));
+
+    // Revoke code 3
+    const revokeVipRes = await fetch(`${base}/api/admin/vip-codes/${encodeURIComponent(vipCode3)}/update`, {
+      method: "POST",
+      headers: {
+        "X-Admin-Token": process.env.ADMIN_TOKEN,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ status: "revoked" }),
+    });
+    assert.equal(revokeVipRes.status, 200);
+
+    // Guest redeems code 1 WITHOUT email login (¥5 ceiling, unlimited within cap, naturally carries over with no expiry)
+    const guestRedeem1Res = await fetch(`${base}/api/vip/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: vipCode1, deviceId: "guest-device-999", platform: "macos" }),
+    });
+    assert.equal(guestRedeem1Res.status, 200);
+    const gr1 = await guestRedeem1Res.json();
+    assert.equal(gr1.ok, true);
+    assert.ok(gr1.token);
+    assert.equal(gr1.user.isGuest, true);
+    assert.equal(gr1.user.balanceCny, 5);
+    assert.equal(gr1.user.trial.monthlyUnlimited, true);
+    assert.equal(gr1.user.trial.asrQuotaMinutes, 0);
+    assert.equal(gr1.user.trial.llmQuotaCount, 0);
+    assert.equal(gr1.user.trial.daysRemaining, null); // Unused quota naturally carries over
+    assert.equal(gr1.user.redemptions.length, 1);
+
+    // Same guest stacks code 2 -> balance ¥10, still no expiry
+    const guestRedeem2Res = await fetch(`${base}/api/vip/redeem`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${gr1.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ code: vipCode2, deviceId: "guest-device-999", platform: "macos" }),
+    });
+    assert.equal(guestRedeem2Res.status, 200);
+    const gr2 = await guestRedeem2Res.json();
+    assert.equal(gr2.user.balanceCny, 10);
+    assert.equal(gr2.user.trial.monthlyUnlimited, true);
+    assert.equal(gr2.user.trial.daysRemaining, null);
+    assert.equal(gr2.user.redemptions.length, 2);
+
+    // Replay code 1 -> 409
+    const replayRes = await fetch(`${base}/api/vip/redeem`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${gr1.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ code: vipCode1 }),
+    });
+    assert.equal(replayRes.status, 409);
+
+    // Revoked code 3 -> 403
+    const revokedRes = await fetch(`${base}/api/vip/redeem`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${gr1.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ code: vipCode3 }),
+    });
+    assert.equal(revokedRes.status, 403);
+
+    // Legacy Doubao TZ- voucher -> 400 with helpful message
+    const legacyRes = await fetch(`${base}/api/vip/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: vCode }),
+    });
+    assert.equal(legacyRes.status, 400);
+
+    // Guest later binds email -> balance & redemptions merge cleanly into email account, still naturally carrying over
+    const bindEmail = "charlie@gmail.com";
+    const bindOtp = "888999";
+    db.exec(
+      "INSERT INTO email_otps (email, code_hash, ip, expires_at, used, created_at) VALUES (?, ?, ?, ?, 0, ?)",
+      [bindEmail, hashOtp(bindEmail, bindOtp), "127.0.0.1", Date.now() + 600_000, Date.now()],
+    );
+    const bindRes = await fetch(`${base}/api/auth/email/verify`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${gr1.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ email: bindEmail, code: bindOtp, deviceId: "guest-device-999", platform: "macos" }),
+    });
+    assert.equal(bindRes.status, 200);
+    const bound = await bindRes.json();
+    assert.equal(bound.user.isGuest, false);
+    assert.equal(bound.user.email, bindEmail);
+    assert.ok(bound.user.balanceCny >= 10);
+    assert.equal(bound.user.trial.daysRemaining, null);
+    assert.equal(bound.user.redemptions.length, 2);
+
+    // 15. VIP Code Application rules:
+    // (a) Missing fields -> 400
+    const badApplyRes = await fetch(`${base}/api/vip/apply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ useCase: "", occupation: "产品经理", reason: "想试用" }),
+    });
+    assert.equal(badApplyRes.status, 400);
+
+    // (b) New user with no quota -> 200 first-time application + Feishu alert
+    const firstApplyRes = await fetch(`${base}/api/vip/apply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        useCase: "日常写文档、微信沟通和写代码",
+        occupation: "产品经理",
+        reason: "高频语音输入需求，想体验免配置官方引擎",
+        contact: "new-user@example.com",
+        deviceId: "brand-new-device-101",
+      }),
+    });
+    assert.equal(firstApplyRes.status, 200);
+    const firstApplied = await firstApplyRes.json();
+    assert.equal(firstApplied.ok, true);
+    assert.equal(firstApplied.application.occupation, "产品经理");
+    assert.ok(feishuEvents.some((e) => String(e.title || "").includes("兑换码申请")));
+
+    // (c) User who STILL has remaining quota -> 429 (naturally carries over; wait until exhausted)
+    const activeApplyRes = await fetch(`${base}/api/vip/apply`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${bound.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        useCase: "再领 5 块",
+        occupation: "产品经理",
+        reason: "还没用完但想再囤一个",
+        contact: "charlie@gmail.com",
+        deviceId: "guest-device-999",
+      }),
+    });
+    assert.equal(activeApplyRes.status, 429);
+    const activeApplied = await activeApplyRes.json();
+    assert.ok(String(activeApplied.error || "").includes("尚有剩余"));
+
+    // (d) Once user hits the ¥5 ceiling (balance_micro_cny = 0, even within 30 days) -> allow top-up re-application!
+    db.exec("UPDATE users SET balance_micro_cny = 0 WHERE id = ?", [bound.user.id]);
+    const topupApplyRes = await fetch(`${base}/api/vip/apply`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${bound.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        useCase: "高频语音输入",
+        occupation: "产品经理",
+        reason: "已经用完 5 元份额，申请作者再补充一个码",
+        contact: "charlie@gmail.com",
+        deviceId: "guest-device-999",
+      }),
+    });
+    assert.equal(topupApplyRes.status, 200);
+    const topupApplied = await topupApplyRes.json();
+    assert.equal(topupApplied.ok, true);
+    assert.equal(topupApplied.kind, "topup");
+    assert.ok(feishuEvents.some((e) => String(e.title || "").includes("申请补充分额")));
+
+    // (e) Duplicate top-up request immediately before author issues a new code -> 429 debounce
+    const dupTopupRes = await fetch(`${base}/api/vip/apply`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${bound.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        useCase: "高频语音输入",
+        occupation: "产品经理",
+        reason: "连点两次",
+        contact: "charlie@gmail.com",
+        deviceId: "guest-device-999",
+      }),
+    });
+    assert.equal(dupTopupRes.status, 429);
+
+    // (f) Author issues a fresh ¥5 code -> redeeming after exhaustion restores balance cleanly to ¥5 (100%)
+    const [vipCode4] = db.createVipRedeemCodes({ count: 1, amountCny: 5, note: "topup-charlie" }).map((c) => c.code);
+    const topupRedeemRes = await fetch(`${base}/api/vip/redeem`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${bound.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ code: vipCode4 }),
+    });
+    assert.equal(topupRedeemRes.status, 200);
+    const topupRedeem = await topupRedeemRes.json();
+    assert.equal(topupRedeem.user.balanceCny, 5);
+    assert.equal(topupRedeem.user.trial.remainingPercent, 100);
+    assert.equal(topupRedeem.user.trial.daysRemaining, null);
+
+    console.log("✅ All 15 TypeZero Cloud backend test suites passed!");
   } finally {
     server.close();
     db.flushSync();

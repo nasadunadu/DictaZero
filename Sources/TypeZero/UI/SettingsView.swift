@@ -691,7 +691,7 @@ struct SettingsView: View {
                                     Circle()
                                         .fill(trial.isUsable ? TZTheme.emerald : TZTheme.inkMuted)
                                         .frame(width: 7.5, height: 7.5)
-                                    Text(user.email)
+                                    Text(user.displayAccountName)
                                         .font(.system(size: 14.5, weight: .semibold))
                                         .foregroundStyle(TZTheme.inkPrimary)
                                 }
@@ -704,7 +704,7 @@ struct SettingsView: View {
                                 Text(trial.isUsable ? "\(trial.remainingPercent)%" : (trial.isExpired ? L10n.t("settings.account.expired") : L10n.t("settings.account.exhausted")))
                                     .font(TZFont.metric(24))
                                     .foregroundStyle(trial.isUsable ? (trial.isLow ? TZTheme.amber : TZTheme.emerald) : TZTheme.amber)
-                                Text(trial.daysRemaining.map { trial.isUsable ? L10n.f("settings.account.daysLeft", $0) : L10n.t("settings.account.trialEnded") } ?? L10n.t("menubar.engine.official"))
+                                Text(trial.daysRemaining.map { trial.isUsable ? ($0 > 0 ? L10n.f("settings.account.daysLeft", $0) : L10n.t("engines.vip.permanentBadge")) : L10n.t("settings.account.trialEnded") } ?? L10n.t("engines.vip.permanentBadge"))
                                     .font(.system(size: 11))
                                     .foregroundStyle(TZTheme.inkMuted)
                             }
@@ -768,10 +768,10 @@ struct SettingsView: View {
 
             TZGroupedSection(title: L10n.t("settings.about.sectionTitle")) {
                 HStack(spacing: 12) {
-                    TZBrandEmblemView(size: 36)
+                    TZBrandEmblemView(size: 36, language: appState.resolvedAppLanguage)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 7) {
-                            Text("TypeZero")
+                            Text(L10n.t("brand.name"))
                                 .font(TZFont.brand(15.5))
                                 .foregroundStyle(TZTheme.inkPrimary)
                             Text("v\(appState.currentAppVersion)")

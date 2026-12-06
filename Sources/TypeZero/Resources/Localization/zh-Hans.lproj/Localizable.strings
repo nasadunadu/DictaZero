@@ -42,7 +42,9 @@
 "sidebar.vip.daysLeft" = "剩余 %d 天";
 "sidebar.vip.active" = "生效中";
 "sidebar.vip.tooltip" = "超级 VIP（自研大模型）· %@";
-"sidebar.badge.superVIP" = "超级 VIP";
+"brand.name" = "言说输入法";
+"brand.shortName" = "言说";
+"sidebar.badge.superVIP" = "言说自研大模型";
 "sidebar.badge.offline" = "本机离线";
 "sidebar.badge.offline.tooltip" = "100% 本机离线引擎运行中（永久免费）";
 "sidebar.badge.byok" = "自有引擎";
@@ -60,8 +62,8 @@
 "update.checking" = "检查中…";
 "update.check" = "检查更新";
 "update.tooltip.install" = "点击立即下载并升级到最新版本";
-"update.tooltip.check" = "点击检查 TypeZero 新版本";
-"update.banner.title" = "发现新版本 TypeZero %@";
+"update.tooltip.check" = "点击检查言说输入法新版本";
+"update.banner.title" = "发现新版本 言说输入法 %@";
 "update.banner.subtitle" = "支持应用内校验 SHA-256 无损升级，保留全部配置与词库";
 "update.banner.action" = "一键升级";
 
@@ -228,7 +230,7 @@
 "engines.vip.signedInManage" = "已登录 · 点击管理";
 "engines.vip.quotaEnded" = "额度已结束";
 "engines.vip.signInFree" = "登录领 1 个月免费";
-"engines.vip.cardTitle" = "TypeZero 超级 VIP";
+"engines.vip.cardTitle" = "言说自研大模型";
 "engines.section.asrProviders" = "语音识别服务商";
 "engines.section.llmProviders" = "文字整理服务商";
 "engines.badge.official" = "自研";
@@ -254,7 +256,7 @@
 "menubar.stat.today" = "今日口述";
 "menubar.stat.total" = "累计成稿";
 "menubar.updateAvailable" = "发现新版本 %@ · 点击升级";
-"menubar.openMainWindow" = "打开 TypeZero 主界面";
+"menubar.openMainWindow" = "打开言说输入法主界面";
 "menubar.quick.history" = "口述历史";
 "menubar.quick.historyCount" = "%d 条";
 "menubar.quick.dictionary" = "个人词库";
@@ -308,7 +310,7 @@
 "home.quick.enginesCustom" = "自定义引擎与额度";
 "home.engine.verbatim" = "原声直出";
 "home.engine.smartPolish" = "智能整理";
-"home.engine.managed" = "自研大模型";
+"home.engine.managed" = "言说自研大模型";
 "home.engine.localFP32" = "本地 FP32";
 
 /* Lexicon Quick Fix */
@@ -370,7 +372,7 @@
 "dict.field.aliasesPlaceholder" = "误听词1，误听词2…";
 "dict.field.category" = "分类";
 "dict.add.termLabel" = "标准词（人名 / 产品 / 术语）";
-"dict.add.termPlaceholder" = "例如：DeepSeek / TypeZero";
+"dict.add.termPlaceholder" = "例如：DeepSeek / 言说输入法";
 "dict.add.aliasLabel" = "常见误听词（选填，逗号分隔）";
 "dict.add.aliasPlaceholder" = "例如：迪普西克，深度求索";
 "dict.add.pinCore" = "★ 核心常驻";
@@ -461,7 +463,7 @@
 /* Trial Exhausted Sheet */
 "trial.ended.expiredTitle" = "你的 1 个月免费畅享之旅已圆满完成";
 "trial.ended.quotaTitle" = "你的免费云端体验额度已全部用完";
-"trial.ended.subtitle" = "TypeZero 软件本体永久免费，你的词库与个人风格已 100% 完整保留";
+"trial.ended.subtitle" = "言说输入法软件本体永久免费，你的词库与个人风格已 100% 完整保留";
 "trial.stat.chars" = "累计开口成文";
 "trial.stat.timeSaved" = "为你省下打字";
 "trial.stat.sessions" = "累计智能成稿";
@@ -526,7 +528,7 @@
 "settings.mic.test" = "测音";
 "settings.mic.bluetoothNotice" = "提示：录音期间蓝牙耳机将短暂切为通话模式（约 1~5 秒），松手后立即恢复高音质立体声。";
 "settings.mic.testingHint" = "正在测音 · 说话查看音量";
-"settings.account.sectionTitle" = "TypeZero 账户";
+"settings.account.sectionTitle" = "言说账户";
 "settings.account.usageSummary" = "已累计开口成文 %d 字 · 省时约 %.1f 小时";
 "settings.account.expired" = "已到期";
 "settings.account.exhausted" = "已用完";
@@ -536,7 +538,7 @@
 "settings.account.apiGuide" = "API 开通教程 ↗";
 "settings.account.refresh" = "刷新状态";
 "settings.account.signOut" = "退出登录";
-"settings.account.guestTitle" = "登录账号，免费领取 1 个月 TypeZero 自研云端引擎";
+"settings.account.guestTitle" = "登录账号，体验言说自研大模型";
 "settings.account.guestSubtitle" = "赠送 30 天（300 分钟语音识别 + 1,500 次智能成文），零配置开箱即用";
 "settings.account.claimNow" = "立即去领取 →";
 "settings.voucher.sectionTitle" = "官方增容码 / 老友兑换码";
@@ -551,7 +553,7 @@
 "onboarding.welcome.badge" = "新用户专属礼遇 · 超级 VIP 1 个月";
 "onboarding.welcome.title" = "注册免费领超级 VIP";
 "onboarding.welcome.subtitle" = "在任意软件按一下说话，比打字快 4 倍，开口即终稿";
-"onboarding.benefit1.title" = "自研大模型";
+"onboarding.benefit1.title" = "言说自研大模型";
 "onboarding.benefit1.subtitle" = "中英混说与术语极准";
 "onboarding.benefit2.title" = "超快转换";
 "onboarding.benefit2.subtitle" = "毫秒级实时流式出字";
@@ -602,6 +604,27 @@
 "mic.cat.headset" = "耳机麦克风";
 "mic.cat.other" = "其他输入";
 "engines.vip.stripRemaining" = "剩余 %d%% · 剩 %d 天";
+"engines.vip.stripRemainingPermanent" = "剩余 %d%% · 按月畅用";
+"engines.vip.permanentBadge" = "长期有效";
+"engines.vip.guestAccountLabel" = "本机兑换账户";
+"engines.vip.guestBannerRedeem" = "免登录直用：输入官方兑换码即充即用，或邮箱验证领体验";
+"engines.vip.bindEmailBtn" = "绑定邮箱";
+"engines.vip.bindEmailHint" = "绑定邮箱后，当前本机兑换的永久额度将自动合并至该邮箱，支持跨设备同步。";
+"engines.vip.quotaTitle" = "官方自研额度";
+"engines.vip.quotaRemainingLabel" = "当前可用额度";
+"engines.vip.notActivatedHint" = "尚未激活额度 · 在下方输入兑换码即可免配置使用";
+"engines.vip.redeemSectionTitle" = "兑换码充值";
+"engines.vip.redeemSectionBadge" = "免登录 · 按月畅用";
+"engines.vip.redeemDesc" = "无需折腾 API Key，输入官方兑换码即可直接启用；额度用完后继续输入新兑换码即可累加充值。";
+"engines.vip.redeemPlaceholder" = "输入官方兑换码（如 TZV-XXXX-XXXX）";
+"engines.vip.redeemAction" = "立即兑换";
+"engines.vip.redeeming" = "兑换中…";
+"engines.vip.recentRedemptions" = "最近兑换记录";
+"engines.vip.rechargeTitle" = "在线充值";
+"engines.vip.rechargeComingSoon" = "即将开放";
+"engines.vip.rechargeDesc" = "支持自助选择档位或输入自定义金额充值，本期灰度暂未开放，请先使用上方兑换码。";
+"engines.vip.rechargeCustomAmount" = "自定义金额";
+"engines.vip.rechargeBtn" = "去充值";
 "engines.vip.expired" = "体验期已满";
 "engines.vip.exhausted" = "体验额度已用完";
 "engines.vip.guestBanner" = "邮箱验证免费领取 1 个月自研云端引擎";
@@ -616,8 +639,10 @@
 "engines.vip.remainingLabel" = "免费体验包剩余";
 "engines.vip.asrQuota" = "语音 %.1f / %d 分钟";
 "engines.vip.llmQuota" = "成文 %d / %d 次";
+"engines.vip.monthlyAsrUsed" = "畅用中 · 已说 %.1f 分钟";
+"engines.vip.monthlyLlmUsed" = "智能润色 %d 次";
 "engines.action.enableNow" = "立即启用";
-"engines.vip.justClaimed" = "1 个月 TypeZero 自研云端引擎已免费激活。";
+"engines.vip.justClaimed" = "言说自研大模型已免费激活。";
 "engines.vip.emailPlaceholder" = "输入常用邮箱";
 "engines.vip.sending" = "发送中…";
 "engines.vip.codeSentTo" = "6 位验证码已发送至 %@";

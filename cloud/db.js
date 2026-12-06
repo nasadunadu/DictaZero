@@ -102,10 +102,40 @@ class CloudDB {
         last_used_at TEXT
       );
 
+      CREATE TABLE IF NOT EXISTS vip_redeem_codes (
+        code TEXT PRIMARY KEY,
+        note TEXT NOT NULL DEFAULT '',
+        amount_micro_cny INTEGER NOT NULL DEFAULT 500000,
+        duration_days INTEGER NOT NULL DEFAULT 30,
+        asr_quota_sec REAL NOT NULL DEFAULT 0,
+        llm_quota_count INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'active',
+        redeemed_by_user_id TEXT,
+        redeemed_by_email TEXT,
+        redeemed_at TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS vip_code_applications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        device_id TEXT NOT NULL DEFAULT '',
+        user_email TEXT NOT NULL DEFAULT '',
+        contact TEXT NOT NULL DEFAULT '',
+        occupation TEXT NOT NULL DEFAULT '',
+        use_case TEXT NOT NULL DEFAULT '',
+        reason TEXT NOT NULL DEFAULT '',
+        kind TEXT NOT NULL DEFAULT 'monthly',
+        status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT NOT NULL
+      );
+
       CREATE INDEX IF NOT EXISTS idx_usage_day ON usage_logs(day_key);
       CREATE INDEX IF NOT EXISTS idx_usage_user ON usage_logs(user_id);
       CREATE INDEX IF NOT EXISTS idx_otp_email ON email_otps(email);
       CREATE INDEX IF NOT EXISTS idx_voucher_created ON voucher_codes(created_at);
+      CREATE INDEX IF NOT EXISTS idx_vip_redeem_created ON vip_redeem_codes(created_at);
+      CREATE INDEX IF NOT EXISTS idx_vip_redeem_user ON vip_redeem_codes(redeemed_by_user_id);
+      CREATE INDEX IF NOT EXISTS idx_vip_apply_created ON vip_code_applications(created_at);
       CREATE INDEX IF NOT EXISTS idx_ip_claims_ip ON ip_trial_claims(ip, created_at);
     `);
 
@@ -116,6 +146,8 @@ class CloudDB {
       "ALTER TABLE users ADD COLUMN trial_asr_quota_sec REAL NOT NULL DEFAULT 18000",
       "ALTER TABLE users ADD COLUMN trial_llm_quota_count INTEGER NOT NULL DEFAULT 1500",
       "ALTER TABLE users ADD COLUMN trial_expires_at TEXT",
+      "ALTER TABLE vip_redeem_codes ADD COLUMN duration_days INTEGER NOT NULL DEFAULT 30",
+      "ALTER TABLE vip_code_applications ADD COLUMN kind TEXT NOT NULL DEFAULT 'monthly'",
     ];
     for (const sql of migrations) {
       try {
@@ -624,6 +656,325 @@ class CloudDB {
     );
     this.flushSync();
     return { voucher: this.findVoucherByCode(row.code), justExhausted };
+  }
+
+  // ---------- Official VIP Redeem Codes (Permanent Quota Top-Up) ----------
+
+  static isGuestEmail(email) {
+    return typeof email === "string" && email.toLowerCase().endsWith("@device.typezero.local");
+  }
+
+  static generateVipRedeemCode() {
+    const pick = (n) => {
+      const bytes = crypto.randomBytes(n);
+      let s = "";
+      for (let i = 0; i < n; i++) {
+        s += VOUCHER_ALPHABET[bytes[i] % VOUCHER_ALPHABET.length];
+      }
+      return s;
+    };
+    return `TZV-${pick(4)}-${pick(4)}`;
+  }
+
+  findVipRedeemCode(code) {
+    const clean = CloudDB.normalizeVoucherCode(code);
+    if (!clean) return null;
+    return this.queryOne("SELECT * FROM vip_redeem_codes WHERE UPPER(code) = ?", [clean]);
+  }
+
+  listVipRedeemCodes(limit = 200) {
+    return this.queryAll("SELECT * FROM vip_redeem_codes ORDER BY created_at DESC LIMIT ?", [limit]);
+  }
+
+  listUserVipRedemptions(userId, limit = 20) {
+    if (!userId) return [];
+    return this.queryAll(
+      "SELECT * FROM vip_redeem_codes WHERE redeemed_by_user_id = ? ORDER BY redeemed_at DESC LIMIT ?",
+      [userId, limit],
+    );
+  }
+
+  createVipRedeemCodes({ count = 1, amountCny = 5, durationDays = 30, asrMinutes = 0, llmCount = 0, note = "" }) {
+    const n = Math.min(50, Math.max(1, Math.round(Number(count) || 1)));
+    const cny = Math.max(0.5, Number(amountCny) || 5);
+    const days = Math.min(3650, Math.max(1, Math.round(Number(durationDays) || 30)));
+    const amountMicro = Math.round(cny * MICRO_PER_CNY);
+    // Default 0 = monthly cost-capped unlimited mode (no rigid minute/count cap; protected by ¥5/mo ceiling)
+    const derivedAsrMin =
+      asrMinutes !== undefined && Number(asrMinutes) > 0
+        ? Math.round(Number(asrMinutes))
+        : 0;
+    const derivedLlm =
+      llmCount !== undefined && Number(llmCount) > 0
+        ? Math.round(Number(llmCount))
+        : 0;
+    const cleanNote = String(note || "").trim().slice(0, 80);
+    const now = new Date().toISOString();
+    const created = [];
+
+    for (let i = 0; i < n; i++) {
+      let code = CloudDB.generateVipRedeemCode();
+      while (this.findVipRedeemCode(code)) {
+        code = CloudDB.generateVipRedeemCode();
+      }
+      const itemNote = n > 1 && cleanNote ? `${cleanNote} #${i + 1}` : cleanNote;
+      this.exec(
+        `INSERT INTO vip_redeem_codes (code, note, amount_micro_cny, duration_days, asr_quota_sec, llm_quota_count, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'active', ?)`,
+        [code, itemNote, amountMicro, days, derivedAsrMin * 60, derivedLlm, now],
+      );
+      created.push(this.findVipRedeemCode(code));
+    }
+    this.flushSync();
+    return created;
+  }
+
+  updateVipRedeemCode(code, { note, status } = {}) {
+    const row = this.findVipRedeemCode(code);
+    if (!row) return null;
+
+    let nextNote = row.note || "";
+    if (note !== undefined) {
+      nextNote = String(note || "").trim().slice(0, 80);
+    }
+
+    let nextStatus = row.status || "active";
+    if (row.status !== "redeemed" && (status === "active" || status === "revoked")) {
+      nextStatus = status;
+    }
+
+    this.exec("UPDATE vip_redeem_codes SET note = ?, status = ? WHERE code = ?", [
+      nextNote,
+      nextStatus,
+      row.code,
+    ]);
+    this.flushSync();
+    return this.findVipRedeemCode(row.code);
+  }
+
+  findOrCreateGuestUser({ deviceId = "", platform = "" }) {
+    const cleanDevice = String(deviceId || "").trim().slice(0, 128);
+    const suffix = cleanDevice
+      ? crypto.createHash("sha256").update(`tz-guest-v1:${cleanDevice}`).digest("hex").slice(0, 12)
+      : crypto.randomBytes(6).toString("hex");
+    const guestEmail = `guest-${suffix}@device.typezero.local`;
+    const now = new Date().toISOString();
+
+    const existing = this.findUserByEmail(guestEmail);
+    if (existing) {
+      this.exec(
+        "UPDATE users SET last_seen_at = ?, platform = CASE WHEN ? != '' THEN ? ELSE platform END WHERE id = ?",
+        [now, platform, platform, existing.id],
+      );
+      this.flushSync();
+      return this.findUserById(existing.id);
+    }
+
+    const id = crypto.randomUUID();
+    this.exec(
+      `INSERT INTO users (
+         id, email, google_sub, platform, device_id,
+         balance_micro_cny, trial_initial_micro_cny,
+         trial_asr_quota_sec, trial_llm_quota_count, trial_expires_at,
+         trial_granted, created_at, last_seen_at
+       )
+       VALUES (?, ?, NULL, ?, ?, 0, 0, 0, 0, NULL, 0, ?, ?)`,
+      [id, guestEmail, platform, cleanDevice, now, now],
+    );
+    this.flushSync();
+    return this.findUserById(id);
+  }
+
+  redeemVipCode({ code, userId }) {
+    const row = this.findVipRedeemCode(code);
+    if (!row) {
+      return { ok: false, status: 404, error: "兑换码不存在，请核对是否粘贴完整" };
+    }
+    if (row.status === "revoked") {
+      return { ok: false, status: 403, error: "该兑换码已停用" };
+    }
+    if (row.status === "redeemed") {
+      return { ok: false, status: 409, error: "该兑换码已被兑换，无法重复使用" };
+    }
+
+    const user = this.findUserById(userId);
+    if (!user) {
+      return { ok: false, status: 404, error: "账号不存在" };
+    }
+    if (user.is_banned) {
+      return { ok: false, status: 403, error: "该账号已被暂停使用" };
+    }
+
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+    const addMicro = Math.max(0, Number(row.amount_micro_cny || 0));
+    const addAsrSec = Math.max(0, Number(row.asr_quota_sec || 0));
+    const addLlm = Math.max(0, Number(row.llm_quota_count || 0));
+
+    const prevBalance = Math.max(0, Number(user.balance_micro_cny || 0));
+    const nextBalance = prevBalance + addMicro;
+    // When topping up after exhaustion (prevBalance === 0), reset denominator to fresh cap so progress bar shows 100%
+    const nextInitial = prevBalance > 0
+      ? Math.max(Number(user.trial_initial_micro_cny || 0), prevBalance) + addMicro
+      : addMicro;
+    const prevAsr = Math.max(0, Number(user.trial_asr_quota_sec || 0));
+    const prevLlm = Math.max(0, Number(user.trial_llm_quota_count || 0));
+    const nextAsrQuotaSec = prevBalance > 0
+      ? (prevAsr === 0 || addAsrSec === 0 ? 0 : prevAsr + addAsrSec)
+      : addAsrSec;
+    const nextLlmQuotaCount = prevBalance > 0
+      ? (prevLlm === 0 || addLlm === 0 ? 0 : prevLlm + addLlm)
+      : addLlm;
+
+    this.exec(
+      `UPDATE vip_redeem_codes
+       SET status = 'redeemed', redeemed_by_user_id = ?, redeemed_by_email = ?, redeemed_at = ?
+       WHERE code = ? AND status = 'active'`,
+      [user.id, user.email, now, row.code],
+    );
+
+    // Unused quota naturally carries over forever (trial_expires_at = NULL) until the ¥5 ceiling is exhausted
+    this.exec(
+      `UPDATE users
+       SET balance_micro_cny = ?,
+           trial_initial_micro_cny = ?,
+           trial_asr_quota_sec = ?,
+           trial_llm_quota_count = ?,
+           trial_expires_at = NULL,
+           trial_granted = 1,
+           last_seen_at = ?
+       WHERE id = ?`,
+      [nextBalance, nextInitial, nextAsrQuotaSec, nextLlmQuotaCount, now, user.id],
+    );
+
+    this.flushSync();
+    return {
+      ok: true,
+      user: this.findUserById(user.id),
+      codeRow: this.findVipRedeemCode(row.code),
+    };
+  }
+
+  mergeGuestIntoUser({ guestUserId, targetUserId }) {
+    if (!guestUserId || !targetUserId || guestUserId === targetUserId) return null;
+    const guest = this.findUserById(guestUserId);
+    const target = this.findUserById(targetUserId);
+    if (!guest || !target || !CloudDB.isGuestEmail(guest.email)) return target;
+
+    const addBalance = Math.max(0, Number(guest.balance_micro_cny || 0));
+    const guestAsrRem = Math.max(0, Number(guest.trial_asr_quota_sec || 0) - Number(guest.asr_seconds_used || 0));
+    const guestLlmRem = Math.max(0, Number(guest.trial_llm_quota_count || 0) - Number(guest.llm_requests_used || 0));
+    const hasGuestRedemptions = this.listUserVipRedemptions(guest.id, 1).length > 0;
+
+    if (addBalance <= 0 && guestAsrRem <= 0 && guestLlmRem <= 0 && !hasGuestRedemptions) {
+      return target;
+    }
+
+    const nextBalance = Math.max(0, Number(target.balance_micro_cny || 0)) + addBalance;
+    const prevInitial = Math.max(
+      Number(target.trial_initial_micro_cny || 0),
+      Number(target.balance_micro_cny || 0) + Number(target.total_used_micro_cny || 0),
+    );
+    const nextInitial = prevInitial + addBalance;
+    const guestUnlimited = Number(guest.trial_asr_quota_sec || 0) === 0 && Number(guest.trial_llm_quota_count || 0) === 0;
+    const targetUnlimited = Number(target.trial_asr_quota_sec || 0) === 0 && Number(target.trial_llm_quota_count || 0) === 0;
+    const nextAsrQuotaSec = guestUnlimited || targetUnlimited ? 0 : Math.max(0, Number(target.trial_asr_quota_sec || 0)) + guestAsrRem;
+    const nextLlmQuotaCount = guestUnlimited || targetUnlimited ? 0 : Math.max(0, Number(target.trial_llm_quota_count || 0)) + guestLlmRem;
+    const nextExpiresAt = hasGuestRedemptions || addBalance > 0 ? null : target.trial_expires_at;
+
+    this.exec(
+      `UPDATE users
+       SET balance_micro_cny = ?,
+           trial_initial_micro_cny = ?,
+           trial_asr_quota_sec = ?,
+           trial_llm_quota_count = ?,
+           trial_expires_at = ?,
+           trial_granted = CASE WHEN ? > 0 THEN 1 ELSE trial_granted END
+       WHERE id = ?`,
+      [nextBalance, nextInitial, nextAsrQuotaSec, nextLlmQuotaCount, nextExpiresAt, nextBalance, target.id],
+    );
+    this.exec(
+      `UPDATE users
+       SET balance_micro_cny = 0, trial_asr_quota_sec = asr_seconds_used, trial_llm_quota_count = llm_requests_used
+       WHERE id = ?`,
+      [guest.id],
+    );
+    this.exec(
+      `UPDATE vip_redeem_codes
+       SET redeemed_by_user_id = ?, redeemed_by_email = ?
+       WHERE redeemed_by_user_id = ?`,
+      [target.id, target.email, guest.id],
+    );
+    this.flushSync();
+    return this.findUserById(target.id);
+  }
+
+  // ---------- VIP Code Applications (User Survey & Request) ----------
+
+  findUserByDeviceId(deviceId) {
+    const clean = String(deviceId || "").trim();
+    if (!clean) return null;
+    const suffix = crypto.createHash("sha256").update(`tz-guest-v1:${clean}`).digest("hex").slice(0, 12);
+    const guestEmail = `guest-${suffix}@device.typezero.local`;
+    return (
+      this.queryOne("SELECT * FROM users WHERE device_id = ? ORDER BY last_seen_at DESC LIMIT 1", [clean]) ||
+      this.findUserByEmail(guestEmail)
+    );
+  }
+
+  createVipCodeApplication({ deviceId = "", userEmail = "", contact = "", occupation = "", useCase = "", reason = "", kind = "monthly" }) {
+    const now = new Date().toISOString();
+    const cleanKind = kind === "topup" ? "topup" : "monthly";
+    this.exec(
+      `INSERT INTO vip_code_applications (device_id, user_email, contact, occupation, use_case, reason, kind, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+      [
+        String(deviceId || "").trim().slice(0, 128),
+        String(userEmail || "").trim().slice(0, 120),
+        String(contact || "").trim().slice(0, 120),
+        String(occupation || "").trim().slice(0, 80),
+        String(useCase || "").trim().slice(0, 200),
+        String(reason || "").trim().slice(0, 500),
+        cleanKind,
+        now,
+      ],
+    );
+    this.flushSync();
+    return this.queryOne("SELECT * FROM vip_code_applications ORDER BY id DESC LIMIT 1");
+  }
+
+  findRecentVipCodeApplication({ deviceId = "", userEmail = "", contact = "", withinDays = 30 } = {}) {
+    const cutoff = new Date(Date.now() - Math.max(1, Number(withinDays) || 30) * 86400_000).toISOString();
+    const cleanDevice = String(deviceId || "").trim();
+    const cleanEmail = String(userEmail || "").trim().toLowerCase();
+    const cleanContact = String(contact || "").trim().toLowerCase();
+
+    const clauses = [];
+    const params = [cutoff];
+    if (cleanDevice) {
+      clauses.push("device_id = ?");
+      params.push(cleanDevice);
+    }
+    if (cleanEmail) {
+      clauses.push("LOWER(user_email) = ?");
+      params.push(cleanEmail);
+    }
+    if (cleanContact) {
+      clauses.push("LOWER(contact) = ?");
+      params.push(cleanContact);
+    }
+    if (clauses.length === 0) return null;
+
+    return this.queryOne(
+      `SELECT * FROM vip_code_applications
+       WHERE created_at >= ? AND (${clauses.join(" OR ")})
+       ORDER BY created_at DESC LIMIT 1`,
+      params,
+    );
+  }
+
+  listVipCodeApplications(limit = 100) {
+    return this.queryAll("SELECT * FROM vip_code_applications ORDER BY id DESC LIMIT ?", [limit]);
   }
 }
 

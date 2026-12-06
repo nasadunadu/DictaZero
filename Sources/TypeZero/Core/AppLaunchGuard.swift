@@ -195,11 +195,12 @@ public enum AppLaunchGuard {
             alert.icon = icon
         }
 
+        let brandName = L10n.t("brand.name")
         switch mode {
         case .freshInstall:
-            alert.messageText = "将 TypeZero 移至“应用程序”并推出安装包？"
+            alert.messageText = "将\(brandName)移至“应用程序”并推出安装包？"
             alert.informativeText = """
-            您正在直接从安装包镜像运行 TypeZero，这会导致桌面上的安装包一直提示“正在使用”而无法推出，且无法自动更新。
+            您正在直接从安装包镜像运行\(brandName)，这会导致桌面上的安装包一直提示“正在使用”而无法推出，且无法自动更新。
 
             点击下方按钮将自动安装到“\(targetAppURL.deletingLastPathComponent().path)”、打开正式版，并自动推出桌面安装包。
             """
@@ -215,7 +216,7 @@ public enum AppLaunchGuard {
             )
 
         case .upgradeInstalled(let existingVer):
-            alert.messageText = "用安装包中的 TypeZero v\(currentVersion) 更新已安装版本？"
+            alert.messageText = "用安装包中的\(brandName) v\(currentVersion) 更新已安装版本？"
             alert.informativeText = """
             检测到安装包版本（v\(currentVersion)）新于“应用程序”中已安装版本（v\(existingVer)）。
 
@@ -233,9 +234,9 @@ public enum AppLaunchGuard {
             )
 
         case .alreadyInstalled(let existingVer):
-            alert.messageText = "“应用程序”中已安装 TypeZero v\(existingVer)"
+            alert.messageText = "“应用程序”中已安装\(brandName) v\(existingVer)"
             alert.informativeText = """
-            您当前从安装包镜像打开了 TypeZero，继续运行会锁定桌面上的安装包导致无法推出。
+            您当前从安装包镜像打开了\(brandName)，继续运行会锁定桌面上的安装包导致无法推出。
 
             建议直接切换打开“应用程序”中的正式版，并自动推出桌面安装包。
             """
