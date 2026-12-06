@@ -131,18 +131,18 @@ if [ "$TIER" = "t3" ]; then
 fi
 
 if [ "$ONLINE_PROBE" -eq 1 ]; then
-    echo "==> [T3-Online-Probe] Verifying live production endpoints on https://typezero.mykkai.com ..."
+    echo "==> [T3-Online-Probe] Verifying live production endpoints on https://dictazero.mykkai.com ..."
     # shellcheck source=/dev/null
     . "$ROOT_DIR/VERSION"
     for url in \
-        "https://typezero.mykkai.com/" \
-        "https://typezero.mykkai.com/en/" \
-        "https://typezero.mykkai.com/ja/" \
-        "https://typezero.mykkai.com/guide/"; do
+        "https://dictazero.mykkai.com/" \
+        "https://dictazero.mykkai.com/en/" \
+        "https://dictazero.mykkai.com/ja/" \
+        "https://dictazero.mykkai.com/guide/"; do
         code="$(curl -sIL -o /dev/null -w '%{http_code}' --max-time 10 "$url")"
         [ "$code" = "200" ] || { echo "  ✗ Live page $url returned HTTP $code" >&2; exit 1; }
     done
-    manifest_json="$(curl -fsSL --max-time 10 "https://typezero.mykkai.com/api/version?refresh=1")"
+    manifest_json="$(curl -fsSL --max-time 10 "https://dictazero.mykkai.com/api/version?refresh=1")"
     python3 - "$manifest_json" "$VERSION" <<'PY'
 import json, sys, urllib.request
 m = json.loads(sys.argv[1])

@@ -34,7 +34,7 @@ Allow: /
 User-agent: Bytespider
 Allow: /
 
-Sitemap: https://typezero.mykkai.com/sitemap.xml
+Sitemap: https://dictazero.mykkai.com/sitemap.xml
 # Machine-readable AI knowledge files:
-# https://typezero.mykkai.com/llms.txt
-# https://typezero.mykkai.com/llms-full.txt
+# https://dictazero.mykkai.com/llms.txt
+# https://dictazero.mykkai.com/llms-full.txt

@@ -3,125 +3,125 @@
         xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <!-- Core Trilingual Homepages -->
   <url>
-    <loc>https://typezero.mykkai.com/</loc>
+    <loc>https://dictazero.mykkai.com/</loc>
     <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://typezero.mykkai.com/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://typezero.mykkai.com/en/"/>
-    <xhtml:link rel="alternate" hreflang="ja" href="https://typezero.mykkai.com/ja/"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://typezero.mykkai.com/"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://dictazero.mykkai.com/ja/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/"/>
   </url>
   <url>
-    <loc>https://typezero.mykkai.com/en/</loc>
+    <loc>https://dictazero.mykkai.com/en/</loc>
     <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.95</priority>
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://typezero.mykkai.com/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://typezero.mykkai.com/en/"/>
-    <xhtml:link rel="alternate" hreflang="ja" href="https://typezero.mykkai.com/ja/"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://typezero.mykkai.com/"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://dictazero.mykkai.com/ja/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/"/>
   </url>
   <url>
-    <loc>https://typezero.mykkai.com/ja/</loc>
+    <loc>https://dictazero.mykkai.com/ja/</loc>
     <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://typezero.mykkai.com/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://typezero.mykkai.com/en/"/>
-    <xhtml:link rel="alternate" hreflang="ja" href="https://typezero.mykkai.com/ja/"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://typezero.mykkai.com/"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://dictazero.mykkai.com/ja/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/"/>
   </url>
 
   <!-- 2026 Category Benchmark Hub (Trilingual) -->
   <url>
-    <loc>https://typezero.mykkai.com/best-ai-voice-input-mac/</loc>
+    <loc>https://dictazero.mykkai.com/best-ai-voice-input-mac/</loc>
     <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.95</priority>
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://typezero.mykkai.com/best-ai-voice-input-mac/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://typezero.mykkai.com/en/best-mac-voice-dictation/"/>
-    <xhtml:link rel="alternate" hreflang="ja" href="https://typezero.mykkai.com/ja/best-mac-voice-input/"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://typezero.mykkai.com/en/best-mac-voice-dictation/"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/best-ai-voice-input-mac/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/best-mac-voice-dictation/"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://dictazero.mykkai.com/ja/best-mac-voice-input/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/best-mac-voice-dictation/"/>
   </url>
   <url>
-    <loc>https://typezero.mykkai.com/en/best-mac-voice-dictation/</loc>
+    <loc>https://dictazero.mykkai.com/en/best-mac-voice-dictation/</loc>
     <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.95</priority>
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://typezero.mykkai.com/best-ai-voice-input-mac/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://typezero.mykkai.com/en/best-mac-voice-dictation/"/>
-    <xhtml:link rel="alternate" hreflang="ja" href="https://typezero.mykkai.com/ja/best-mac-voice-input/"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://typezero.mykkai.com/en/best-mac-voice-dictation/"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/best-ai-voice-input-mac/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/best-mac-voice-dictation/"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://dictazero.mykkai.com/ja/best-mac-voice-input/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/best-mac-voice-dictation/"/>
   </url>
   <url>
-    <loc>https://typezero.mykkai.com/ja/best-mac-voice-input/</loc>
+    <loc>https://dictazero.mykkai.com/ja/best-mac-voice-input/</loc>
     <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.85</priority>
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://typezero.mykkai.com/best-ai-voice-input-mac/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://typezero.mykkai.com/en/best-mac-voice-dictation/"/>
-    <xhtml:link rel="alternate" hreflang="ja" href="https://typezero.mykkai.com/ja/best-mac-voice-input/"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://typezero.mykkai.com/en/best-mac-voice-dictation/"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/best-ai-voice-input-mac/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/best-mac-voice-dictation/"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://dictazero.mykkai.com/ja/best-mac-voice-input/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/best-mac-voice-dictation/"/>
   </url>
 
   <!-- Competitor Comparisons -->
   <url>
-    <loc>https://typezero.mykkai.com/vs-typeless/</loc>
+    <loc>https://dictazero.mykkai.com/vs-typeless/</loc>
     <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.9</priority>
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://typezero.mykkai.com/vs-typeless/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://typezero.mykkai.com/en/vs-typeless/"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://typezero.mykkai.com/en/vs-typeless/"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/vs-typeless/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/vs-typeless/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/vs-typeless/"/>
   </url>
   <url>
-    <loc>https://typezero.mykkai.com/en/vs-typeless/</loc>
+    <loc>https://dictazero.mykkai.com/en/vs-typeless/</loc>
     <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.9</priority>
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://typezero.mykkai.com/vs-typeless/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://typezero.mykkai.com/en/vs-typeless/"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://typezero.mykkai.com/en/vs-typeless/"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/vs-typeless/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/vs-typeless/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/vs-typeless/"/>
   </url>
   <url>
-    <loc>https://typezero.mykkai.com/vs-wispr-flow/</loc>
+    <loc>https://dictazero.mykkai.com/vs-wispr-flow/</loc>
     <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.9</priority>
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://typezero.mykkai.com/vs-wispr-flow/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://typezero.mykkai.com/en/vs-wispr-flow/"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://typezero.mykkai.com/en/vs-wispr-flow/"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/vs-wispr-flow/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/vs-wispr-flow/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/vs-wispr-flow/"/>
   </url>
   <url>
-    <loc>https://typezero.mykkai.com/en/vs-wispr-flow/</loc>
+    <loc>https://dictazero.mykkai.com/en/vs-wispr-flow/</loc>
     <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.9</priority>
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://typezero.mykkai.com/vs-wispr-flow/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://typezero.mykkai.com/en/vs-wispr-flow/"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://typezero.mykkai.com/en/vs-wispr-flow/"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/vs-wispr-flow/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/vs-wispr-flow/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/vs-wispr-flow/"/>
   </url>
   <url>
-    <loc>https://typezero.mykkai.com/vs-shandianshuo/</loc>
-    <lastmod>2026-12-06</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.9</priority>
-  </url>
-  <url>
-    <loc>https://typezero.mykkai.com/vs-doubao-input/</loc>
+    <loc>https://dictazero.mykkai.com/vs-shandianshuo/</loc>
     <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://typezero.mykkai.com/en/vs-superwhisper/</loc>
+    <loc>https://dictazero.mykkai.com/vs-doubao-input/</loc>
     <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://typezero.mykkai.com/en/vs-voiceink/</loc>
+    <loc>https://dictazero.mykkai.com/en/vs-superwhisper/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>https://dictazero.mykkai.com/en/vs-voiceink/</loc>
     <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.9</priority>
@@ -129,49 +129,49 @@
 
   <!-- High-Intent Use-Case & Tutorial Pages -->
   <url>
-    <loc>https://typezero.mykkai.com/coding-voice-input/</loc>
+    <loc>https://dictazero.mykkai.com/coding-voice-input/</loc>
     <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.9</priority>
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://typezero.mykkai.com/coding-voice-input/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://typezero.mykkai.com/en/vibe-coding-voice/"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://typezero.mykkai.com/en/vibe-coding-voice/"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/coding-voice-input/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/vibe-coding-voice/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/vibe-coding-voice/"/>
   </url>
   <url>
-    <loc>https://typezero.mykkai.com/en/vibe-coding-voice/</loc>
+    <loc>https://dictazero.mykkai.com/en/vibe-coding-voice/</loc>
     <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.9</priority>
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://typezero.mykkai.com/coding-voice-input/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://typezero.mykkai.com/en/vibe-coding-voice/"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://typezero.mykkai.com/en/vibe-coding-voice/"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/coding-voice-input/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/vibe-coding-voice/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/vibe-coding-voice/"/>
   </url>
   <url>
-    <loc>https://typezero.mykkai.com/offline-voice-input/</loc>
+    <loc>https://dictazero.mykkai.com/offline-voice-input/</loc>
     <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.85</priority>
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://typezero.mykkai.com/offline-voice-input/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://typezero.mykkai.com/en/offline-dictation-mac/"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://typezero.mykkai.com/en/offline-dictation-mac/"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/offline-voice-input/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/offline-dictation-mac/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/offline-dictation-mac/"/>
   </url>
   <url>
-    <loc>https://typezero.mykkai.com/en/offline-dictation-mac/</loc>
+    <loc>https://dictazero.mykkai.com/en/offline-dictation-mac/</loc>
     <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.85</priority>
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://typezero.mykkai.com/offline-voice-input/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://typezero.mykkai.com/en/offline-dictation-mac/"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://typezero.mykkai.com/en/offline-dictation-mac/"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/offline-voice-input/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/offline-dictation-mac/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/offline-dictation-mac/"/>
   </url>
   <url>
-    <loc>https://typezero.mykkai.com/desktop-pet-typing/</loc>
+    <loc>https://dictazero.mykkai.com/desktop-pet-typing/</loc>
     <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
-    <loc>https://typezero.mykkai.com/guide/</loc>
+    <loc>https://dictazero.mykkai.com/guide/</loc>
     <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.85</priority>
