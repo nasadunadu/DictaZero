@@ -7,9 +7,16 @@ public enum DictationCoreContract {
     /// CoreAudio AUHAL hardware buffer slice (~10.6ms @ 48kHz instead of macOS default 42–85ms).
     public static let auhalDesiredBufferFrames: UInt32 = 512
 
-    /// Zero-impact warm Built-In microphone keep-alive (`Output IO = 0`, never touches speakers or Bluetooth A2DP)
-    /// so repeat dictations within 4s start in <2ms while the macOS orange mic dot turns off promptly.
+    /// Zero-impact warm Built-In microphone keep-alive (`Output IO = 0`, never touches speakers or Bluetooth A2DP):
+    /// - Short standby (`4s`) when instant warm standby is disabled (turns macOS orange mic dot off promptly).
+    /// - Instant warm standby (`180s` = 3 min rolling timer reset after each dictation; auto-releases on sleep/screen-lock/Bluetooth)
+    ///   bypasses Apple Silicon Built-In mic hardware DSP's ~250ms cold-start blackout so syllable #1 is NEVER clipped.
     public static let hotStandbyKeepAliveSeconds: TimeInterval = 4.0
+    public static let instantWarmStandbyKeepAliveSeconds: TimeInterval = 180.0
+
+    public static func effectiveStandbyKeepAliveSeconds(instantWarmStandbyEnabled: Bool) -> TimeInterval {
+        instantWarmStandbyEnabled ? instantWarmStandbyKeepAliveSeconds : hotStandbyKeepAliveSeconds
+    }
 
     /// Hot-standby rolling pre-roll ring buffer, maximum injected pre-roll, and cold-start leading silence cushion.
     public static let preRollRingSeconds: Double = 0.28

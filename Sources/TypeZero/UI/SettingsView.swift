@@ -225,6 +225,8 @@ struct SettingsView: View {
                 TZHairline(leadingInset: 54)
                 settingsSwitchRow(icon: "waveform.and.mic", tint: TZTheme.cyan, title: L10n.t("settings.switch.whisperAGC.title"), subtitle: L10n.t("settings.switch.whisperAGC.subtitle"), isOn: $appState.llmConfig.enableWhisperAGC)
                 TZHairline(leadingInset: 54)
+                settingsSwitchRow(icon: "bolt.horizontal.circle.fill", tint: TZTheme.emerald, title: L10n.t("settings.switch.instantMic.title"), subtitle: L10n.t("settings.switch.instantMic.subtitle"), isOn: $appState.llmConfig.enableInstantMicWarmStandby)
+                TZHairline(leadingInset: 54)
                 settingsSwitchRow(icon: "textformat.abc", tint: TZTheme.accent, title: L10n.t("settings.switch.pangu.title"), subtitle: L10n.t("settings.switch.pangu.subtitle"), isOn: $appState.llmConfig.enablePanguSpacing)
                 TZHairline(leadingInset: 54)
                 settingsSwitchRow(icon: "brain.head.profile", tint: TZTheme.amber, title: L10n.t("settings.switch.autoLearn.title"), subtitle: L10n.t("settings.switch.autoLearn.subtitle"), isOn: $appState.llmConfig.enableAutoLearn)

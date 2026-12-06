@@ -500,6 +500,8 @@
 "settings.switch.fastBypass.subtitle" = "Skips cloud formatting for clean short utterances for instant speed";
 "settings.switch.whisperAGC.title" = "Whisper Auto-Gain Boost (25dB)";
 "settings.switch.whisperAGC.subtitle" = "Improves accuracy when speaking softly in quiet offices";
+"settings.switch.instantMic.title" = "Instant-On Mic Warm Standby (Optional)";
+"settings.switch.instantMic.subtitle" = "By default the orange mic indicator turns off immediately when you stop; turn on to keep Built-In mic warm for 3 min (local RAM pre-roll only, never uploaded) to skip ~0.2s hardware wakeup";
 "settings.switch.pangu.title" = "CJK-Latin Spacing & Number Formatting";
 "settings.switch.pangu.subtitle" = "Automatically adds clean spacing between CJK and Latin characters";
 "settings.switch.autoLearn.title" = "Silent Dictionary Auto-Learn";

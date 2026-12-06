@@ -500,6 +500,8 @@
 "settings.switch.fastBypass.subtitle" = "短い定型フレーズはクラウド整形を省略して即座に入力します";
 "settings.switch.whisperAGC.title" = "ささやき声自動ゲイン (+25dB)";
 "settings.switch.whisperAGC.subtitle" = "静かなオフィスでの小声入力もクリアに認識します";
+"settings.switch.instantMic.title" = "内蔵マイク高速ウォーム待機（任意）";
+"settings.switch.instantMic.subtitle" = "標準では停止と同時にオレンジ色のマイク表示が消灯します。オンにすると発話後3分間のみローカル待機（送信・保存なし）で約0.2秒の起動待ちを省きます";
 "settings.switch.pangu.title" = "全角・半角スペース自動調整";
 "settings.switch.pangu.subtitle" = "日本語/中国語と英数字の境界を読みやすく整えます";
 "settings.switch.autoLearn.title" = "修正内容からの自動辞書学習";

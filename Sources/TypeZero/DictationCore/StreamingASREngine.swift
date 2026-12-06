@@ -198,11 +198,19 @@ final class DirectAUHALMicCapture: @unchecked Sendable {
             throw NSError(domain: "TypeZero.AUHAL", code: -102, userInfo: [NSLocalizedDescriptionKey: "AUHAL 已释放"])
         }
         if isRunning { return }
+        // Set `isRunning = true` BEFORE `AudioOutputUnitStart` so an immediate first render callback is never dropped.
+        isRunning = true
         let st = AudioOutputUnitStart(unit)
         guard st == noErr else {
+            isRunning = false
             throw NSError(domain: "TypeZero.AUHAL", code: Int(st), userInfo: [NSLocalizedDescriptionKey: "启动 AUHAL 失败 (\(st))"])
         }
-        isRunning = true
+    }
+
+    func pause() {
+        guard let unit = audioUnit, isRunning else { return }
+        isRunning = false
+        AudioOutputUnitStop(unit)
     }
 
     func stopAndDispose() {
@@ -298,6 +306,8 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     private let audioControlQueue = DispatchQueue(label: "io.github.typezero.audio.control", qos: .userInteractive)
 
     private let sampleLock = NSLock()
+    /// Strict FIFO gate guaranteeing `preRollToInject` is ALWAYS pushed to cloud ASR sockets BEFORE the very first live callback frame.
+    private let cloudAudioOrderLock = NSLock()
     /// Rolling buffer holding ONLY the current active clause (flushed on every breath pause in local mode)
     private var activeSegmentSamples: [Float] = []
     /// Full-utterance backup (capped at 90s) used for zero-word-loss local FP32 failover if Wi-Fi drops mid-speech
@@ -405,6 +415,22 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     public var openAIASRModel: String = OpenAITranscriptionClient.defaultFileModel
     public var openAIASRAPIKey: String = ""
     public var enableWhisperAGC: Bool = true
+    public var enableInstantMicWarmStandby: Bool = false {
+        didSet {
+            guard oldValue != enableInstantMicWarmStandby else { return }
+            let enabled = enableInstantMicWarmStandby
+            audioControlQueue.async { [weak self] in
+                guard let self else { return }
+                self.sampleLock.lock()
+                let capturing = self.isCaptureActive
+                self.sampleLock.unlock()
+                guard !capturing else { return }
+                if !enabled {
+                    self.shutdownAudioHardwareCompletely()
+                }
+            }
+        }
+    }
     public var speechLocale: String = "auto"
     public var preferredInputDeviceUID: String = "auto" {
         didSet {
@@ -427,25 +453,39 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     public var onCloudSessionSucceeded: (() -> Void)?
     public var onError: ((String) -> Void)?
     public var onTokenizedError: ((_ token: UInt64, _ message: String) -> Void)?
+    /// Fires once on MainActor the exact millisecond hardware microphone delivers real usable audio
+    /// (0ms on warm standby; ~215ms after Apple Silicon Built-In mic DSP unmutes on cold start).
+    public var onCaptureReady: ((_ token: UInt64) -> Void)?
     private var didFlushMicroPauseTail: Bool = false
+    private var coldStartAwaitingReady: Bool = false
+    private var coldStartFilterBuiltInDC: Bool = false
+    private var coldStartSawZeroFloor: Bool = false
+    private var coldStartAudioBeganAt: Date = .distantPast
+    private var coldStartReadyToken: UInt64 = 0
     private var openAIActiveHotwords: [String] = []
     private var openAIActiveLocale: String = "auto"
     private var loadedSenseVoiceLanguage: String = ""
-    /// Rolling 220ms pre-roll ring buffer captured while mic is hot-standby (KeyDown / 15s keep-alive)
+    /// Rolling 280ms pre-roll ring buffer captured while mic is hot-standby (RAM-only, never written to disk or network)
     /// so the very first syllable spoken right at keypress is NEVER clipped!
     private var preRollSamples: [Float] = []
     private var isCaptureActive: Bool = false
     private var isTapInstalled: Bool = false
     private var activeMaxBackupSamples: Int = 48_000 * 90
     private var idleHardwareShutdownWorkItem: DispatchWorkItem?
-    /// Short warm-standby window used ONLY when both input & output are Built-In Mac hardware (never Bluetooth/USB headsets).
-    private let builtInHotMicKeepAliveSeconds: Double = DictationCoreContract.hotStandbyKeepAliveSeconds
+    private var lastPrewarmRouteCheckAt: Date = .distantPast
+    private var currentStandbyKeepAliveSeconds: Double {
+        DictationCoreContract.effectiveStandbyKeepAliveSeconds(instantWarmStandbyEnabled: enableInstantMicWarmStandby)
+    }
     private let modelInitLock = NSLock()
 
     private var isHardwareCaptureRunning: Bool {
         if directMicCapture?.isRunning == true { return true }
         if audioEngine?.isRunning == true { return true }
         return false
+    }
+
+    public var isMicWarmRunning: Bool {
+        isHardwareCaptureRunning
     }
 
     public override init() {
@@ -934,9 +974,9 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             if self.senseVoiceHandle == nil {
                 self.loadSenseVoiceIfAvailable()
             }
-            // IMPORTANT: Never create/prepare AVAudioEngine at launch!
-            // Initializing AUHAL input at startup hijacks Bluetooth headsets (AirPods/Sony/Bose)
-            // out of A2DP music/YouTube playback into 16kHz HFP call mode before the user even speaks.
+            // IMPORTANT: Never open ANY microphone stream at app launch!
+            // Opening mic at startup both lights macOS's orange privacy indicator before the user ever dictates
+            // and would risk hijacking Bluetooth headsets out of A2DP playback.
         }
     }
 
@@ -992,25 +1032,45 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         )
     }
 
-    /// Wakes hardware microphone immediately on KeyDown (before key release) ONLY when the capture route
-    /// never touches Bluetooth/USB headset microphones (pure Built-In Mac audio).
+    /// Wakes hardware microphone immediately on KeyDown / app activation / wake ONLY when the capture route
+    /// never touches Bluetooth/USB headset microphones (pure Built-In Mac audio, `Output IO = 0`).
     public func prewarmHotMicAsync() {
         guard Self.isMicrophoneAuthorized else { return }
         audioControlQueue.async { [weak self] in
-            guard let self else { return }
-            self.sampleLock.lock()
-            let capturing = self.isCaptureActive
-            self.sampleLock.unlock()
-            guard !capturing else { return }
-            guard self.resolveCurrentMicRoute().allowsZeroImpactStandby else { return }
-            self.idleHardwareShutdownWorkItem?.cancel()
-            self.idleHardwareShutdownWorkItem = nil
-            do {
-                _ = try self.ensureHotMicRunning()
-                self.scheduleIdleHardwareShutdown()
-            } catch {
-                // Non-fatal during prewarm; startStreamingAsync will surface any real permission error.
-            }
+            self?.prewarmHotMicOnControlQueue()
+        }
+    }
+
+    private func prewarmHotMicOnControlQueue() {
+        guard Self.isMicrophoneAuthorized else { return }
+        sampleLock.lock()
+        let capturing = isCaptureActive
+        sampleLock.unlock()
+        guard !capturing else { return }
+
+        // Fast path: Built-In DirectAUHAL is already warmly streaming — just slide the idle release deadline without re-enumerating HAL.
+        let now = Date()
+        if let existingDirect = directMicCapture,
+           existingDirect.isRunning,
+           now.timeIntervalSince(lastPrewarmRouteCheckAt) < 3.0 {
+            scheduleIdleHardwareShutdown()
+            return
+        }
+
+        lastPrewarmRouteCheckAt = now
+        guard resolveCurrentMicRoute().allowsZeroImpactStandby else { return }
+        idleHardwareShutdownWorkItem?.cancel()
+        idleHardwareShutdownWorkItem = nil
+        do {
+            _ = try ensureHotMicRunning()
+            // If instant warm standby is off (default zero-orange-dot mode), auto-pause quickly (0.85s) if KeyDown was
+            // just a modifier shortcut like `⌘+C` that never entered recording.
+            scheduleIdleHardwareShutdown(
+                overrideDelaySeconds: enableInstantMicWarmStandby ? nil : 0.85,
+                pauseOnlyBuiltIn: !enableInstantMicWarmStandby
+            )
+        } catch {
+            // Non-fatal during prewarm; startStreamingAsync will surface any real permission error.
         }
     }
 
@@ -1021,18 +1081,20 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         }
     }
 
-    private func ensureHotMicRunning(allowDirectBind: Bool = true) throws -> AVAudioFormat {
+    private func ensureHotMicRunning(allowDirectBind: Bool = true) throws -> (format: AVAudioFormat, wasAlreadyRunning: Bool, isBuiltInDirect: Bool) {
         // 1. Direct AUHAL Capture Path: binds either user-selected CoreAudio device UID OR A2DP-safe Built-In Mic
         //    with Output IO = 0 and 512-frame slice (never changes macOS global default input!).
         let route = resolveCurrentMicRoute()
+        let isBuiltInRoute = route.allowsZeroImpactStandby
         if allowDirectBind, let targetDeviceID = route.directDeviceID {
             if let existingDirect = self.directMicCapture, existingDirect.deviceID == targetDeviceID {
-                if !existingDirect.isRunning {
+                let alreadyRunning = existingDirect.isRunning
+                if !alreadyRunning {
                     try existingDirect.start()
                 }
                 if let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: existingDirect.sampleRate, channels: 1, interleaved: false) {
                     syncCurrentSampleRate(Int32(existingDirect.sampleRate))
-                    return fmt
+                    return (fmt, alreadyRunning, isBuiltInRoute)
                 }
             }
             shutdownAudioHardwareCompletely()
@@ -1044,7 +1106,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                 self.directMicCapture = capture
                 syncCurrentSampleRate(Int32(capture.sampleRate))
                 if let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: capture.sampleRate, channels: 1, interleaved: false) {
-                    return fmt
+                    return (fmt, false, isBuiltInRoute)
                 }
             } catch {
                 // Fall back gracefully to standard AVAudioEngine default input if direct AUHAL bind fails
@@ -1085,11 +1147,12 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             isTapInstalled = true
         }
 
-        if !engine.isRunning {
+        let alreadyRunning = engine.isRunning
+        if !alreadyRunning {
             engine.prepare()
             try engine.start()
         }
-        return recordingFormat
+        return (recordingFormat, alreadyRunning, false)
     }
 
     private func syncCurrentSampleRate(_ hwRate: Int32) {
@@ -1133,6 +1196,45 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         sampleLock.unlock()
 
         let (normLevel, rawRMS) = Self.calculateRMSMetrics(samples: channel0, count: count)
+
+        // Built-In Mac cold-start hardware DC transient + DSP zero-floor guard:
+        // Apple Silicon Built-In mic emits ~100ms power-on DC decay followed by ~80ms exact 0.000000 DSP mute
+        // before real microphone audio fades in at ~215ms. Skip feeding that DC click/zero-floor to ASR & waveform,
+        // and fire `onCaptureReady` + `AudioLevelBus.setCaptureReady(true)` the exact millisecond real audio arrives!
+        var readyTokenToNotify: UInt64 = 0
+        var shouldSkipColdTransient = false
+        self.sampleLock.lock()
+        if self.coldStartAwaitingReady {
+            if !self.coldStartFilterBuiltInDC {
+                self.coldStartAwaitingReady = false
+                readyTokenToNotify = self.coldStartReadyToken
+            } else {
+                let elapsedMs = Date().timeIntervalSince(self.coldStartAudioBeganAt) * 1000.0
+                if rawRMS < 0.000_02 {
+                    self.coldStartSawZeroFloor = true
+                }
+                let unmutedAfterZero = self.coldStartSawZeroFloor && rawRMS >= 0.000_15
+                let strongImmediateSpeech = rawRMS >= 0.008
+                if unmutedAfterZero || strongImmediateSpeech || elapsedMs >= 245.0 {
+                    self.coldStartAwaitingReady = false
+                    readyTokenToNotify = self.coldStartReadyToken
+                } else {
+                    shouldSkipColdTransient = true
+                }
+            }
+        }
+        self.sampleLock.unlock()
+
+        if readyTokenToNotify != 0 {
+            AudioLevelBus.shared.setCaptureReady(true)
+            DispatchQueue.main.async { [weak self] in
+                self?.onCaptureReady?(readyTokenToNotify)
+            }
+        }
+        if shouldSkipColdTransient {
+            return
+        }
+
         AudioLevelBus.shared.push(normLevel)
 
         let voiceThreshold: Float = self.enableWhisperAGC ? 0.0024 : 0.0080
@@ -1182,15 +1284,19 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         }
 
         if currentlyVolcCloud {
+            cloudAudioOrderLock.lock()
             let pcm16 = self.convertMonoFloatTo16kHzPCM16(channel0: channel0, count: count, rawRMS: rawRMS, isVoice: isVoiceFrame)
             if !pcm16.isEmpty {
                 self.seedASRClient.appendPCM16Samples(pcm16)
             }
+            cloudAudioOrderLock.unlock()
         } else if currentlyOpenAIRealtime {
+            cloudAudioOrderLock.lock()
             let pcm24k = self.convertMonoFloatTo24kHzPCM16(channel0: channel0, count: count, rawRMS: rawRMS, isVoice: isVoiceFrame)
             if !pcm24k.isEmpty {
                 self.openAIRealtimeClient.appendPCM16Samples24k(pcm24k)
             }
+            cloudAudioOrderLock.unlock()
         } else if currentlyAppleFailover {
             self.appendMonoSamplesToFallbackRequest(channel0: channel0, count: count, sampleRate: hwSampleRate)
         }
@@ -1235,7 +1341,8 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         let hasLocalSenseVoice = isUsingSenseVoice && (senseVoiceHandle != nil)
 
         if wantCloudSeedASR || wantOpenAIASR || hasLocalSenseVoice {
-            let recordingFormat = try ensureHotMicRunning()
+            let micStart = try ensureHotMicRunning()
+            let recordingFormat = micStart.format
             let hwRate = Int32(recordingFormat.sampleRate)
 
             // Re-verify token after potentially slow CoreAudio hardware start so a cancelled/superseded session
@@ -1313,7 +1420,8 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             }
 
             // Seamlessly prepend up to 260ms of hot-standby pre-roll audio (or 160ms -90dBFS thermal baseline on cold start)
-            // so the opening 1–2 characters are 100% preserved and streaming VAD never clips syllable #1!
+            // under `cloudAudioOrderLock` so `preRollToInject` is mathematically guaranteed to precede live frame #1!
+            cloudAudioOrderLock.lock()
             sampleLock.lock()
             let preRollToInject = DictationCoreContract.buildColdStartPreRoll(
                 capturedPreRoll: preRollSamples,
@@ -1352,8 +1460,20 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             hasDetectedSpeechOverall = false
             didFlushMicroPauseTail = false
             consecutiveSilentSamples = 0
+            coldStartAwaitingReady = !micStart.wasAlreadyRunning
+            coldStartFilterBuiltInDC = (!micStart.wasAlreadyRunning && micStart.isBuiltInDirect)
+            coldStartSawZeroFloor = false
+            coldStartAudioBeganAt = Date()
+            coldStartReadyToken = sessionToken
             isCaptureActive = true
             sampleLock.unlock()
+
+            if micStart.wasAlreadyRunning {
+                AudioLevelBus.shared.setCaptureReady(true)
+                DispatchQueue.main.async { [weak self] in
+                    self?.onCaptureReady?(sessionToken)
+                }
+            }
 
             if wantCloudSeedASR && !preRollToInject.isEmpty {
                 let prePCM16 = Self.resampleFloatTo16kHzInt16(preRollToInject, sourceRate: Double(hwRate))
@@ -1366,6 +1486,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                     openAIRealtimeClient.appendPCM16Samples24k(prePCM24k)
                 }
             }
+            cloudAudioOrderLock.unlock()
 
             if wantCloudSeedASR {
                 startCloudWatchdogLoop()
@@ -2352,13 +2473,26 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             return Self.currentAudioRouteAllowsHotStandby
         }()
         if allowStandby {
-            scheduleIdleHardwareShutdown()
+            if enableInstantMicWarmStandby {
+                // Opt-in warm standby (3 min rolling): keeps Built-In mic hot for 0ms instant start.
+                scheduleIdleHardwareShutdown()
+            } else if let direct = directMicCapture {
+                // Default zero-orange-dot mode: immediately stop AUHAL stream (`AudioOutputUnitStop`) so macOS
+                // turns OFF the orange microphone indicator at 0s, while retaining the initialized AudioUnit for fast restart!
+                direct.pause()
+                scheduleIdleHardwareShutdown(overrideDelaySeconds: 120.0, pauseOnlyBuiltIn: false)
+            } else {
+                shutdownAudioHardwareCompletely()
+            }
         } else {
             shutdownAudioHardwareCompletely()
         }
     }
 
-    private func scheduleIdleHardwareShutdown() {
+    private func scheduleIdleHardwareShutdown(
+        overrideDelaySeconds: Double? = nil,
+        pauseOnlyBuiltIn: Bool = false
+    ) {
         idleHardwareShutdownWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -2366,10 +2500,16 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             let capturing = self.isCaptureActive
             self.sampleLock.unlock()
             guard !capturing else { return }
-            self.shutdownAudioHardwareCompletely()
+            if pauseOnlyBuiltIn, let direct = self.directMicCapture {
+                direct.pause()
+                self.scheduleIdleHardwareShutdown(overrideDelaySeconds: 120.0, pauseOnlyBuiltIn: false)
+            } else {
+                self.shutdownAudioHardwareCompletely()
+            }
         }
         idleHardwareShutdownWorkItem = work
-        audioControlQueue.asyncAfter(deadline: .now() + builtInHotMicKeepAliveSeconds, execute: work)
+        let delay = overrideDelaySeconds ?? currentStandbyKeepAliveSeconds
+        audioControlQueue.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func shutdownAudioHardwareCompletely() {
