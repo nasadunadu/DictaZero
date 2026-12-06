@@ -500,6 +500,8 @@
 "settings.switch.fastBypass.subtitle" = "干净短句跳过云端排版，极速落字";
 "settings.switch.whisperAGC.title" = "气声耳语自动增益 (25dB)";
 "settings.switch.whisperAGC.subtitle" = "办公室小声说话也能清晰识别";
+"settings.switch.instantMic.title" = "内置麦极速热待机（可选）";
+"settings.switch.instantMic.subtitle" = "默认停止录音后立刻熄灭系统橙色麦克风点；开启后每次输入结束保持 3 分钟纯本地预录（不上传、不存盘），跳过约 0.2 秒硬件唤醒";
 "settings.switch.pangu.title" = "中英文盘古留白与数字规整";
 "settings.switch.pangu.subtitle" = "自动在中文与英文数字间补齐空格";
 "settings.switch.autoLearn.title" = "改字无感自学习词库";

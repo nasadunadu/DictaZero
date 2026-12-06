@@ -110,6 +110,7 @@ extension AppState {
 
     public func syncASREngineConfig() {
         asrEngine.enableWhisperAGC = llmConfig.enableWhisperAGC
+        asrEngine.enableInstantMicWarmStandby = llmConfig.enableInstantMicWarmStandby
         asrEngine.speechLocale = llmConfig.speechLocale
         asrEngine.preferredInputDeviceUID = llmConfig.preferredMicDeviceUID
         asrEngine.asrProvider = llmConfig.asrProvider
@@ -239,25 +240,17 @@ extension AppState {
         )
         activeContext = fastInitialContext
         activeMode = requestedMode
-        AudioLevelBus.shared.reset()
+        let micAlreadyWarm = asrEngine.isMicWarmRunning
+        AudioLevelBus.shared.reset(captureReady: micAlreadyWarm)
         let session: LiveInputSession? = (requestedMode == .dictate && llmConfig.enableLiveInlineTyping)
             ? LiveInputSession(context: fastInitialContext)
             : nil
         liveInputSession = session
         phase = .listening(livePreview: "", mode: requestedMode)
-        if llmConfig.enableAutoMuteDuringDictation {
-            if let muteHook = testHooks?.onDuckerMute {
-                muteHook()
-            } else {
-                audioDucker.muteIfNeeded()
-            }
-        } else if testHooks == nil {
-            playSubtleCue("Tink", volume: 0.30)
-        }
 
-        // 2. Zero-wait parallel mic start!
-        // Launch ASR streaming immediately (~0.5ms using in-memory lexicon + history + clipboard)
-        // so the very first syllable is NEVER clipped while AXUIElement inspects heavy Electron/browser trees.
+        // 2. Zero-wait mic start FIRST (BEFORE audioDucker sync CoreAudio queries, Keychain, or LLM prewarm!)
+        // Launch ASR streaming immediately (~0.2ms using in-memory lexicon + history + clipboard)
+        // so the very first syllable is NEVER delayed by CoreAudio output muting or AX inspection.
         syncASREngineConfig()
         let localeID = (requestedMode == .translate) ? translationSourceOption.asrLocale : llmConfig.speechLocale
         let entriesSnapshot = lexiconStore.entries
@@ -273,36 +266,6 @@ extension AppState {
         }()
         let rawClip = (NSPasteboard.general.string(forType: .string) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let shortClipboardHint = (rawClip.count >= 2 && rawClip.count <= 42 && !rawClip.contains("\n")) ? rawClip : ""
-
-        let currentBaseURL = llmConfig.baseURL
-        let currentKey = KeychainHelper.loadAPIKey(for: llmConfig.selectedProvider)
-        let useCloudRelayNow = isOfficialCloudTrialActive && (!polishEngine.isCloudRelayTemporarilyDegraded || currentKey.isEmpty)
-        let didDispatchKVPrewarm = polishEngine.prewarmPrefixCacheIfNeeded(
-            config: llmConfig,
-            apiKey: currentKey,
-            isCloudTrialRelay: useCloudRelayNow
-        )
-        if !didDispatchKVPrewarm {
-            let warmURL = useCloudRelayNow ? CloudAuthClient.cloudLLMBaseURL : currentBaseURL
-            let warmKey = useCloudRelayNow ? KeychainHelper.loadCloudJWT() : currentKey
-            polishEngine.prewarmConnection(baseURL: warmURL, apiKey: warmKey)
-        }
-
-        // Mid-recording HTTP/2 TLS keep-alive pulse every 5.5s so gateway idle timeouts never close the warm socket during 10-30s speeches!
-        llmKeepAliveTask?.cancel()
-        if llmConfig.formattingStyle != .verbatimLocal && (!currentKey.isEmpty || useCloudRelayNow) {
-            let keepAliveURL = useCloudRelayNow ? CloudAuthClient.cloudLLMBaseURL : currentBaseURL
-            let keepAliveKey = useCloudRelayNow ? KeychainHelper.loadCloudJWT() : currentKey
-            llmKeepAliveTask = Task { [weak self] in
-                while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 5_500_000_000)
-                    guard !Task.isCancelled else { break }
-                    let stillRecording = await MainActor.run { self?.isSessionActive == true }
-                    guard stillRecording else { break }
-                    self?.polishEngine.prewarmConnection(baseURL: keepAliveURL, apiKey: keepAliveKey)
-                }
-            }
-        }
 
         // Immediate hotword ranking + dialog_ctx from fast in-memory sources -> instant mic open!
         let immediateHint = ([frontName, shortClipboardHint, ownSandboxSnapshot] + recentSnippets).joined(separator: " ")
@@ -332,6 +295,47 @@ extension AppState {
                 contextualStrings: topTerms,
                 dialogContext: Array(dialogCtxItems.prefix(2))
             )
+        }
+
+        // Mute system output & prewarm LLM connection in parallel AFTER `startStreamingAsync` is already running!
+        // Note: Start cue ("Tink") fires in `asrEngine.onCaptureReady` the exact millisecond hardware delivers real audio
+        // so the user never starts speaking during Apple Silicon's ~215ms cold-start mic wakeup!
+        if llmConfig.enableAutoMuteDuringDictation {
+            if let muteHook = testHooks?.onDuckerMute {
+                muteHook()
+            } else {
+                audioDucker.muteIfNeeded()
+            }
+        }
+
+        let currentBaseURL = llmConfig.baseURL
+        let currentKey = KeychainHelper.loadAPIKey(for: llmConfig.selectedProvider)
+        let useCloudRelayNow = isOfficialCloudTrialActive && (!polishEngine.isCloudRelayTemporarilyDegraded || currentKey.isEmpty)
+        let didDispatchKVPrewarm = polishEngine.prewarmPrefixCacheIfNeeded(
+            config: llmConfig,
+            apiKey: currentKey,
+            isCloudTrialRelay: useCloudRelayNow
+        )
+        if !didDispatchKVPrewarm {
+            let warmURL = useCloudRelayNow ? CloudAuthClient.cloudLLMBaseURL : currentBaseURL
+            let warmKey = useCloudRelayNow ? KeychainHelper.loadCloudJWT() : currentKey
+            polishEngine.prewarmConnection(baseURL: warmURL, apiKey: warmKey)
+        }
+
+        // Mid-recording HTTP/2 TLS keep-alive pulse every 5.5s so gateway idle timeouts never close the warm socket during 10-30s speeches!
+        llmKeepAliveTask?.cancel()
+        if llmConfig.formattingStyle != .verbatimLocal && (!currentKey.isEmpty || useCloudRelayNow) {
+            let keepAliveURL = useCloudRelayNow ? CloudAuthClient.cloudLLMBaseURL : currentBaseURL
+            let keepAliveKey = useCloudRelayNow ? KeychainHelper.loadCloudJWT() : currentKey
+            llmKeepAliveTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 5_500_000_000)
+                    guard !Task.isCancelled else { break }
+                    let stillRecording = await MainActor.run { self?.isSessionActive == true }
+                    guard stillRecording else { break }
+                    self?.polishEngine.prewarmConnection(baseURL: keepAliveURL, apiKey: keepAliveKey)
+                }
+            }
         }
 
         // 3. In parallel, inspect active AX input-box context in background for Pass-2 LLM & rewrite-selection mode.

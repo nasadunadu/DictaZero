@@ -287,6 +287,7 @@ public final class AppState: ObservableObject {
     var ownAppInjectedLenUTF16: Int = 0
     private var permissionPollTimer: Timer? = nil
     private var workspaceActivateObserver: NSObjectProtocol? = nil
+    var lifecycleMicObservers: [NSObjectProtocol] = []
     var llmKeepAliveTask: Task<Void, Never>? = nil
     var activeAutoLearnSession: AutoLearnObservationSession? = nil
     private var terminationSignalSources: [DispatchSourceSignal] = []
@@ -430,6 +431,7 @@ public final class AppState: ObservableObject {
                     self.asrEngine.prewarmCloudSocketIfReady()
                 }
             }
+            self.installMicLifecyclePrivacyGuards()
             NotificationCenter.default.addObserver(
                 forName: NSApplication.willTerminateNotification,
                 object: nil,
@@ -625,6 +627,15 @@ public final class AppState: ObservableObject {
         }
         asrEngine.onCloudSessionSucceeded = { [weak self] in
             self?.handleCloudASRSessionSucceeded()
+        }
+        asrEngine.onCaptureReady = { [weak self] token in
+            guard let self,
+                  self.testHooks == nil,
+                  self.isSessionActive,
+                  token != 0,
+                  token == self.activeDictationASRToken,
+                  !self.llmConfig.enableAutoMuteDuringDictation else { return }
+            self.playSubtleCue("Tink", volume: 0.30)
         }
         asrEngine.onTokenizedError = { [weak self] token, errMsg in
             guard let self, token != 0, token == self.activeDictationASRToken else { return }

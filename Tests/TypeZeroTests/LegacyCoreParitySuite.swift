@@ -1298,6 +1298,10 @@ public enum SelfTestSuite {
         expect(
             DictationCoreContract.auhalDesiredBufferFrames == 512
                 && DictationCoreContract.hotStandbyKeepAliveSeconds == 4.0
+                && DictationCoreContract.instantWarmStandbyKeepAliveSeconds == 180.0
+                && DictationCoreContract.effectiveStandbyKeepAliveSeconds(instantWarmStandbyEnabled: true) == 180.0
+                && DictationCoreContract.effectiveStandbyKeepAliveSeconds(instantWarmStandbyEnabled: false) == 4.0
+                && LLMConfig.default.enableInstantMicWarmStandby == false
                 && DictationCoreContract.coldStartLeadingSilenceSeconds == 0.16
                 && DictationCoreContract.volcFastStartPacketCount == 3
                 && DictationCoreContract.volcFastStartPacketBytes == 1920
@@ -1312,7 +1316,7 @@ public enum SelfTestSuite {
                 && DictationCoreContract.volcFinalizeTimeoutMs(hasNonEmptyDraft: true, hasDefiniteUtterance: false, trailingSilenceSec: 0.50) == 1050
                 && DictationCoreContract.volcFinalizeTimeoutMs(hasNonEmptyDraft: true, hasDefiniteUtterance: true, trailingSilenceSec: 0.10) == 1050
                 && DictationCoreContract.volcFinalizeTimeoutMs(hasNonEmptyDraft: false, hasDefiniteUtterance: true, trailingSilenceSec: 0.50) == 1050,
-            "DictationCoreContract locks 512-frame AUHAL, 4s standby, 160ms cold-start leading silence pad, 60/100ms Seed-ASR framing & definite-only fast finalize"
+            "DictationCoreContract locks 512-frame AUHAL, 4s/180s standby policy, 160ms cold-start leading silence pad, 60/100ms Seed-ASR framing & definite-only fast finalize"
         )
 
         // Test: Direct Built-In AUHAL routing unifies ALL open-clamshell Built-In Mic setups (including BuiltIn+BuiltIn) while respecting USB mics & closed clamshell

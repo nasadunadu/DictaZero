@@ -665,6 +665,7 @@ public struct LLMConfig: Codable, Equatable {
     public var stripTrailingPeriodInChatApps: Bool
     public var enablePanguSpacing: Bool
     public var enableWhisperAGC: Bool
+    public var enableInstantMicWarmStandby: Bool
     public var enableAutoLearn: Bool
     public var enableAutoMuteDuringDictation: Bool
     public var showInDock: Bool
@@ -728,6 +729,7 @@ public struct LLMConfig: Codable, Equatable {
         stripTrailingPeriodInChatApps: Bool = true,
         enablePanguSpacing: Bool = true,
         enableWhisperAGC: Bool = true,
+        enableInstantMicWarmStandby: Bool = false,
         enableAutoLearn: Bool = true,
         enableAutoMuteDuringDictation: Bool = true,
         showInDock: Bool = false,
@@ -763,6 +765,7 @@ public struct LLMConfig: Codable, Equatable {
         self.stripTrailingPeriodInChatApps = stripTrailingPeriodInChatApps
         self.enablePanguSpacing = enablePanguSpacing
         self.enableWhisperAGC = enableWhisperAGC
+        self.enableInstantMicWarmStandby = enableInstantMicWarmStandby
         self.enableAutoLearn = enableAutoLearn
         self.enableAutoMuteDuringDictation = enableAutoMuteDuringDictation
         self.showInDock = showInDock
@@ -849,6 +852,7 @@ public struct LLMConfig: Codable, Equatable {
         self.stripTrailingPeriodInChatApps = (try? c.decode(Bool.self, forKey: .stripTrailingPeriodInChatApps)) ?? true
         self.enablePanguSpacing = (try? c.decode(Bool.self, forKey: .enablePanguSpacing)) ?? true
         self.enableWhisperAGC = (try? c.decode(Bool.self, forKey: .enableWhisperAGC)) ?? true
+        self.enableInstantMicWarmStandby = (try? c.decode(Bool.self, forKey: .enableInstantMicWarmStandby)) ?? false
         self.enableAutoLearn = (try? c.decode(Bool.self, forKey: .enableAutoLearn)) ?? true
         self.enableAutoMuteDuringDictation = (try? c.decode(Bool.self, forKey: .enableAutoMuteDuringDictation)) ?? true
         self.showInDock = (try? c.decode(Bool.self, forKey: .showInDock)) ?? false

@@ -12,6 +12,8 @@ public final class AudioLevelBus: @unchecked Sendable {
     private var displayEnvelope: Float = 0.06
     private var targetSymbolCount: Int = 0
     private var displaySymbolProgress: Double = 0.0
+    private var isCaptureReadyFlag: Bool = true
+    private var displayReadyBlend: Float = 1.0
 
     private init() {}
 
@@ -21,28 +23,49 @@ public final class AudioLevelBus: @unchecked Sendable {
         lock.unlock()
     }
 
+    public func setCaptureReady(_ ready: Bool) {
+        lock.lock()
+        isCaptureReadyFlag = ready
+        if !ready {
+            displayReadyBlend = 0.0
+            rawTarget = 0.05
+            displayEnvelope = 0.05
+        }
+        lock.unlock()
+    }
+
     public func pushRecognizedCount(_ count: Int) {
         lock.lock()
         targetSymbolCount = max(0, count)
         lock.unlock()
     }
 
-    public func reset() {
+    public func reset(captureReady: Bool = true) {
         lock.lock()
         rawTarget = 0.05
         displayEnvelope = 0.05
         targetSymbolCount = 0
         displaySymbolProgress = 0.0
+        isCaptureReadyFlag = captureReady
+        displayReadyBlend = captureReady ? 1.0 : 0.0
         lock.unlock()
     }
 
     /// Fast-attack, smooth-release ballistic envelope read on each animation frame (~0.0005ms, zero SwiftUI diff!).
     public func sampleBallisticEnvelope() -> Float {
+        sampleWaveState().envelope
+    }
+
+    /// Samples both audio amplitude envelope and smooth `0 -> 1` hardware capture-readiness bloom (~60ms transition).
+    public func sampleWaveState() -> (envelope: Float, readyBlend: Float) {
         lock.lock()
         defer { lock.unlock() }
         let coeff: Float = rawTarget > displayEnvelope ? 0.38 : 0.14
         displayEnvelope += (rawTarget - displayEnvelope) * coeff
-        return displayEnvelope
+        let targetReady: Float = isCaptureReadyFlag ? 1.0 : 0.0
+        let readyCoeff: Float = targetReady > displayReadyBlend ? 0.28 : 0.45
+        displayReadyBlend += (targetReady - displayReadyBlend) * readyCoeff
+        return (displayEnvelope, displayReadyBlend)
     }
 
     /// Smoothly steps the recognized character counter 1-by-1 at 60/120fps so micro-symbols glide out fluidly!
@@ -833,26 +856,30 @@ struct FluidSineWaveView: View {
     var body: some View {
         TimelineView(.animation) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
-            let smoothLevel = AudioLevelBus.shared.sampleBallisticEnvelope()
+            let waveState = AudioLevelBus.shared.sampleWaveState()
+            let smoothLevel = waveState.envelope
+            let readyBlend = CGFloat(waveState.readyBlend)
             Canvas { ctx, size in
                 let midY = size.height * 0.5
-                let amp = max(1.8, CGFloat(smoothLevel) * size.height * 0.47)
+                let liveAmp = max(1.8, CGFloat(smoothLevel) * size.height * 0.47)
+                let armingAmp: CGFloat = 0.85
+                let amp = armingAmp + (liveAmp - armingAmp) * readyBlend
 
                 let primaryShading: GraphicsContext.Shading = isDarkSurface
                     ? .linearGradient(
                         Gradient(colors: [
-                            Color(red: 0.56, green: 0.50, blue: 1.00),
-                            Color(red: 0.42, green: 0.66, blue: 1.00),
-                            Color(red: 0.24, green: 0.85, blue: 1.00)
+                            Color(red: 0.56, green: 0.50, blue: 1.00).opacity(0.42 + 0.58 * readyBlend),
+                            Color(red: 0.42, green: 0.66, blue: 1.00).opacity(0.42 + 0.58 * readyBlend),
+                            Color(red: 0.24, green: 0.85, blue: 1.00).opacity(0.42 + 0.58 * readyBlend)
                         ]),
                         startPoint: CGPoint(x: 0, y: midY),
                         endPoint: CGPoint(x: size.width, y: midY)
                     )
                     : .linearGradient(
                         Gradient(colors: [
-                            Color(red: 0.353, green: 0.275, blue: 0.910),
-                            Color(red: 0.28, green: 0.46, blue: 0.98),
-                            Color(red: 0.08, green: 0.65, blue: 0.92)
+                            Color(red: 0.353, green: 0.275, blue: 0.910).opacity(0.38 + 0.62 * readyBlend),
+                            Color(red: 0.28, green: 0.46, blue: 0.98).opacity(0.38 + 0.62 * readyBlend),
+                            Color(red: 0.08, green: 0.65, blue: 0.92).opacity(0.38 + 0.62 * readyBlend)
                         ]),
                         startPoint: CGPoint(x: 0, y: midY),
                         endPoint: CGPoint(x: size.width, y: midY)
