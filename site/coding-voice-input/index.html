@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vibe Coding 语音编程指南：在 Cursor / Claude Code 中用「言法 TypeZero」言出法随写代码</title>
+<meta name="description" content="2026 程序员 Vibe Coding 效率倍增指南：用免费开源的言法（TypeZero）在 Cursor、Claude Code、Windsurf、VS Code 中高速口述 Prompt 与技术方案，支持中英代码术语精准识别、Markdown 列表防重与 121ms 极速上屏。">
+<meta name="keywords" content="Vibe Coding 语音输入, Cursor 语音编程, Claude Code 语音输入, 程序员语音输入法, 言法 TypeZero, 中英混排语音转文字, 开发者效率工具">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://typezero.mykkai.com/coding-voice-input/">
+<link rel="alternate" hreflang="zh-Hans" href="https://typezero.mykkai.com/coding-voice-input/">
+<link rel="alternate" hreflang="en" href="https://typezero.mykkai.com/en/vibe-coding-voice/">
+<link rel="alternate" hreflang="x-default" href="https://typezero.mykkai.com/en/vibe-coding-voice/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="言法 TypeZero">
+<meta property="og:title" content="Vibe Coding 语音编程指南：用言法 TypeZero 言出法随写代码">
+<meta property="og:description" content="口述 Prompt 比手敲快 4 倍！专为 Cursor、Claude Code 与终端工程师打造的开源 AI 语音输入法。">
+<meta property="og:url" content="https://typezero.mykkai.com/coding-voice-input/">
+<meta property="og:image" content="https://typezero.mykkai.com/hero-typezero.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%2317181A'/%3E%3Cpath d='M16 45 L19 18 L30 27 L34 27 L45 18 L48 45 Q32 51 16 45 Z' fill='%2317181A' stroke='%23FFFFFF' stroke-width='2.5' stroke-linejoin='round'/%3E%3Cellipse cx='25.5' cy='34.5' rx='4.2' ry='4.6' fill='%23E5F672'/%3E%3Cellipse cx='38.5' cy='34.5' rx='4.2' ry='4.6' fill='%23E5F672'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/assets/seo-page.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "言法 TypeZero 首页", "item": "https://typezero.mykkai.com/" },
+        { "@type": "ListItem", "position": 2, "name": "Vibe Coding 语音编程指南", "item": "https://typezero.mykkai.com/coding-voice-input/" }
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "在 Cursor 和 Claude Code 里用语音写 Prompt 真的比打字快吗？",
+          "acceptedAnswer": { "@type": "Answer", "text": "快得多。人类正常口述速度约 180–240 字/分钟，是打字的 3–4 倍。Vibe Coding 时代的核心瓶颈不再是敲语法，而是把需求、边界条件和验收标准完整清晰地喂给 AI Agent。用言法（TypeZero）按住快捷键直接讲出完整上下文，AI 会自动去掉口水词并排版成 1/2/3 结构化指令。" }
+        },
+        {
+          "@type": "Question",
+          "name": "中英混说技术名词（如 API、Supabase、TypeScript）会识别错吗？",
+          "acceptedAnswer": { "@type": "Answer", "text": "言法内置 <0.5ms 个人词库模糊召回与词边界缩写修复，支持将常见代码术语、仓库名、函数名加入热词上下文，并自动在中英文之间添加盘古空格，大幅减少技术词拼写错误。" }
+        }
+      ]
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 64 64" fill="none"><path d="M14 47 L18 16 L29 26 L35 26 L46 16 L50 47 Q32 53 14 47 Z" fill="#17181A" stroke="#FFFFFF" stroke-width="3" stroke-linejoin="round"/><ellipse cx="24.5" cy="35.5" rx="4.5" ry="5" fill="#E5F672"/><ellipse cx="39.5" cy="35.5" rx="4.5" ry="5" fill="#E5F672"/></svg>
+      </span>
+      <span>言法 <small>TypeZero</small></span>
+    </a>
+    <nav class="nav-links" aria-label="主导航">
+      <a href="/best-ai-voice-input-mac/">2026 横评</a>
+      <a href="/vs-typeless/">vs Typeless</a>
+      <a href="/vs-wispr-flow/">vs Wispr Flow</a>
+      <a href="/offline-voice-input/">离线隐私</a>
+      <a href="/guide/">API 教程</a>
+    </nav>
+    <a class="btn btn-dark" href="https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg">免费下载 v0.6.20</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <nav class="breadcrumb" aria-label="面包屑">
+    <a href="/">言法 TypeZero 首页</a> <span>/</span> <span>Vibe Coding 语音编程指南</span>
+  </nav>
+
+  <section class="hero">
+    <div class="kicker">Vibe Coding · Cursor / Claude Code / Windsurf</div>
+    <h1>Vibe Coding 时代，用「言法 TypeZero」言出法随写代码</h1>
+    <p class="lead">当 AI 负责写实现，程序员最稀缺的带宽变成了<strong>清晰表达意图与约束条件</strong>。与其一字一字敲 300 字 Prompt，不如按住快捷键 30 秒口述完需求、边界和验收标准，让言法直接输出结构化指令。</p>
+    <div class="cta-row">
+      <a class="btn btn-accent" href="https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg">下载言法 macOS 版 (v0.6.20)</a>
+      <a class="btn btn-outline" href="/en/vibe-coding-voice/" hreflang="en">English Guide</a>
+    </div>
+
+    <div class="answer-capsule">
+      <div class="cap-label">为什么开发者偏爱言法 TypeZero 做 Vibe Coding？</div>
+      <p><strong>4 项专为代码编辑器设计的底层工程优化</strong>：① 修复 Cursor / Notion / 飞书 Markdown 列表 <code>2. 2.</code> 序号重复；② 140ms 组合键防误触，按 <code>⌘+C</code> / <code>⌘+K</code> / <code>⇧+A</code> 零误触发；③ 上屏 <code>~8ms</code> 原子粘贴并完整保留原剪贴板代码片段；④ <code>&lt;0.5ms</code> 个人技术词库自学习 + 开源离线隐私零泄露。</p>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>口述 15 秒 → 直接生成高质量 Agent Prompt</h2>
+    <div class="card-grid">
+      <div class="card is-soft">
+        <span class="badge">你随口说的原话</span>
+        <h3>杂乱口语 + 中途反悔</h3>
+        <p>「嗯那个帮我重构一下 auth 模块，不对，先别动 OAuth 回调，主要把 token 刷新逻辑抽成独立 hook。第一要加指数退避重试，第二并发请求的时候要加锁防重复刷新，第三补充 vitest 单测，跑完给我看覆盖率。」</p>
+      </div>
+      <div class="card">
+        <span class="badge">言法 TypeZero 121ms 净化上屏</span>
+        <h3>结构化、可直接回车执行的 Prompt</h3>
+        <p>请重构 auth 模块（暂不修改 OAuth 回调），将 Token 刷新逻辑抽离为独立 Hook：<br>1. 增加指数退避重试机制；<br>2. 并发请求时加锁，防止重复刷新；<br>3. 补充 Vitest 单元测试，运行后输出覆盖率报告。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Homebrew 10 秒安装（极客推荐）</h2>
+    <pre><code>brew tap nasadunadu/typezero https://github.com/nasadunadu/TypeZero
+brew install --cask typezero</code></pre>
+    <div class="kpi-grid">
+      <div class="kpi-card"><div class="kpi-val">~121ms</div><div class="kpi-lbl">流式识别尾延迟，说话不停顿</div></div>
+      <div class="kpi-card"><div class="kpi-val">8ms</div><div class="kpi-lbl">剪贴板无损原子上屏，不覆盖你刚复制的代码</div></div>
+      <div class="kpi-card"><div class="kpi-val">140ms</div><div class="kpi-lbl">硬件级防误触，绝不干扰 IDE 快捷键</div></div>
+      <div class="kpi-card"><div class="kpi-val">MIT</div><div class="kpi-lbl">全量开源可审计，公司代码零外泄风险</div></div>
+    </div>
+  </section>
+
+  <section class="cta-banner">
+    <h2>把双手从敲 Prompt 中解放出来</h2>
+    <p>在 Cursor、Claude Code、VS Code、终端与飞书中全局通用，真正做到言出法随。</p>
+    <div class="cta-row" style="justify-content:center;">
+      <a class="btn btn-light" href="https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg">下载 macOS 版 (v0.6.20)</a>
+      <a class="btn btn-ghost" href="https://github.com/nasadunadu/TypeZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-setup.exe">下载 Windows 版</a>
+      <a class="btn btn-ghost" href="/offline-voice-input/">了解离线保密模式</a>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap foot-bar">
+    <div>言法 TypeZero v0.6.20 · 言出法随 · MIT License</div>
+    <div class="foot-links">
+      <a href="/">官网首页</a>
+      <a href="/best-ai-voice-input-mac/">2026 横评</a>
+      <a href="/vs-typeless/">对比 Typeless</a>
+      <a href="/vs-wispr-flow/">对比 Wispr Flow</a>
+      <a href="/offline-voice-input/">离线隐私</a>
+      <a href="/en/vibe-coding-voice/" hreflang="en">English</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

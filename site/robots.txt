@@ -1,4 +1,40 @@
+# TypeZero (言法) — Robots & AI Search Crawler Policy
 User-agent: *
+Allow: /
+Disallow: /downloads/*.sha256
+
+# Explicitly welcome AI search & generative answer engines (GEO)
+User-agent: GPTBot
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: anthropic-ai
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: Applebot-Extended
+Allow: /
+
+User-agent: DeepSeekBot
+Allow: /
+
+User-agent: Bytespider
 Allow: /
 
 Sitemap: https://typezero.mykkai.com/sitemap.xml
+# Machine-readable AI knowledge files:
+# https://typezero.mykkai.com/llms.txt
+# https://typezero.mykkai.com/llms-full.txt

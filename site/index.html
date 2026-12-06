@@ -4,71 +4,132 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
-<title>TypeZero — 全网最好用的免费桌宠语音输入法 | 开口即成文</title>
-<meta name="description" content="TypeZero 是全局可用的免费 AI 语音输入法与桌面猫咪搭子（macOS &amp; Windows）。120ms 级极速直出，自动剔除口头禅与中途改口；说话与打字时桌面小黑猫同步狂敲键盘，切换猫咪即可触发双猫顶额头吵架换班。">
-<meta name="keywords" content="TypeZero, 免费桌宠语音输入法, AI 语音输入法, 桌面宠物小黑猫, 黑猫换班桌宠, macOS 语音转文字, Typeless 免费替代, 闪电说替代">
-<meta name="robots" content="index, follow, max-image-preview:large">
+<title>言法 TypeZero — 言出法随，免费开源 AI 语音输入法与桌宠（macOS &amp; Windows）</title>
+<meta name="description" content="言法（TypeZero，寓意言出法随）是免费开源的 AI 语音输入法与桌面猫咪搭子（支持 macOS &amp; Windows）。121ms 极速直出，自动剔除口水话与中途改口，支持 BYOK 自配 API 与 886MB SenseVoice 离线模式，说话打字时桌面小黑猫同步狂敲键盘。">
+<meta name="keywords" content="言法, 言法输入法, 言出法随, TypeZero, 免费桌宠语音输入法, AI 语音输入法, macOS 语音转文字, Windows AI 语音输入, Typeless 免费替代, Wispr Flow 平替, 闪电说开源替代, 离线语音输入法, Vibe Coding 语音编程">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
 <link rel="canonical" href="https://typezero.mykkai.com/">
 <link rel="alternate" hreflang="zh-Hans" href="https://typezero.mykkai.com/">
 <link rel="alternate" hreflang="en" href="https://typezero.mykkai.com/en/">
 <link rel="alternate" hreflang="ja" href="https://typezero.mykkai.com/ja/">
 <link rel="alternate" hreflang="x-default" href="https://typezero.mykkai.com/">
+<link rel="alternate" type="application/rss+xml" title="言法 TypeZero 官方更新" href="https://typezero.mykkai.com/feed.xml">
 
 <!-- Open Graph / Twitter Card -->
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="TypeZero">
-<meta property="og:title" content="TypeZero — 全网最好用的免费桌宠语音输入法">
-<meta property="og:description" content="疾速如闪电，开口即成文。自动剔除口癖与改口纠偏，内置桌面小黑猫陪打与双猫顶额头吵架换班。永久免订阅费。">
+<meta property="og:site_name" content="言法 TypeZero">
+<meta property="og:title" content="言法 TypeZero — 言出法随，免费开源 AI 语音输入法与桌宠">
+<meta property="og:description" content="言出法随，开口即终稿。121ms 极速识别、自动去口癖纠偏、支持本机 886MB SenseVoice 离线与 BYOK，内置桌面小黑猫陪打与双猫吵架换班。MIT 永久免费开源。">
 <meta property="og:url" content="https://typezero.mykkai.com/">
 <meta property="og:image" content="https://typezero.mykkai.com/hero-typezero.jpg">
+<meta property="og:image:alt" content="言法 TypeZero 免费开源 AI 语音输入法与桌面小黑猫实景界面">
 <meta property="og:image:width" content="1672">
 <meta property="og:image:height" content="941">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:locale:alternate" content="en_US">
 <meta property="og:locale:alternate" content="ja_JP">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="TypeZero — 全网最好用的免费桌宠语音输入法">
-<meta name="twitter:description" content="比打字快 4 倍，口水话秒变干净终稿，内置四只桌面小猫陪打与顶额头吵架换班。永久零月费。">
+<meta name="twitter:title" content="言法 TypeZero — 言出法随，免费开源 AI 语音输入法">
+<meta name="twitter:description" content="比打字快 4 倍，口水话秒变干净终稿，支持 macOS &amp; Windows、BYOK 与 100% 离线模式，内置四只桌面小猫陪打。永久零订阅费。">
 <meta name="twitter:image" content="https://typezero.mykkai.com/hero-typezero.jpg">
 
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%2317181A'/%3E%3Cpath d='M16 45 L19 18 L30 27 L34 27 L45 18 L48 45 Q32 51 16 45 Z' fill='%2317181A' stroke='%23FFFFFF' stroke-width='2.5' stroke-linejoin='round'/%3E%3Cellipse cx='25.5' cy='34.5' rx='4.2' ry='4.6' fill='%23E5F672'/%3E%3Cellipse cx='38.5' cy='34.5' rx='4.2' ry='4.6' fill='%23E5F672'/%3E%3Cellipse cx='25.5' cy='34.5' rx='1.5' ry='3.2' fill='%23151518'/%3E%3Cellipse cx='38.5' cy='34.5' rx='1.5' ry='3.2' fill='%23151518'/%3E%3C/svg%3E">
 
-<!-- SEO Structured Data -->
+<!-- SEO & GEO Structured Data (@graph Entity Authority) -->
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
-  "@type": "SoftwareApplication",
-  "name": "TypeZero",
-  "description": "全网最好用的免费桌宠 AI 语音输入法（v0.6.20）。120ms 级极速响应，口水话自动净化成稿，内置桌面小黑猫同步敲键盘与双猫顶额头吵架换班动画。",
-  "applicationCategory": "UtilitiesApplication",
-  "operatingSystem": "macOS 14.0+ (Apple Silicon), Windows 10/11 (x64)",
-  "softwareVersion": "0.6.20",
-  "license": "https://opensource.org/licenses/MIT",
-  "url": "https://typezero.mykkai.com/",
-  "downloadUrl": "https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg",
-  "codeRepository": "https://github.com/nasadunadu/TypeZero",
-  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "CNY" }
-}
-</script>
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "FAQPage",
-  "mainEntity": [
+  "@graph": [
     {
-      "@type": "Question",
-      "name": "TypeZero 真的是永久免订阅费的吗？",
-      "acceptedAnswer": { "@type": "Answer", "text": "MIT 开源永久免费，零月费与年费。新用户注册即免费赠送 1 个月云端高速引擎（300 分钟语音 + 1,500 次智能润色）；到期后可切换本机离线引擎永久免费使用，或绑定个人 API 按底价随用随付。" }
+      "@type": "Organization",
+      "@id": "https://typezero.mykkai.com/#org",
+      "name": "言法 TypeZero",
+      "alternateName": ["TypeZero", "言法", "言法输入法", "言出法随"],
+      "url": "https://typezero.mykkai.com/",
+      "logo": "https://typezero.mykkai.com/hero-typezero.jpg",
+      "sameAs": [
+        "https://github.com/nasadunadu/TypeZero"
+      ]
     },
     {
-      "@type": "Question",
-      "name": "桌面小猫的键盘闪光和打字音效可以关闭吗？",
-      "acceptedAnswer": { "@type": "Answer", "text": "可以。在主界面「桌面搭子」面板中，键盘呼吸流光、按键光晕、键帽气泡、青轴/段落轴音效以及换猫吵架配音均设有独立开关，并支持一键鼠标点击穿透。" }
+      "@type": "WebSite",
+      "@id": "https://typezero.mykkai.com/#website",
+      "url": "https://typezero.mykkai.com/",
+      "name": "言法 TypeZero — 言出法随 AI 语音输入法",
+      "alternateName": ["言法", "TypeZero"],
+      "inLanguage": "zh-Hans",
+      "publisher": { "@id": "https://typezero.mykkai.com/#org" }
     },
     {
-      "@type": "Question",
-      "name": "我的语音与输入内容隐私安全吗？",
-      "acceptedAnswer": { "@type": "Answer", "text": "安全。云端流式识别完即刻销毁音频片段，服务端不留存任何录音与文本；个人词库与历史记录均仅存储在本地设备。" }
+      "@type": "SoftwareApplication",
+      "@id": "https://typezero.mykkai.com/#app",
+      "name": "言法 TypeZero",
+      "alternateName": ["言法", "言法输入法", "言出法随", "TypeZero"],
+      "description": "言法（TypeZero，寓意言出法随）是 MIT 开源免费的原生 AI 语音输入法与桌面猫咪搭子（v0.6.20）。支持 macOS 与 Windows，121ms 级极速直出，自动剔除口水话与中途改口，支持 BYOK 自配 API、886MB SenseVoice FP32 离线热备与个人词库自学习。",
+      "applicationCategory": "UtilitiesApplication",
+      "applicationSubCategory": "AI Voice Dictation & Productivity",
+      "operatingSystem": "macOS 14.0+ (Apple Silicon), Windows 10/11 (x64)",
+      "softwareVersion": "0.6.20",
+      "inLanguage": ["zh-Hans", "en", "ja"],
+      "license": "https://opensource.org/licenses/MIT",
+      "isAccessibleForFree": true,
+      "url": "https://typezero.mykkai.com/",
+      "screenshot": "https://typezero.mykkai.com/hero-typezero.jpg",
+      "downloadUrl": "https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg",
+      "codeRepository": "https://github.com/nasadunadu/TypeZero",
+      "author": { "@id": "https://typezero.mykkai.com/#org" },
+      "featureList": [
+        "121ms 火山引擎豆包 Seed-ASR 2.0 流式识别",
+        "内嵌 886MB C++ sherpa-onnx SenseVoice FP32 断网零丢字离线引擎",
+        "BYOK 自由接入 OpenAI、Groq、DeepSeek、Gemini、Claude、豆包、通义千问与本地 Ollama",
+        "五维语义整理：去口水话、句中纠偏、自动列表、长文分段、中英盘古空格",
+        "<0.5ms 个人词库模糊拼音自学习与代码术语纠错",
+        "内置四只桌面小猫陪打与双猫顶额头吵架换班动画",
+        "Apple Developer ID 公证与 macOS Keychain 本地加密存储"
+      ],
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "CNY",
+        "availability": "https://schema.org/InStock"
+      }
+    },
+    {
+      "@type": "VideoObject",
+      "@id": "https://typezero.mykkai.com/#launch-video-zh",
+      "name": "言法 TypeZero 官方实机演示 — 言出法随，开口即终稿",
+      "description": "展示言法（TypeZero）在 macOS 上的 121ms 极速语音上屏、口水话净化排版、个人词库自学习以及桌面小黑猫陪打与吵架换班效果。",
+      "thumbnailUrl": "https://typezero.mykkai.com/media/typezero-launch-zh-poster.jpg",
+      "contentUrl": "https://typezero.mykkai.com/media/typezero-launch-zh.mp4",
+      "uploadDate": "2026-11-20",
+      "inLanguage": "zh-Hans",
+      "publisher": { "@id": "https://typezero.mykkai.com/#org" }
+    },
+    {
+      "@type": "FAQPage",
+      "@id": "https://typezero.mykkai.com/#faq",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "言法（TypeZero）是什么？中文名「言法」有什么含义？",
+          "acceptedAnswer": { "@type": "Answer", "text": "言法（英文名 TypeZero）是一款基于 MIT 协议开源的原生 AI 语音输入法与桌面宠物工具，取意「言出法随」——开口说话的瞬间即完成精准转写、去口水话与结构化排版并直接上屏。支持 macOS（Apple Silicon）和 Windows 10/11。" }
+        },
+        {
+          "@type": "Question",
+          "name": "言法 TypeZero 真的是永久免订阅费的吗？",
+          "acceptedAnswer": { "@type": "Answer", "text": "MIT 开源永久免费，零月费与年费。新用户注册即免费赠送 1 个月云端高速引擎（300 分钟语音 + 1,500 次智能润色）；到期后可切换本机 886MB SenseVoice 离线引擎永久免费使用，或绑定个人 API 按底价随用随付。" }
+        },
+        {
+          "@type": "Question",
+          "name": "桌面小猫的键盘闪光和打字音效可以关闭吗？",
+          "acceptedAnswer": { "@type": "Answer", "text": "可以。在主界面「桌面搭子」面板中，键盘呼吸流光、按键光晕、键帽气泡、青轴/段落轴音效以及换猫吵架配音均设有独立开关，并支持一键鼠标点击穿透。" }
+        },
+        {
+          "@type": "Question",
+          "name": "我的语音与输入内容隐私安全吗？",
+          "acceptedAnswer": { "@type": "Answer", "text": "安全。云端流式识别完即刻销毁音频片段，服务端不留存任何录音与文本；API Key 仅加密存于本机 macOS Keychain，个人词库与历史记录均 100% 存储在本地设备，也可开启纯离线模式断网运行。" }
+        }
+      ]
     }
   ]
 }
@@ -1877,22 +1938,22 @@ body.motion-paused *::after {
           <ellipse cx="39.5" cy="35.5" rx="1.6" ry="3.4" fill="#151518"/>
         </svg>
       </span>
-      <span>TypeZero</span>
+      <span>言法 <small style="font-weight:500;color:var(--ink-2);font-size:13px;letter-spacing:0;">TypeZero</small></span>
     </a>
 
     <nav class="header-nav" aria-label="主导航">
       <a href="#bento">核心功能</a>
       <a href="#heroCinema">桌面搭子</a>
-      <a href="#speed">速度对比</a>
-      <a href="#film">实机演示</a>
-      <a href="#privacy">隐私安全</a>
+      <a href="/best-ai-voice-input-mac/">横评对比</a>
+      <a href="/coding-voice-input/">语音编程</a>
+      <a href="/offline-voice-input/">离线隐私</a>
       <a href="/guide/">API 教程</a>
       <a href="#faq">常见问题</a>
     </nav>
 
     <div class="header-actions">
-      <a class="quiet-link hide-sm" href="./en/index.html">EN</a>
-      <a class="quiet-link hide-sm" href="./ja/index.html">日本語</a>
+      <a class="quiet-link hide-sm" href="/en/" hreflang="en">EN</a>
+      <a class="quiet-link hide-sm" href="/ja/" hreflang="ja">日本語</a>
       <button type="button" id="motionToggleBtn" class="quiet-link">暂停动效</button>
       <a class="btn-nav-dark" href="https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg" data-umami-event="download-dmg" data-umami-event-source="home-nav">免费下载</a>
     </div>
@@ -1919,7 +1980,7 @@ body.motion-paused *::after {
         </h1>
 
         <p class="hero-sub">
-          疾速如闪电，口水话秒变干净终稿 —— 还有桌面小猫替你敲键盘、吵架换班
+          <strong>言法（TypeZero）· 言出法随</strong> —— 疾速如闪电，口水话秒变干净终稿，还有桌面小猫替你敲键盘、吵架换班
         </p>
 
         <div class="hero-cta-group">
@@ -2633,21 +2694,25 @@ body.motion-paused *::after {
   <div class="foot-content">
     <div class="container">
       <div class="foot-slogan-wrap">
-        <div class="foot-slogan-kicker">TYPEZERO · VOICE AT FULL GALLOP</div>
-        <div class="foot-motto">驭风而行，开口即终稿。</div>
+        <div class="foot-slogan-kicker">言法 · TYPEZERO · VOICE AT FULL GALLOP</div>
+        <div class="foot-motto">言出法随，开口即终稿。</div>
       </div>
       <div class="foot-bar">
-        <div>TypeZero v0.6.20 · Pure Native macOS AI Voice Dictation · MIT License</div>
+        <div>言法 TypeZero v0.6.20 · 言出法随 · Pure Native AI Voice Dictation · MIT License</div>
         <div class="foot-links">
-          <a href="./index.html" hreflang="zh-Hans">中文</a>
-          <a href="/guide/">API 开通教程</a>
+          <a href="/" hreflang="zh-Hans">中文首页</a>
+          <a href="/best-ai-voice-input-mac/">AI 语音输入法横评</a>
           <a href="/vs-typeless/">对比 Typeless</a>
+          <a href="/vs-wispr-flow/">对比 Wispr Flow</a>
           <a href="/vs-shandianshuo/">对比闪电说</a>
-          <a href="./en/index.html" hreflang="en">English</a>
-          <a href="./ja/index.html" hreflang="ja">日本語</a>
+          <a href="/coding-voice-input/">Vibe Coding 语音编程</a>
+          <a href="/offline-voice-input/">离线隐私方案</a>
+          <a href="/desktop-pet-typing/">桌宠小黑猫</a>
+          <a href="/guide/">API 开通教程</a>
+          <a href="/en/" hreflang="en">English</a>
+          <a href="/ja/" hreflang="ja">日本語</a>
           <a href="https://github.com/nasadunadu/TypeZero" target="_blank" rel="noopener">GitHub</a>
           <a href="https://github.com/nasadunadu/TypeZero/releases/tag/v0.6.20" target="_blank" rel="noopener">v0.6.20 Release</a>
-          <a href="https://github.com/nasadunadu/TypeZero/issues" target="_blank" rel="noopener">Issues</a>
         </div>
       </div>
     </div>
