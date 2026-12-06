@@ -1,6 +1,8 @@
-# TypeZero — 市面上最好用的免费开源 AI 语音输入法（macOS & Windows）
+# 言说输入法（DictaZero / 原 TypeZero）— 言出法随，免费开源 AI 语音输入法与桌宠（macOS & Windows）
 
-> **开口，即终稿。** —— 适用于 **macOS (Swift + C++) & Windows 10/11 (Rust + Win32 + Tauri v2)** 的纯原生超低延迟 AI 语音输入与结构化排版工具。MIT 免费开源、自配 API 零订阅费、`121ms` 极速直出、100% 本地隐私。
+> **言出法随，开口即终稿。** —— 适用于 **macOS (Swift + C++) & Windows 10/11 (Rust + Win32 + Tauri v2)** 的纯原生超低延迟 AI 语音输入与结构化排版工具。MIT 免费开源、自配 API 零订阅费、`121ms` 极速直出、内嵌 `886MB` SenseVoice FP32 断网热备、自带桌面小黑猫陪打与 100% 本地隐私。
+>
+> **中文官网**: [typezero.mykkai.com](https://typezero.mykkai.com/) · **2026 AI 语音输入法横评**: [对比 Typeless / Wispr Flow / 闪电说 / 豆包输入法](https://typezero.mykkai.com/best-ai-voice-input-mac/) · **2 分钟 API 教程**: [图文指南](https://typezero.mykkai.com/guide/)
 
 [![macOS](https://img.shields.io/badge/macOS-v0.4.10%20%7C%20Apple%20Silicon-17161B?style=flat-square)](https://github.com/nasadunadu/TypeZero/releases/tag/v0.4.10)
 [![Windows](https://img.shields.io/badge/Windows-v0.5.0%20%7C%20Win10%2F11%20x64-0078D4?style=flat-square)](https://github.com/nasadunadu/TypeZero/releases/tag/v0.5.0-windows)

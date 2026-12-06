@@ -1,11 +1,23 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
   <channel>
-    <title>言法 TypeZero — Official Updates &amp; Guides</title>
+    <title>言说输入法 DictaZero (TypeZero) — Official Updates &amp; Guides</title>
     <link>https://typezero.mykkai.com/</link>
     <atom:link href="https://typezero.mykkai.com/feed.xml" rel="self" type="application/rss+xml"/>
-    <description>言法（TypeZero，寓意言出法随）免费开源 AI 语音输入法与桌面小黑猫官方更新、评测对比与使用指南。</description>
+    <description>言说输入法（DictaZero / 原 TypeZero，寓意言出法随）免费开源 AI 语音输入法与桌面小黑猫官方更新、评测对比与使用指南。</description>
     <language>zh-Hans</language>
+    <item>
+      <title>言说输入法（DictaZero）vs 豆包输入法 / 千问输入法：2026 桌面端开源 AI 语音输入对比</title>
+      <link>https://typezero.mykkai.com/vs-doubao-input/</link>
+      <guid>https://typezero.mykkai.com/vs-doubao-input/</guid>
+      <description>既能直连豆包 Seed-ASR 2.0 享受 121ms 极速，又保持 MIT 开源、不锁模型、断网可用与本地隐私。</description>
+    </item>
+    <item>
+      <title>DictaZero (TypeZero) vs VoiceInk (2026): Free MIT Open-Source AI Voice Dictation</title>
+      <link>https://typezero.mykkai.com/en/vs-voiceink/</link>
+      <guid>https://typezero.mykkai.com/en/vs-voiceink/</guid>
+      <description>Compare MIT-licensed DictaZero against VoiceInk on price, cross-platform macOS &amp; Windows support, and offline failover.</description>
+    </item>
     <item>
       <title>2026 最强 AI 语音输入法深度横评：言法 TypeZero vs Typeless vs Wispr Flow vs 闪电说</title>
       <link>https://typezero.mykkai.com/best-ai-voice-input-mac/</link>
