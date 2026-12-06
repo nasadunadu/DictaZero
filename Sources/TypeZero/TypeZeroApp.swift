@@ -42,14 +42,15 @@ public struct TypeZeroApp: App {
     public init() {}
 
     public var body: some Scene {
-        Window("TypeZero", id: "main") {
+        Window(L10n.t("brand.name"), id: "main") {
             MainWindowHost(appState: appState)
+                .navigationTitle(L10n.t("brand.name"))
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1120, height: 760)
         .defaultPosition(.center)
 
-        MenuBarExtra("TypeZero", systemImage: "infinity") {
+        MenuBarExtra(L10n.t("brand.name"), systemImage: "infinity") {
             TypeZeroMenuBarPopover(appState: appState)
         }
         .menuBarExtraStyle(.window)
@@ -89,10 +90,10 @@ private struct TypeZeroMenuBarPopover: View {
         VStack(alignment: .leading, spacing: 11) {
             // 1. Identity & Live Status Header
             HStack(spacing: 10) {
-                TZBrandEmblemView(size: 34)
+                TZBrandEmblemView(size: 34, language: appState.resolvedAppLanguage)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text("TypeZero")
+                        Text(L10n.t("brand.name"))
                             .font(TZFont.brand(15.5))
                             .foregroundStyle(TZTheme.inkPrimary)
                         HStack(spacing: 4) {

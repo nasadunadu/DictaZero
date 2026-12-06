@@ -42,7 +42,9 @@
 "sidebar.vip.daysLeft" = "%d days left";
 "sidebar.vip.active" = "Active";
 "sidebar.vip.tooltip" = "Super VIP (Managed Cloud) · %@";
-"sidebar.badge.superVIP" = "Super VIP";
+"brand.name" = "DictaZero";
+"brand.shortName" = "DictaZero";
+"sidebar.badge.superVIP" = "DictaZero AI";
 "sidebar.badge.offline" = "Local";
 "sidebar.badge.offline.tooltip" = "100% on-device offline engine active (Free forever)";
 "sidebar.badge.byok" = "BYOK";
@@ -60,8 +62,8 @@
 "update.checking" = "Checking…";
 "update.check" = "Check Updates";
 "update.tooltip.install" = "Download and install the latest version";
-"update.tooltip.check" = "Check for a newer TypeZero release";
-"update.banner.title" = "TypeZero %@ is available";
+"update.tooltip.check" = "Check for a newer DictaZero release";
+"update.banner.title" = "DictaZero %@ is available";
 "update.banner.subtitle" = "In-app SHA-256 verified update — preserves all settings and dictionary entries";
 "update.banner.action" = "Update Now";
 
@@ -228,7 +230,7 @@
 "engines.vip.signedInManage" = "Signed in · Manage";
 "engines.vip.quotaEnded" = "Trial ended";
 "engines.vip.signInFree" = "Sign in for 1-month free";
-"engines.vip.cardTitle" = "TypeZero Super VIP";
+"engines.vip.cardTitle" = "DictaZero Official AI";
 "engines.section.asrProviders" = "Speech Recognition Providers";
 "engines.section.llmProviders" = "Text Refinement Providers";
 "engines.badge.official" = "Official";
@@ -254,7 +256,7 @@
 "menubar.stat.today" = "Today";
 "menubar.stat.total" = "All-Time";
 "menubar.updateAvailable" = "Update %@ available · Install";
-"menubar.openMainWindow" = "Open TypeZero";
+"menubar.openMainWindow" = "Open DictaZero";
 "menubar.quick.history" = "History";
 "menubar.quick.historyCount" = "%d items";
 "menubar.quick.dictionary" = "Dictionary";
@@ -314,7 +316,7 @@
 /* Lexicon Quick Fix */
 "lexicon.quickFix.title" = "Add Dictionary Correction";
 "lexicon.quickFix.termLabel" = "Correct Term";
-"lexicon.quickFix.termPlaceholder" = "e.g. TypeZero / Kubernetes / Anthropic";
+"lexicon.quickFix.termPlaceholder" = "e.g. DictaZero / Kubernetes / Anthropic";
 "lexicon.quickFix.aliasLabel" = "Misheard Variants (Optional)";
 "lexicon.quickFix.aliasPlaceholder" = "e.g. type zero, cooper netties";
 "lexicon.quickFix.save" = "Save Term";
@@ -370,7 +372,7 @@
 "dict.field.aliasesPlaceholder" = "variant 1, variant 2…";
 "dict.field.category" = "Category";
 "dict.add.termLabel" = "Standard Term (Name / Product / Jargon)";
-"dict.add.termPlaceholder" = "e.g. TypeZero / DeepSeek / Claude";
+"dict.add.termPlaceholder" = "e.g. DictaZero / DeepSeek / Claude";
 "dict.add.aliasLabel" = "Common Mishearings (Optional, comma-separated)";
 "dict.add.aliasPlaceholder" = "e.g. type zero, deep seek";
 "dict.add.pinCore" = "★ Pin Core";
@@ -461,11 +463,11 @@
 /* Trial Exhausted Sheet */
 "trial.ended.expiredTitle" = "Your 1-Month Free Cloud Trial Has Ended";
 "trial.ended.quotaTitle" = "Your Free Cloud Quota Is Exhausted";
-"trial.ended.subtitle" = "TypeZero itself is free forever — your dictionary and writing style remain 100% intact";
+"trial.ended.subtitle" = "DictaZero itself is free forever — your dictionary and writing style remain 100% intact";
 "trial.stat.chars" = "Chars Dictated";
 "trial.stat.timeSaved" = "Typing Saved";
 "trial.stat.sessions" = "Total Sessions";
-"trial.howToContinue.title" = "Keep Using TypeZero Unlimited (Zero Subscription)";
+"trial.howToContinue.title" = "Keep Using DictaZero Unlimited (Zero Subscription)";
 "trial.howToContinue.body" = "Connect your own API key (OpenAI / Groq / Claude / Gemini / DeepSeek) in 2 minutes to pay only raw API cost, or switch to 100% local offline SenseVoice for $0 forever.";
 "trial.action.bindKey" = "Connect Own API Key (2-Min Setup)";
 "trial.action.guide" = "View BYOK Setup Guide ↗";
@@ -526,7 +528,7 @@
 "settings.mic.test" = "Test Mic";
 "settings.mic.bluetoothNotice" = "Note: Bluetooth headsets briefly switch to call mode during recording and restore stereo audio immediately afterward.";
 "settings.mic.testingHint" = "Testing mic · Speak to check level";
-"settings.account.sectionTitle" = "TypeZero Account";
+"settings.account.sectionTitle" = "DictaZero Account";
 "settings.account.usageSummary" = "Dictated %d chars · ~%.1f hrs saved";
 "settings.account.expired" = "Expired";
 "settings.account.exhausted" = "Used Up";
@@ -536,7 +538,7 @@
 "settings.account.apiGuide" = "API Guide ↗";
 "settings.account.refresh" = "Refresh";
 "settings.account.signOut" = "Sign Out";
-"settings.account.guestTitle" = "Sign in to claim 1 month of free TypeZero Cloud";
+"settings.account.guestTitle" = "Sign in to activate DictaZero AI";
 "settings.account.guestSubtitle" = "Includes 30 days (300 min speech + 1,500 AI polishes), zero setup required";
 "settings.account.claimNow" = "Claim Free →";
 "settings.voucher.sectionTitle" = "Voucher / Referral Code";
@@ -591,10 +593,10 @@
 "onboarding.ready.title" = "Final Step: Press \"%@\" to Speak";
 "onboarding.ready.subtitle" = "Press in Slack, Notion, Mail, VS Code, or any input box to insert clean text";
 "onboarding.ready.permsGranted" = "Microphone & Accessibility permissions ready";
-"onboarding.ready.permsNeeded" = "Grant Microphone & Accessibility so TypeZero can type at your cursor";
+"onboarding.ready.permsNeeded" = "Grant Microphone & Accessibility so DictaZero can type at your cursor";
 "onboarding.ready.accessibility" = "Accessibility";
 "onboarding.ready.grantAll" = "Grant Access";
-"onboarding.ready.finish" = "Start Using TypeZero";
+"onboarding.ready.finish" = "Start Using DictaZero";
 
 /* Audio Input Categories & Engines Sheets */
 "mic.cat.builtIn" = "Built-in Microphone";
@@ -602,6 +604,27 @@
 "mic.cat.headset" = "Headset Microphone";
 "mic.cat.other" = "Other Input";
 "engines.vip.stripRemaining" = "%d%% left · %d days left";
+"engines.vip.stripRemainingPermanent" = "%d%% left · Never expires";
+"engines.vip.permanentBadge" = "Never Expires";
+"engines.vip.guestAccountLabel" = "Device Account";
+"engines.vip.guestBannerRedeem" = "No login needed: redeem an official code directly, or verify email";
+"engines.vip.bindEmailBtn" = "Bind Email";
+"engines.vip.bindEmailHint" = "Binding an email merges your current device quota for cross-device sync.";
+"engines.vip.quotaTitle" = "Official Cloud Quota";
+"engines.vip.quotaRemainingLabel" = "Available Quota";
+"engines.vip.notActivatedHint" = "Not activated · Enter a redeem code below to start";
+"engines.vip.redeemSectionTitle" = "Redeem Code Top-Up";
+"engines.vip.redeemSectionBadge" = "No Login · Permanent";
+"engines.vip.redeemDesc" = "No API key needed. Enter an official code to top up anytime; quota stacks and never expires.";
+"engines.vip.redeemPlaceholder" = "Enter code (e.g. TZV-XXXX-XXXX)";
+"engines.vip.redeemAction" = "Redeem";
+"engines.vip.redeeming" = "Redeeming…";
+"engines.vip.recentRedemptions" = "Recent Redemptions";
+"engines.vip.rechargeTitle" = "Online Top-Up";
+"engines.vip.rechargeComingSoon" = "Coming Soon";
+"engines.vip.rechargeDesc" = "Self-serve top-up & custom amount recharge are coming soon. Please use a redeem code above for now.";
+"engines.vip.rechargeCustomAmount" = "Custom";
+"engines.vip.rechargeBtn" = "Top Up";
 "engines.vip.expired" = "Trial expired";
 "engines.vip.exhausted" = "Quota exhausted";
 "engines.vip.guestBanner" = "Verify email for 1 month of free managed cloud";
@@ -616,8 +639,10 @@
 "engines.vip.remainingLabel" = "Free Trial Remaining";
 "engines.vip.asrQuota" = "Speech %.1f / %d min";
 "engines.vip.llmQuota" = "Polish %d / %d runs";
+"engines.vip.monthlyAsrUsed" = "Active · %.1f min used";
+"engines.vip.monthlyLlmUsed" = "Polish %d runs";
 "engines.action.enableNow" = "Enable Now";
-"engines.vip.justClaimed" = "1 month of TypeZero managed cloud has been activated.";
+"engines.vip.justClaimed" = "DictaZero AI has been activated.";
 "engines.vip.emailPlaceholder" = "Enter your email";
 "engines.vip.sending" = "Sending…";
 "engines.vip.codeSentTo" = "6-digit code sent to %@";

@@ -4,6 +4,7 @@ import IOKit
 
 public struct CloudTrialSummary: Codable, Equatable, Sendable {
     public let status: String // "active" | "low" | "exhausted" | "expired" | "not_granted"
+    public let monthlyUnlimited: Bool?
     public let canUseAsr: Bool?
     public let canUseLlm: Bool?
     public let remainingPercent: Int
@@ -15,6 +16,10 @@ public struct CloudTrialSummary: Codable, Equatable, Sendable {
     public let llmUsedCount: Int
     public let llmQuotaCount: Int
     public let llmRemainingCount: Int
+
+    public var isMonthlyUnlimited: Bool {
+        monthlyUnlimited ?? (asrQuotaMinutes <= 0 && llmQuotaCount <= 0)
+    }
 
     public var isUsable: Bool {
         if let asr = canUseAsr { return asr }
@@ -34,9 +39,23 @@ public struct CloudTrialSummary: Codable, Equatable, Sendable {
     }
 }
 
+public struct CloudVipRedemptionRecord: Codable, Equatable, Sendable, Identifiable {
+    public let code: String
+    public let note: String?
+    public let amountCny: Double
+    public let durationDays: Int?
+    public let monthlyUnlimited: Bool?
+    public let asrMinutes: Int
+    public let llmCount: Int
+    public let redeemedAt: String?
+
+    public var id: String { code }
+}
+
 public struct CloudUserProfile: Codable, Equatable, Sendable {
     public let id: String
     public let email: String
+    public let isGuest: Bool?
     public let balanceCny: Double
     public let balanceMicroCny: Int64?
     public let totalUsedCny: Double
@@ -46,16 +65,27 @@ public struct CloudUserProfile: Codable, Equatable, Sendable {
     public let isBanned: Bool
     public let createdAt: String?
     public let trial: CloudTrialSummary?
+    public let redemptions: [CloudVipRedemptionRecord]?
+
+    public var isGuestAccount: Bool {
+        if let isGuest { return isGuest }
+        return email.lowercased().hasSuffix("@device.typezero.local")
+    }
+
+    public var displayAccountName: String {
+        isGuestAccount ? L10n.t("engines.vip.guestAccountLabel") : email
+    }
 
     enum CodingKeys: String, CodingKey {
-        case id, email, balanceCny, balanceMicroCny, totalUsedCny
-        case asrSecondsUsed, llmRequestsUsed, trialGranted, isBanned, createdAt, trial
+        case id, email, isGuest, balanceCny, balanceMicroCny, totalUsedCny
+        case asrSecondsUsed, llmRequestsUsed, trialGranted, isBanned, createdAt, trial, redemptions
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         email = try c.decode(String.self, forKey: .email)
+        isGuest = try c.decodeIfPresent(Bool.self, forKey: .isGuest)
         balanceCny = try c.decode(Double.self, forKey: .balanceCny)
         balanceMicroCny = try c.decodeIfPresent(Int64.self, forKey: .balanceMicroCny)
         totalUsedCny = try c.decode(Double.self, forKey: .totalUsedCny)
@@ -71,6 +101,7 @@ public struct CloudUserProfile: Codable, Equatable, Sendable {
             createdAt = nil
         }
         trial = try c.decodeIfPresent(CloudTrialSummary.self, forKey: .trial)
+        redemptions = try c.decodeIfPresent([CloudVipRedemptionRecord].self, forKey: .redemptions)
     }
 
     /// Unified semantic trial view — uses server `trial` payload when present and gracefully falls back for older gateways.
@@ -78,7 +109,7 @@ public struct CloudUserProfile: Codable, Equatable, Sendable {
         if let trial { return trial }
         if !trialGranted && balanceCny <= 0 {
             return CloudTrialSummary(
-                status: "not_granted", canUseAsr: false, canUseLlm: false,
+                status: "not_granted", monthlyUnlimited: false, canUseAsr: false, canUseLlm: false,
                 remainingPercent: 0, daysRemaining: 0, expiresAt: nil,
                 asrUsedMinutes: Double(asrSecondsUsed) / 60.0, asrQuotaMinutes: 300, asrRemainingMinutes: 0,
                 llmUsedCount: llmRequestsUsed, llmQuotaCount: 1500, llmRemainingCount: 0
@@ -91,7 +122,7 @@ public struct CloudUserProfile: Codable, Equatable, Sendable {
         let remLlm = max(0, 1500 - llmRequestsUsed)
         let st = (balanceCny <= 0 || isBanned) ? "exhausted" : (pct <= 20 ? "low" : "active")
         return CloudTrialSummary(
-            status: st, canUseAsr: balanceCny > 0 && !isBanned, canUseLlm: balanceCny > 0 && !isBanned,
+            status: st, monthlyUnlimited: false, canUseAsr: balanceCny > 0 && !isBanned, canUseLlm: balanceCny > 0 && !isBanned,
             remainingPercent: pct, daysRemaining: nil, expiresAt: nil,
             asrUsedMinutes: usedMin, asrQuotaMinutes: 300, asrRemainingMinutes: remMin,
             llmUsedCount: llmRequestsUsed, llmQuotaCount: 1500, llmRemainingCount: remLlm
@@ -119,6 +150,14 @@ public struct CloudAuthSuccess: Codable, Sendable {
     public let isNew: Bool?
     public let grantedTrial: Bool?
     public let user: CloudUserProfile
+}
+
+public struct CloudVipRedeemResponse: Codable, Sendable {
+    public let ok: Bool
+    public let token: String
+    public let user: CloudUserProfile
+    public let redeemed: CloudVipRedemptionRecord?
+    public let message: String?
 }
 
 public struct CloudGoogleStartResponse: Codable, Sendable {
@@ -246,11 +285,14 @@ public enum CloudAuthClient {
         return "验证码已发送，请查收邮箱"
     }
 
-    public static func verifyEmailCode(email: String, code: String) async throws -> CloudAuthSuccess {
+    public static func verifyEmailCode(email: String, code: String, guestToken: String? = nil) async throws -> CloudAuthSuccess {
         guard let url = URL(string: "\(baseURL)/api/auth/email/verify") else { throw CloudAuthError.invalidURL }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let guestToken, !guestToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            req.setValue("Bearer \(guestToken.trimmingCharacters(in: .whitespacesAndNewlines))", forHTTPHeaderField: "Authorization")
+        }
         req.httpBody = try JSONSerialization.data(withJSONObject: [
             "email": email,
             "code": code,
@@ -260,6 +302,59 @@ public enum CloudAuthClient {
         let (data, resp) = try await session.data(for: req)
         try validateHTTP(resp, data: data)
         return try JSONDecoder().decode(CloudAuthSuccess.self, from: data)
+    }
+
+    public static func redeemVipCode(code: String, existingToken: String? = nil) async throws -> CloudVipRedeemResponse {
+        let clean = normalizedVoucherCode(code)
+        guard !clean.isEmpty else {
+            throw CloudAuthError.serverError("请先输入官方兑换码（如 TZV-XXXX-XXXX）")
+        }
+        guard let url = URL(string: "\(baseURL)/api/vip/redeem") else { throw CloudAuthError.invalidURL }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let existingToken, !existingToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            req.setValue("Bearer \(existingToken.trimmingCharacters(in: .whitespacesAndNewlines))", forHTTPHeaderField: "Authorization")
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "code": clean,
+            "deviceId": persistentDeviceId,
+            "platform": "macos"
+        ])
+        let (data, resp) = try await session.data(for: req)
+        try validateHTTP(resp, data: data)
+        return try JSONDecoder().decode(CloudVipRedeemResponse.self, from: data)
+    }
+
+    public static func submitVipCodeApplication(
+        useCase: String,
+        occupation: String,
+        reason: String,
+        contact: String,
+        existingToken: String? = nil
+    ) async throws -> String {
+        guard let url = URL(string: "\(baseURL)/api/vip/apply") else { throw CloudAuthError.invalidURL }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let existingToken, !existingToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            req.setValue("Bearer \(existingToken.trimmingCharacters(in: .whitespacesAndNewlines))", forHTTPHeaderField: "Authorization")
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "useCase": useCase,
+            "occupation": occupation,
+            "reason": reason,
+            "contact": contact,
+            "deviceId": persistentDeviceId,
+            "platform": "macos"
+        ])
+        let (data, resp) = try await session.data(for: req)
+        try validateHTTP(resp, data: data)
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let msg = obj["message"] as? String, !msg.isEmpty {
+            return msg
+        }
+        return "申请已发送给作者！审核通过后将尽快向您发放官方兑换码。"
     }
 
     public static func startGoogleLogin() async throws -> CloudGoogleStartResponse {
@@ -328,7 +423,7 @@ public enum CloudAuthClient {
 
     private static func validateHTTP(_ response: URLResponse, data: Data) throws {
         guard let http = response as? HTTPURLResponse else {
-            throw CloudAuthError.serverError("无法连接 TypeZero 云端服务")
+            throw CloudAuthError.serverError("无法连接云端服务")
         }
         guard (200...299).contains(http.statusCode) else {
             if let errObj = try? JSONDecoder().decode(CloudErrorResponse.self, from: data),

@@ -52,13 +52,14 @@ public struct MainDashboardView: View {
         let silkAsset = isDark ? "sidebar-silk-dark" : "sidebar-silk-light"
 
         return VStack(alignment: .leading, spacing: 5) {
-            // Crystal-Glass 3D Brand Lockup
+            // Crystal-Glass 3D Brand Lockup (Language-Adaptive Name + Logo)
             HStack(spacing: 11) {
-                TZBrandEmblemView(size: 40)
-                Text("TypeZero")
-                    .font(TZFont.brand(19))
+                TZBrandEmblemView(size: 40, language: appState.resolvedAppLanguage)
+                Text(L10n.t("brand.name"))
+                    .font(TZFont.brand(18))
                     .tracking(-0.3)
                     .foregroundStyle(TZTheme.inkPrimary)
+                    .lineLimit(1)
                 Spacer()
             }
             .padding(.horizontal, 6)

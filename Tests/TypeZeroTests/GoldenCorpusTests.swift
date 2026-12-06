@@ -151,4 +151,38 @@ struct GoldenCorpusTests {
         #expect(decoded.speechLocale == tc.expectedSpeechLocale)
         #expect(decoded.enableLiveInlineTyping == tc.expectedInlineTyping)
     }
+
+    @Test("Submit-time AutoLearn captures rapid pre-Enter homophone fixes (e.g. 杨木路/量目录 -> 良睦路) while blocking IME preedit")
+    @MainActor
+    func submitTimeAutoLearnRegression() {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("tz_autolearn_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.trashItem(at: tmpDir, resultingItemURL: nil) }
+        let appState = AppState(forQAPreview: true, isolatedStorageDirectory: tmpDir)
+
+        // Case 1: Live box already cleared by Enter, fallback to cached pre-send snapshot (杨木路 -> 良睦路)
+        let ok1 = appState.evaluateAutoLearnOnSubmit(
+            injectedText: "杨木路的牌子不用立在路上，还是放在墙上吧。\n\n还是要稍微没有这种违和感。",
+            liveBoxValue: "",
+            lastObservedSnapshot: "良睦路的牌子不用立在路上，还是放在墙上吧。\n\n还是要稍微没有这种违和感。"
+        )
+        #expect(ok1 == true)
+        #expect(appState.lexiconStore.entries.contains { $0.category == .autoLearned && ($0.term == "良睦路" || $0.term == "良睦") })
+
+        // Case 2: Live box still holds edited text on Enter keyDown (量目录 -> 良睦路)
+        let ok2 = appState.evaluateAutoLearnOnSubmit(
+            injectedText: "量目录这个我手动纠错了很多次，但都没有生效，怎么回事啊？",
+            liveBoxValue: "良睦路这个我手动纠错了很多次，但都没有生效，怎么回事啊？",
+            lastObservedSnapshot: nil
+        )
+        #expect(ok2 == true)
+        #expect(appState.lexiconStore.entries.contains { $0.category == .autoLearned && ($0.term == "良睦路" || $0.term == "良睦") })
+
+        // Case 3: Uncommitted IME Pinyin preedit is still strictly blocked on Enter
+        let blocked = appState.evaluateAutoLearnOnSubmit(
+            injectedText: "量目录这个我手动纠错了很多次",
+            liveBoxValue: "liang'mu'lu这个我手动纠错了很多次",
+            lastObservedSnapshot: nil
+        )
+        #expect(blocked == false)
+    }
 }

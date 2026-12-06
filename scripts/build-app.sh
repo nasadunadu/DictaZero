@@ -79,24 +79,60 @@ if [ -d "$SPM_RES_BUNDLE" ]; then
     ditto "$SPM_RES_BUNDLE" "$RESOURCES_DIR/TypeZero_TypeZeroKit.bundle"
 fi
 
-# Provide localized macOS permission dialog descriptions (InfoPlist.strings)
+# Provide localized macOS display name & permission dialog descriptions (InfoPlist.strings)
 mkdir -p "$RESOURCES_DIR/zh-Hans.lproj" "$RESOURCES_DIR/en.lproj" "$RESOURCES_DIR/ja.lproj"
 cat > "$RESOURCES_DIR/zh-Hans.lproj/InfoPlist.strings" <<'EOF'
-"NSMicrophoneUsageDescription" = "TypeZero 需要访问麦克风以通过本地或云端语音引擎实时转写文字。";
-"NSSpeechRecognitionUsageDescription" = "TypeZero 备用系统语音识别权限。";
+"CFBundleDisplayName" = "言说输入法";
+"CFBundleName" = "言说输入法";
+"NSMicrophoneUsageDescription" = "言说输入法需要访问麦克风以通过本地或云端语音引擎实时转写文字。";
+"NSSpeechRecognitionUsageDescription" = "言说输入法备用系统语音识别权限。";
 EOF
 cat > "$RESOURCES_DIR/en.lproj/InfoPlist.strings" <<'EOF'
-"NSMicrophoneUsageDescription" = "TypeZero needs microphone access to transcribe your speech in real time using local or cloud speech engines.";
-"NSSpeechRecognitionUsageDescription" = "Optional macOS system speech recognition fallback for TypeZero.";
+"CFBundleDisplayName" = "DictaZero";
+"CFBundleName" = "DictaZero";
+"NSMicrophoneUsageDescription" = "DictaZero needs microphone access to transcribe your speech in real time using local or cloud speech engines.";
+"NSSpeechRecognitionUsageDescription" = "Optional macOS system speech recognition fallback for DictaZero.";
 EOF
 cat > "$RESOURCES_DIR/ja.lproj/InfoPlist.strings" <<'EOF'
-"NSMicrophoneUsageDescription" = "TypeZero はローカルまたはクラウド音声エンジンでリアルタイムに文字起こしを行うため、マイクへのアクセスが必要です。";
-"NSSpeechRecognitionUsageDescription" = "TypeZero の予備システム音声認識権限です。";
+"CFBundleDisplayName" = "言説入力";
+"CFBundleName" = "言説入力";
+"NSMicrophoneUsageDescription" = "言説入力はローカルまたはクラウド音声エンジンでリアルタイムに文字起こしを行うため、マイクへのアクセスが必要です。";
+"NSSpeechRecognitionUsageDescription" = "言説入力の予備システム音声認識権限です。";
 EOF
 
 ICONSET_TMP="$(mktemp -d -t typezero_iconset).iconset"
 mkdir -p "$ICONSET_TMP"
-swift "$ROOT_DIR/scripts/generate-icon.swift" "$ICONSET_TMP"
+if [ -f "$ROOT_DIR/Resources/UIKitAssets/brand-logo.png" ]; then
+    python3 - "$ROOT_DIR/Resources/UIKitAssets/brand-logo.png" "$ICONSET_TMP" <<'PYEOF'
+import os, sys
+from PIL import Image
+
+src = Image.open(sys.argv[1]).convert("RGBA")
+out_dir = sys.argv[2]
+# macOS Big Sur/Sequoia standard 824px tile centered on 1024px transparent canvas
+canvas = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
+tile = src.resize((824, 824), Image.Resampling.LANCZOS)
+canvas.paste(tile, (100, 100), tile)
+
+sizes = [
+    ("icon_16x16.png", 16),
+    ("icon_16x16@2x.png", 32),
+    ("icon_32x32.png", 32),
+    ("icon_32x32@2x.png", 64),
+    ("icon_128x128.png", 128),
+    ("icon_128x128@2x.png", 256),
+    ("icon_256x256.png", 256),
+    ("icon_256x256@2x.png", 512),
+    ("icon_512x512.png", 512),
+    ("icon_512x512@2x.png", 1024),
+]
+for name, sz in sizes:
+    canvas.resize((sz, sz), Image.Resampling.LANCZOS).save(os.path.join(out_dir, name), "PNG")
+PYEOF
+    echo "Generated unified brand AppIcon.icns from Resources/UIKitAssets/brand-logo.png"
+else
+    swift "$ROOT_DIR/scripts/generate-icon.swift" "$ICONSET_TMP"
+fi
 iconutil -c icns "$ICONSET_TMP" -o "$RESOURCES_DIR/AppIcon.icns"
 /usr/bin/trash "$ICONSET_TMP" 2>/dev/null || mv "$ICONSET_TMP" ~/.Trash/ 2>/dev/null || true
 
@@ -124,7 +160,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <key>CFBundleName</key>
     <string>${APP_NAME}</string>
     <key>CFBundleDisplayName</key>
-    <string>TypeZero</string>
+    <string>言说输入法</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -138,9 +174,9 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>TypeZero 需要访问麦克风以通过本地 SenseVoice-Small 模型实时语音转文字。</string>
+    <string>言说输入法需要访问麦克风以通过本地或云端语音引擎实时语音转文字。</string>
     <key>NSSpeechRecognitionUsageDescription</key>
-    <string>TypeZero 备用系统语音识别权限。</string>
+    <string>言说输入法备用系统语音识别权限。</string>
 </dict>
 </plist>
 EOF

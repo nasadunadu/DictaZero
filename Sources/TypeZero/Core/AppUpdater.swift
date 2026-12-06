@@ -225,7 +225,7 @@ public enum AppUpdater {
             throw AppUpdaterError.appNotFoundInDMG
         }
 
-        onProgress(0.94, "正在准备新版本 TypeZero \(manifest.tag)…")
+        onProgress(0.94, "正在准备新版本 \(L10n.t("brand.name")) \(manifest.tag)…")
         let stagedApp = workDir.appendingPathComponent("TypeZero.app", isDirectory: true)
         let dittoRes = try runProcess("/usr/bin/ditto", arguments: [mountedApp.path, stagedApp.path])
         guard dittoRes.status == 0 else {

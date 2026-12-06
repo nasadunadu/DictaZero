@@ -137,6 +137,10 @@ public final class AppState: ObservableObject {
     @Published public var isCloudAuthBusy: Bool = false
     @Published public var isWaitingGoogleOAuth: Bool = false
     @Published public var cloudAuthMessage: String = ""
+    @Published public var vipRedeemCodeInput: String = ""
+    @Published public var isRedeemingVipCode: Bool = false
+    @Published public var vipRedeemFeedback: String = ""
+    @Published public var vipRedeemIsError: Bool = false
     private var googlePollTask: Task<Void, Never>? = nil
 
     public var hasOwnVolcSpeechKey: Bool {
@@ -284,6 +288,7 @@ public final class AppState: ObservableObject {
     private var permissionPollTimer: Timer? = nil
     private var workspaceActivateObserver: NSObjectProtocol? = nil
     var llmKeepAliveTask: Task<Void, Never>? = nil
+    var activeAutoLearnSession: AutoLearnObservationSession? = nil
     private var terminationSignalSources: [DispatchSourceSignal] = []
 
     private let historyURL: URL
@@ -514,12 +519,12 @@ public final class AppState: ObservableObject {
                 if manual {
                     skippedUpdateVersion = ""
                     UserDefaults.standard.removeObject(forKey: "tz_skipped_update_version")
-                    statusBanner = "🎉 发现新版本 TypeZero \(manifest.tag)（当前 v\(currentAppVersion)），可一键自动更新并重启"
+                    statusBanner = "🎉 发现新版本 \(L10n.t("brand.name")) \(manifest.tag)（当前 v\(currentAppVersion)），可一键自动更新并重启"
                 }
             } else {
                 availableUpdate = nil
                 if manual {
-                    statusBanner = "✅ 当前已是最新版本 TypeZero v\(currentAppVersion)"
+                    statusBanner = "✅ 当前已是最新版本 \(L10n.t("brand.name")) v\(currentAppVersion)"
                 }
             }
             updateStatusText = ""
@@ -541,7 +546,7 @@ public final class AppState: ObservableObject {
         guard !isInstallingUpdate, let manifest = availableUpdate else { return }
         isInstallingUpdate = true
         updateDownloadProgress = 0.02
-        updateStatusText = "正在准备下载 TypeZero \(manifest.tag)…"
+        updateStatusText = "正在准备下载 \(L10n.t("brand.name")) \(manifest.tag)…"
 
         do {
             let willAutoRelaunch = try await AppUpdater.downloadAndInstallMacOSUpdate(manifest: manifest) { [weak self] frac, status in
@@ -552,7 +557,7 @@ public final class AppState: ObservableObject {
                 }
             }
             if willAutoRelaunch {
-                statusBanner = "✨ 正在重启并切换至 TypeZero \(manifest.tag)…"
+                statusBanner = "✨ 正在重启并切换至 \(L10n.t("brand.name")) \(manifest.tag)…"
                 UserDefaults.standard.synchronize()
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 NSApplication.shared.terminate(nil)
@@ -563,7 +568,7 @@ public final class AppState: ObservableObject {
                 }
             } else {
                 isInstallingUpdate = false
-                statusBanner = "📦 已打开 TypeZero \(manifest.tag) 安装镜像，拖入 Applications 覆盖即可完成更新"
+                statusBanner = "📦 已打开 \(L10n.t("brand.name")) \(manifest.tag) 安装镜像，拖入 Applications 覆盖即可完成更新"
             }
         } catch {
             isInstallingUpdate = false
@@ -694,6 +699,7 @@ public final class AppState: ObservableObject {
             self?.cancelDictationSession()
         }
         hotkeyMonitor.onUserSubmitKeyPressed = { [weak self] in
+            self?.handleAutoLearnBeforeSubmitEnter()
             self?.handleUserPressedSubmitEnter()
         }
     }
@@ -1090,14 +1096,14 @@ public final class AppState: ObservableObject {
                 if hasPersonalBYOKASRReady {
                     // Pre-configured personal key seamlessly takes over with zero interruption!
                     let msg = trial.isExpired
-                        ? "🎉 1 个月 TypeZero 自研云端引擎体验期已满，已自动无缝切换至你预置的个人引擎！"
-                        : "🎉 TypeZero 自研云端引擎免费体验额度已用完，已自动无缝切换至你预置的个人引擎！"
+                        ? "🎉 \(L10n.t("brand.shortName"))自研大模型体验期已满，已自动无缝切换至你预置的个人引擎！"
+                        : "🎉 \(L10n.t("brand.shortName"))自研大模型份额已用完，已自动无缝切换至你预置的个人引擎！"
                     cloudAuthMessage = msg
                     statusBanner = msg
                 } else {
                     cloudAuthMessage = trial.isExpired
-                        ? "1 个月 TypeZero 自研云端引擎体验已到期，绑定个人 API Key 或切本机离线即可继续使用"
-                        : "TypeZero 自研云端引擎免费体验额度已用完，绑定个人 API Key 或切本机离线即可继续使用"
+                        ? "\(L10n.t("brand.shortName"))自研大模型体验已到期，可申请新兑换码或切换自定义引擎"
+                        : "\(L10n.t("brand.shortName"))自研大模型份额已用完，可向作者申请补充兑换码或切换自定义引擎"
                     if triggerGraduationIfEnded {
                         presentTrialGraduationSheetOnceIfNeeded(for: profile.email)
                     }
@@ -1179,12 +1185,94 @@ public final class AppState: ObservableObject {
         cloudAuthMessage = ""
         defer { isCloudAuthBusy = false }
         do {
-            let res = try await CloudAuthClient.verifyEmailCode(email: email, code: code)
+            let existingToken = KeychainHelper.loadCloudJWT().trimmingCharacters(in: .whitespacesAndNewlines)
+            let guestToken = (cloudUser?.isGuestAccount == true && !existingToken.isEmpty) ? existingToken : nil
+            let res = try await CloudAuthClient.verifyEmailCode(email: email, code: code, guestToken: guestToken)
             applyCloudAuthSuccess(token: res.token, user: res.user, grantedTrial: res.grantedTrial ?? false)
             cloudCodeInput = ""
             cloudCodeSent = false
         } catch {
             cloudAuthMessage = "❌ \(error.localizedDescription)"
+        }
+    }
+
+    @discardableResult
+    public func redeemVipCode() async -> Bool {
+        let clean = CloudAuthClient.normalizedVoucherCode(vipRedeemCodeInput)
+        guard !clean.isEmpty else {
+            vipRedeemIsError = true
+            vipRedeemFeedback = "请先输入官方兑换码（如 TZV-XXXX-XXXX）"
+            return false
+        }
+        let isValidVipFormat = clean.hasPrefix("TZV-") && clean.count >= 11 && clean.allSatisfy { $0.isASCII && ($0.isUppercase || $0.isNumber || $0 == "-") }
+        if !isValidVipFormat {
+            vipRedeemIsError = true
+            if CloudAuthClient.isVoucherCode(clean) {
+                vipRedeemFeedback = "这是旧版豆包单引擎兑换码（TZ- 开头），请在「自定义引擎 → 豆包语音 2.0」中使用；官方兑换码为 TZV- 开头"
+            } else {
+                vipRedeemFeedback = "兑换码格式有误，请检查后重试（应类似 TZV-XXXX-XXXX）"
+            }
+            return false
+        }
+        isRedeemingVipCode = true
+        vipRedeemFeedback = ""
+        vipRedeemIsError = false
+        defer { isRedeemingVipCode = false }
+
+        do {
+            let existingToken = KeychainHelper.loadCloudJWT().trimmingCharacters(in: .whitespacesAndNewlines)
+            let res = try await CloudAuthClient.redeemVipCode(
+                code: clean,
+                existingToken: existingToken.isEmpty ? nil : existingToken
+            )
+            KeychainHelper.saveCloudJWT(res.token)
+            cloudUser = res.user
+            vipRedeemCodeInput = ""
+            llmConfig.useOfficialCloudTrial = true
+            llmConfig.selectASRProvider(.volcSeedASR)
+            UserDefaults.standard.removeObject(forKey: "tz_trial_graduated_shown_\(res.user.email.lowercased())")
+            syncASREngineConfig()
+
+            let msg = res.message ?? "兑换成功，官方自研额度已到账（永不过期）"
+            vipRedeemIsError = false
+            vipRedeemFeedback = msg
+            cloudAuthMessage = msg
+            statusBanner = "👑 \(msg)"
+            return true
+        } catch {
+            vipRedeemIsError = true
+            vipRedeemFeedback = error.localizedDescription
+            return false
+        }
+    }
+
+    public func submitVipCodeApplication(
+        useCase: String,
+        occupation: String,
+        reason: String,
+        contact: String
+    ) async -> (ok: Bool, message: String) {
+        let cleanUseCase = useCase.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanOcc = occupation.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanReason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanContact = contact.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !cleanUseCase.isEmpty else { return (false, "请填写您的使用场景") }
+        guard !cleanOcc.isEmpty else { return (false, "请填写您的职业") }
+        guard !cleanReason.isEmpty else { return (false, "请填写申请理由") }
+
+        do {
+            let existingToken = KeychainHelper.loadCloudJWT().trimmingCharacters(in: .whitespacesAndNewlines)
+            let msg = try await CloudAuthClient.submitVipCodeApplication(
+                useCase: cleanUseCase,
+                occupation: cleanOcc,
+                reason: cleanReason,
+                contact: cleanContact,
+                existingToken: existingToken.isEmpty ? nil : existingToken
+            )
+            return (true, msg)
+        } catch {
+            return (false, error.localizedDescription)
         }
     }
 
@@ -1260,7 +1348,7 @@ public final class AppState: ObservableObject {
             }
             llmConfig.useOfficialCloudTrial = true
             llmConfig.selectASRProvider(.volcSeedASR)
-            statusBanner = "✦ 已切换至 TypeZero 自研云端引擎（免配置极速模式）"
+            statusBanner = "✦ 已切换至 \(L10n.t("brand.shortName"))自研大模型（免配置极速模式）"
         } else {
             llmConfig.useOfficialCloudTrial = false
             statusBanner = "🔑 已切换至自定义引擎模式（个人 API Key / 本机离线）"
@@ -1986,7 +2074,8 @@ public final class AppState: ObservableObject {
     }
 
     func resolveOwnAppDictationRoute(forceStylePreviewReplace: Bool) -> OwnAppDictationRoute {
-        let responder = NSApp.keyWindow?.firstResponder ?? NSApp.mainWindow?.firstResponder
+        let app: NSApplication? = NSApp
+        let responder = app?.keyWindow?.firstResponder ?? app?.mainWindow?.firstResponder
         if forceStylePreviewReplace {
             let previewBox: WeakTextViewBox? = {
                 if let tv = responder as? TZIMESafeTextView, tv.editorRole == .stylePreviewRawInput {
@@ -2105,43 +2194,8 @@ public final class AppState: ObservableObject {
     // Core dictation lifecycle (`beginDictationSession`, `finishDictationSession`, `cancelDictationSession`,
     // `handleUserPressedSubmitEnter`, `syncASREngineConfig`) lives isolated inside:
     // `Sources/TypeZero/DictationCore/AppState+DictationCoordinator.swift`
-
-    func scheduleAutoLearnObservation(injectedText: String, expectedBundleID: String, wasInsideSandbox: Bool) {
-        let generationCount = history.count
-        Task { @MainActor [weak self] in
-            var snapshots: [String] = []
-            // Two-sample stability debounce (5.5s -> +1.6s -> +1.8s): only learn once two consecutive reads match identically,
-            // preventing half-typed macOS Pinyin IME preedit strings (e.g. `xianche`, `ei'chang`) from polluting lexicon.json.
-            for waitSec in [5.5, 1.6, 1.8] {
-                try? await Task.sleep(nanoseconds: UInt64(waitSec * 1_000_000_000))
-                guard let self, !self.isSessionActive, self.history.count == generationCount else { return }
-
-                let editedBox: String?
-                if wasInsideSandbox {
-                    editedBox = self.sandboxText
-                } else {
-                    let currentFront = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
-                    guard currentFront == expectedBundleID else {
-                        snapshots.removeAll()
-                        continue
-                    }
-                    editedBox = ContextInjector.readCurrentFocusedValue()
-                }
-                guard let boxVal = editedBox, !boxVal.isEmpty else {
-                    snapshots.removeAll()
-                    continue
-                }
-                snapshots.append(boxVal)
-
-                if let stableBox = PersonalLexiconStore.stableEditedSnapshot(injectedText: injectedText, samples: snapshots) {
-                    if let learned = self.lexiconStore.learnFromManualEditIfApplicable(injectedText: injectedText, editedBoxValue: stableBox) {
-                        self.statusBanner = "✨ 自学习词典已自动记住纠偏：「\(learned.wrong)」➔「\(learned.corrected)」"
-                    }
-                    return
-                }
-            }
-        }
-    }
+    // Post-dictation AutoLearn observation & submit-time flush live inside:
+    // `Sources/TypeZero/Core/AppState+AutoLearn.swift`
 
     func scheduleIdleReset(after seconds: Double) {
         idleResetTask?.cancel()

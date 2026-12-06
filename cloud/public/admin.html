@@ -53,7 +53,39 @@
       <div class="kpis" id="kpiGrid"></div>
 
       <div class="card">
-        <h3 style="margin:0 0 12px;font-size:15px;">🎟️ 豆包语音兑换码（朋友专用 · 默认 500 分钟 ≈ ¥5）</h3>
+        <h3 style="margin:0 0 12px;font-size:15px;">👑 官方自研 VIP 兑换码（¥5 高值保护 · 没用完自然延续 · 用完再申）</h3>
+        <div class="row" style="margin-bottom:12px;">
+          <label>备注 <input id="vipNote" type="text" placeholder="如：老王 / 好友内测" style="width:160px" /></label>
+          <label>高值总额上限(¥) <input id="vipAmountCny" type="number" step="1" min="0.5" value="5" style="width:76px" /></label>
+          <label>数量 <input id="vipCount" type="number" min="1" max="50" value="1" style="width:64px" /></label>
+          <button onclick="createVipCodes()">+ 生成兑换码</button>
+          <span class="mono" style="color:var(--muted);font-size:11.5px;">未用完自然延续不过期 · 触发 ¥5 熔断后由作者审发新码</span>
+        </div>
+        <div id="newlyCreatedVipBox" class="hidden" style="background:var(--lilac);border:1px solid rgba(90,70,232,.22);border-radius:10px;padding:10px 14px;margin-bottom:12px;font-size:12.5px;"></div>
+        <div style="overflow-x:auto">
+          <table>
+            <thead>
+              <tr><th>官方兑换码（点击复制）</th><th>备注</th><th>高值总额保护</th><th>状态</th><th>兑换账户 / 时间</th><th>操作</th></tr>
+            </thead>
+            <tbody id="vipCodesBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin:0 0 12px;font-size:15px;">📩 用户兑换码申请记录（有余额不可重复申请 · 用完可申请补充）</h3>
+        <div style="overflow-x:auto">
+          <table>
+            <thead>
+              <tr><th>职业</th><th>使用场景</th><th>申请理由</th><th>联系方式</th><th>时间</th><th>操作</th></tr>
+            </thead>
+            <tbody id="vipApplicationsBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin:0 0 12px;font-size:15px;">🎟️ 豆包语音兑换码（旧版纯 ASR · 默认 500 分钟 ≈ ¥5）</h3>
         <div class="row" style="margin-bottom:12px;">
           <label>朋友备注 <input id="vNote" type="text" placeholder="如：老王 / Jeff" style="width:150px" /></label>
           <label>额度（分钟） <input id="vMinutes" type="number" step="10" min="1" value="500" style="width:95px" /></label>
@@ -163,13 +195,75 @@
         const vouchers = d.vouchers || [];
         const activatedVouchers = vouchers.filter((v) => v.activated).length;
         const totalVoucherUsedMin = vouchers.reduce((acc, v) => acc + Number(v.usedMinutes || 0), 0);
+        const vipCodes = d.vipCodes || [];
+        const redeemedVipCount = vipCodes.filter((c) => c.redeemed).length;
 
         document.getElementById("kpiGrid").innerHTML = `
+          <div class="card"><div class="kpi-val">${vipCodes.length}</div><div class="kpi-label">官方 VIP 兑换码（已兑换 ${redeemedVipCount} · 待兑换 ${vipCodes.length - redeemedVipCount}）</div></div>
           <div class="card"><div class="kpi-val">${vouchers.length}</div><div class="kpi-label">豆包兑换码（已激活 ${activatedVouchers} · 累计 ${totalVoucherUsedMin.toFixed(1)} 分钟）</div></div>
-          <div class="card"><div class="kpi-val">${d.totalUsers}</div><div class="kpi-label">邮箱注册用户（已领体验金 ${d.trialUsers}）</div></div>
-          <div class="card"><div class="kpi-val">¥${d.budget.todaySpentCny.toFixed(3)}</div><div class="kpi-label">今日消耗 / 上限 ¥${d.budget.dailyBudgetCny}</div></div>
-          <div class="card"><div class="kpi-val" style="color:${d.budget.withinBudget ? "var(--green)" : "var(--red)"}">${d.budget.withinBudget ? "运行中" : "已熔断"}</div><div class="kpi-label">累计 ¥${d.budget.totalSpentCny.toFixed(3)} / 上限 ¥${d.budget.totalBudgetCny}</div></div>
+          <div class="card"><div class="kpi-val">${d.totalUsers}</div><div class="kpi-label">用户总数（已激活云端 ${d.trialUsers}）</div></div>
+          <div class="card"><div class="kpi-val" style="color:${d.budget.withinBudget ? "var(--green)" : "var(--red)"}">¥${d.budget.todaySpentCny.toFixed(3)}</div><div class="kpi-label">今日 / 累计 ¥${d.budget.totalSpentCny.toFixed(3)}（${d.budget.withinBudget ? "运行中" : "已熔断"}）</div></div>
         `;
+
+        document.getElementById("vipCodesBody").innerHTML = vipCodes.length === 0
+          ? `<tr><td colspan="6" style="color:var(--muted);text-align:center;padding:16px;">尚未生成官方自研 VIP 兑换码，上方输入金额和备注即可一键发码。</td></tr>`
+          : vipCodes.map((c) => {
+              const fmtTime = (iso) => {
+                if (!iso) return "";
+                const dt = new Date(iso);
+                return Number.isNaN(dt.getTime()) ? "" : dt.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+              };
+              const badge = c.redeemed
+                ? `<span class="pill ok">✓ 已兑换</span>`
+                : c.revoked
+                  ? `<span class="pill warn" style="background:rgba(209,50,60,.12);color:var(--red);">已停用</span>`
+                  : `<span class="pill" style="background:var(--lilac);color:var(--violet);">待兑换</span>`;
+              const who = c.redeemed
+                ? `${escapeHtml(c.redeemedByEmail || "-")} · ${fmtTime(c.redeemedAt)}`
+                : "尚未使用";
+              const actions = c.redeemed
+                ? `<span style="color:var(--muted);font-size:12px;">已核销</span>`
+                : c.revoked
+                  ? `<button class="sec" onclick="toggleVipCodeStatus('${c.code}','active')">恢复</button>`
+                  : `<button class="sec" onclick="toggleVipCodeStatus('${c.code}','revoked')">停用</button>`;
+              return `
+                <tr>
+                  <td class="mono"><button class="sec" style="padding:4px 8px;font-family:ui-monospace,Consolas,monospace;" onclick="copyText('${c.code}')">${c.code} 📋</button></td>
+                  <td>${escapeHtml(c.note || "-")}</td>
+                  <td class="mono"><strong>¥${Number(c.amountCny).toFixed(2)} 高值</strong>${c.monthlyUnlimited ? "（自然延续·不限次）" : ` · ${c.asrMinutes}分 / ${c.llmCount}次`}</td>
+                  <td>${badge}</td>
+                  <td style="font-size:12px;color:var(--muted);">${who}</td>
+                  <td>${actions}</td>
+                </tr>
+              `;
+            }).join("");
+
+        const vipApplications = d.vipApplications || [];
+        document.getElementById("vipApplicationsBody").innerHTML = vipApplications.length === 0
+          ? `<tr><td colspan="6" style="color:var(--muted);text-align:center;padding:16px;">暂无用户提交兑换码申请。</td></tr>`
+          : vipApplications.map((a) => {
+              const dt = a.created_at ? new Date(a.created_at) : null;
+              const ts = dt && !Number.isNaN(dt.getTime())
+                ? dt.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
+                : "-";
+              const noteSuggestion = `${a.occupation || "用户"}${a.contact ? "·" + a.contact : ""}`.slice(0, 60);
+              const kindBadge = a.kind === "topup"
+                ? `<span class="pill warn" style="margin-left:6px;">🔥 用完申请补充</span>`
+                : `<span class="pill" style="margin-left:6px;background:var(--lilac);color:var(--violet);">首次申请</span>`;
+              return `
+                <tr>
+                  <td><strong>${escapeHtml(a.occupation || "-")}</strong>${kindBadge}</td>
+                  <td>${escapeHtml(a.use_case || "-")}</td>
+                  <td style="max-width:260px;">${escapeHtml(a.reason || "-")}</td>
+                  <td class="mono">${escapeHtml(a.contact || a.user_email || "-")}</td>
+                  <td class="mono" style="color:var(--muted);font-size:12px;">${ts}</td>
+                  <td style="white-space:nowrap;">
+                    <button class="sec" onclick="quickIssueMonthlyCode(${JSON.stringify(noteSuggestion)})">一键发码</button>
+                    <button class="sec" onclick="prefillVipCodeNote(${JSON.stringify(noteSuggestion)})">填备注</button>
+                  </td>
+                </tr>
+              `;
+            }).join("");
 
         document.getElementById("vouchersBody").innerHTML = vouchers.length === 0
           ? `<tr><td colspan="7" style="color:var(--muted);text-align:center;padding:16px;">尚未生成豆包语音兑换码，上方填好朋友备注和分钟数即可一键生成。</td></tr>`
@@ -310,6 +404,66 @@
       } catch {
         prompt("请复制：", txt);
       }
+    }
+
+    function prefillVipCodeNote(note) {
+      const el = document.getElementById("vipNote");
+      if (el) {
+        el.value = note;
+        el.focus();
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }
+
+    async function quickIssueMonthlyCode(note) {
+      const noteEl = document.getElementById("vipNote");
+      const daysEl = document.getElementById("vipDurationDays");
+      const amtEl = document.getElementById("vipAmountCny");
+      const cntEl = document.getElementById("vipCount");
+      if (noteEl) noteEl.value = note;
+      if (daysEl) daysEl.value = "30";
+      if (amtEl) amtEl.value = "5";
+      if (cntEl) cntEl.value = "1";
+      await createVipCodes();
+      const box = document.getElementById("newlyCreatedVipBox");
+      if (box) box.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+
+    async function createVipCodes() {
+      const note = document.getElementById("vipNote").value.trim();
+      const amountCny = Number(document.getElementById("vipAmountCny").value || 5);
+      const count = Number(document.getElementById("vipCount").value || 1);
+      try {
+        const res = await api("/api/admin/vip-codes", {
+          method: "POST",
+          body: JSON.stringify({ note, amountCny, count }),
+        });
+        const box = document.getElementById("newlyCreatedVipBox");
+        const list = res.vipCodes || [];
+        const codesText = list.map((c) => `${c.code}${c.note ? " (" + c.note + ")" : ""} · ¥${c.amountCny}高值`).join("\n");
+        const shareText = list.length === 1
+          ? `这是你的言说输入法（DictaZero）自研大模型 VIP 兑换码：${list[0].code}（畅用不限次，未用完自然延续不过期，用完后可再次申请补充）。打开软件「语音/文字引擎 → 自研大模型」，粘贴兑换即可免配置直用！`
+          : codesText;
+        box.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div><strong>🎉 已生成 ${list.length} 个官方兑换码：</strong><span class="mono">${list.map((c) => c.code).join(" , ")}</span></div>
+            <button class="sec" onclick="copyText(${JSON.stringify(shareText)})">一键复制发给用户</button>
+          </div>
+        `;
+        box.classList.remove("hidden");
+        document.getElementById("vipNote").value = "";
+        loadOverview();
+      } catch (e) {
+        alert("生成失败：" + e.message);
+      }
+    }
+
+    async function toggleVipCodeStatus(code, status) {
+      await api(`/api/admin/vip-codes/${encodeURIComponent(code)}/update`, {
+        method: "POST",
+        body: JSON.stringify({ status }),
+      });
+      loadOverview();
     }
 
     async function createVouchers() {
