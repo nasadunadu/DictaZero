@@ -125,6 +125,7 @@ class CloudDB {
         use_case TEXT NOT NULL DEFAULT '',
         reason TEXT NOT NULL DEFAULT '',
         kind TEXT NOT NULL DEFAULT 'monthly',
+        issued_code TEXT NOT NULL DEFAULT '',
         status TEXT NOT NULL DEFAULT 'pending',
         created_at TEXT NOT NULL
       );
@@ -148,6 +149,7 @@ class CloudDB {
       "ALTER TABLE users ADD COLUMN trial_expires_at TEXT",
       "ALTER TABLE vip_redeem_codes ADD COLUMN duration_days INTEGER NOT NULL DEFAULT 30",
       "ALTER TABLE vip_code_applications ADD COLUMN kind TEXT NOT NULL DEFAULT 'monthly'",
+      "ALTER TABLE vip_code_applications ADD COLUMN issued_code TEXT NOT NULL DEFAULT ''",
     ];
     for (const sql of migrations) {
       try {
@@ -971,6 +973,23 @@ class CloudDB {
        ORDER BY created_at DESC LIMIT 1`,
       params,
     );
+  }
+
+  findVipCodeApplicationById(id) {
+    const num = Number(id);
+    if (!Number.isFinite(num) || num <= 0) return null;
+    return this.queryOne("SELECT * FROM vip_code_applications WHERE id = ?", [Math.round(num)]);
+  }
+
+  markVipCodeApplicationIssued(id, { status = "approved", issuedCode = "" } = {}) {
+    const row = this.findVipCodeApplicationById(id);
+    if (!row) return null;
+    this.exec(
+      "UPDATE vip_code_applications SET status = ?, issued_code = ? WHERE id = ?",
+      [String(status || "approved"), String(issuedCode || "").trim(), row.id],
+    );
+    this.flushSync();
+    return this.findVipCodeApplicationById(row.id);
   }
 
   listVipCodeApplications(limit = 100) {

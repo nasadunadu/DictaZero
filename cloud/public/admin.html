@@ -1,160 +1,424 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TypeZero Cloud 管理后台</title>
+  <title>言说输入法 · 申请审核与发码台</title>
   <style>
     :root {
-      --bg: #F6F5F0; --card: #FDFCF9; --well: #EAE6DB; --ink: #17161B; --muted: #66646D;
-      --violet: #5A46E8; --lilac: #ECE9FB; --green: #14804A; --green-bg: #E3F5EA;
-      --amber: #C76F0E; --amber-bg: #FCF2E1; --red: #D1323C; --line: rgba(23,22,27,.1);
+      --bg: #f5f6fa;
+      --card: #ffffff;
+      --subtle: #f8f9fc;
+      --ink: #14151a;
+      --muted: #666b7a;
+      --line: #e6e8f0;
+      --violet: #5a46e8;
+      --violet-hover: #4935d8;
+      --lilac: #f1efff;
+      --green: #0f8a5f;
+      --green-bg: #e7f7f0;
+      --amber: #c26a00;
+      --amber-bg: #fff4e5;
+      --red: #d1323c;
+      --red-bg: #fdecec;
     }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: -apple-system, "Segoe UI", "Microsoft YaHei UI", sans-serif; background: var(--bg); color: var(--ink); padding: 24px 18px 60px; }
-    .wrap { max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
-    header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); padding-bottom: 12px; }
-    h1 { margin: 0; font-size: 24px; font-family: Georgia, "Songti SC", serif; }
-    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; }
-    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
-    .kpi-val { font-size: 26px; font-weight: 700; font-family: Georgia, serif; color: var(--violet); }
-    .kpi-label { font-size: 12px; color: var(--muted); margin-top: 4px; }
-    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-    input, button { font-family: inherit; font-size: 13px; border-radius: 8px; }
-    input { padding: 8px 11px; border: 1px solid var(--line); background: #fff; }
-    button { padding: 8px 14px; border: none; cursor: pointer; font-weight: 600; background: var(--violet); color: #fff; }
-    button.sec { background: var(--well); color: var(--ink); }
-    button.red { background: rgba(209,50,60,.12); color: var(--red); }
-    .pill { display: inline-block; padding: 3px 9px; border-radius: 99px; font-size: 11px; font-weight: 600; }
-    .ok { background: var(--green-bg); color: var(--green); }
-    .warn { background: var(--amber-bg); color: var(--amber); }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 20px 16px 48px; }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-title { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
+    .brand-sub { font-size: 12px; color: var(--muted); }
+    .header-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 18px 20px;
+      box-shadow: 0 2px 10px rgba(20, 21, 26, 0.03);
+    }
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    .section-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .badge-count {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 22px;
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      background: var(--red);
+      color: #fff;
+    }
+    .badge-count.zero { background: var(--green-bg); color: var(--green); }
+
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    @media (max-width: 720px) {
+      .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .kpi {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .kpi.highlight {
+      border-color: rgba(90, 70, 232, 0.35);
+      background: linear-gradient(135deg, #ffffff 0%, #f6f4ff 100%);
+    }
+    .kpi-val { font-size: 24px; font-weight: 800; letter-spacing: -0.02em; }
+    .kpi-label { font-size: 12px; color: var(--muted); margin-top: 3px; }
+
+    /* Pending Application Cards */
+    .app-list { display: flex; flex-direction: column; gap: 12px; }
+    .app-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 16px 18px;
+      border-radius: 12px;
+      border: 1.5px solid rgba(90, 70, 232, 0.24);
+      background: linear-gradient(180deg, #ffffff 0%, #faf9ff 100%);
+      flex-wrap: wrap;
+    }
+    .app-card.done {
+      border: 1px solid var(--line);
+      background: var(--subtle);
+      padding: 13px 16px;
+    }
+    .app-info { flex: 1; min-width: 240px; display: flex; flex-direction: column; gap: 6px; }
+    .app-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .app-user { font-size: 15px; font-weight: 700; color: var(--ink); }
+    .app-meta { font-size: 13px; color: #363a45; line-height: 1.5; }
+    .app-meta strong { color: var(--ink); }
+    .app-reason {
+      font-size: 13px;
+      color: var(--muted);
+      background: rgba(20, 21, 26, 0.035);
+      padding: 7px 10px;
+      border-radius: 8px;
+      line-height: 1.45;
+    }
+    .app-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2.5px 8px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .pill.violet { background: var(--lilac); color: var(--violet); }
+    .pill.ok { background: var(--green-bg); color: var(--green); }
+    .pill.warn { background: var(--amber-bg); color: var(--amber); }
+    .pill.red { background: var(--red-bg); color: var(--red); }
+
+    button {
+      background: var(--violet);
+      color: #fff;
+      border: none;
+      border-radius: 9px;
+      padding: 9px 15px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.12s ease, transform 0.08s ease;
+    }
+    button:hover { background: var(--violet-hover); }
+    button:active { transform: scale(0.98); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.big-cta {
+      padding: 11px 18px;
+      font-size: 14px;
+      box-shadow: 0 4px 12px rgba(90, 70, 232, 0.25);
+    }
+    button.sec {
+      background: #fff;
+      color: var(--ink);
+      border: 1px solid var(--line);
+      box-shadow: none;
+    }
+    button.sec:hover { background: #f2f3f8; }
+    button.danger { background: var(--red); }
+    button.danger:hover { background: #b8252f; }
+
+    input, select {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 13px;
+      background: #fff;
+      color: var(--ink);
+    }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+    .empty-state {
+      text-align: center;
+      padding: 26px 12px;
+      color: var(--muted);
+      font-size: 13.5px;
+      background: var(--subtle);
+      border-radius: 10px;
+      border: 1px dashed var(--line);
+    }
+
+    /* Toast / Push Result Banner */
+    #actionBanner {
+      margin-bottom: 16px;
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: var(--green-bg);
+      border: 1px solid rgba(15, 138, 95, 0.28);
+      color: #0b5c3f;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    #actionBanner.hidden, .hidden { display: none !important; }
+
+    /* Tables & Collapsible Secondary Panels */
+    details.panel {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 14px 18px;
+    }
+    details.panel summary {
+      cursor: pointer;
+      font-size: 14.5px;
+      font-weight: 700;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      user-select: none;
+    }
+    details.panel summary::-webkit-details-marker { display: none; }
+    details.panel[open] summary { margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+
     table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-    th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--line); }
-    th { color: var(--muted); font-weight: 600; }
-    .mono { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; }
-    .hidden { display: none; }
+    th, td { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; }
+    .login-box {
+      max-width: 420px;
+      margin: 72px auto;
+      text-align: center;
+    }
   </style>
 </head>
 <body>
   <div class="wrap">
     <header>
-      <div>
-        <h1>TypeZero Cloud · 体验额度与预算控制台</h1>
+      <div class="brand">
+        <div>
+          <div class="brand-title">言说输入法 · 申请审核与发码台</div>
+          <div class="brand-sub">¥5 高值保护 · 未用完自然延续 · 一键生成并直充推送到对方软件</div>
+        </div>
       </div>
-      <div class="row" id="authBar">
-        <input id="adminToken" type="password" placeholder="输入管理员密钥 (ADMIN_TOKEN)" style="width:260px" />
-        <button onclick="login()">进入后台</button>
+      <div class="header-actions" id="topActions">
+        <button class="sec hidden" id="refreshBtn" onclick="loadOverview()">刷新</button>
       </div>
     </header>
 
-    <div id="app" class="hidden" style="display:flex;flex-direction:column;gap:18px;">
-      <div class="card row" id="envBadges"></div>
+    <!-- Login Card (shown only when no valid token is saved) -->
+    <div id="loginBox" class="card login-box">
+      <h3 style="margin:0 0 8px;font-size:16px;">管理员解锁</h3>
+      <p style="margin:0 0 14px;font-size:12.5px;color:var(--muted);">从飞书通知卡片点击链接会自动免密解锁并永久记住本机，无需重复输入。</p>
+      <div class="row" style="justify-content:center;">
+        <input id="adminToken" type="password" placeholder="输入管理员密钥 (ADMIN_TOKEN)" style="flex:1;min-width:220px;" onkeydown="if(event.key==='Enter')login()" />
+        <button onclick="login()">进入后台</button>
+      </div>
+    </div>
 
+    <!-- Main Workbench -->
+    <div id="app" class="hidden" style="display:flex;flex-direction:column;gap:16px;">
+      <!-- Action Success Receipt Banner -->
+      <div id="actionBanner" class="hidden"></div>
+
+      <!-- Compact KPI Row -->
       <div class="kpis" id="kpiGrid"></div>
 
+      <!-- 1. PRIMARY WORKBENCH: Pending Applications (Need My Action) -->
       <div class="card">
-        <h3 style="margin:0 0 12px;font-size:15px;">👑 官方自研 VIP 兑换码（¥5 高值保护 · 没用完自然延续 · 用完再申）</h3>
-        <div class="row" style="margin-bottom:12px;">
-          <label>备注 <input id="vipNote" type="text" placeholder="如：老王 / 好友内测" style="width:160px" /></label>
-          <label>高值总额上限(¥) <input id="vipAmountCny" type="number" step="1" min="0.5" value="5" style="width:76px" /></label>
-          <label>数量 <input id="vipCount" type="number" min="1" max="50" value="1" style="width:64px" /></label>
-          <button onclick="createVipCodes()">+ 生成兑换码</button>
-          <span class="mono" style="color:var(--muted);font-size:11.5px;">未用完自然延续不过期 · 触发 ¥5 熔断后由作者审发新码</span>
+        <div class="section-head">
+          <h2 class="section-title">
+            ⚡ 需要我处理的申请
+            <span id="pendingCountBadge" class="badge-count zero">0</span>
+          </h2>
+          <span style="font-size:12px;color:var(--muted);">点一下即可生成 ¥5 高值码并直接激活推送到对方账户</span>
         </div>
-        <div id="newlyCreatedVipBox" class="hidden" style="background:var(--lilac);border:1px solid rgba(90,70,232,.22);border-radius:10px;padding:10px 14px;margin-bottom:12px;font-size:12.5px;"></div>
+        <div id="pendingApplicationsList" class="app-list"></div>
+      </div>
+
+      <!-- 2. PROCESSED APPLICATIONS (Recently Handled) -->
+      <div class="card">
+        <div class="section-head">
+          <h2 class="section-title">
+            ✅ 已处理的申请
+            <span id="doneCountBadge" class="pill ok">0</span>
+          </h2>
+          <span style="font-size:12px;color:var(--muted);">已发码 / 已直充记录，支持一键复制话术或再次补发</span>
+        </div>
+        <div id="doneApplicationsList" class="app-list"></div>
+      </div>
+
+      <!-- 3. MANUAL CODE GENERATOR & CODE LIST -->
+      <details class="panel">
+        <summary>
+          <span>🎟️ 手动生成兑换码 &amp; 全部兑换码明细</span>
+          <span id="vipCodesSummary" style="font-size:12px;font-weight:500;color:var(--muted);"></span>
+        </summary>
+        <div class="row" style="margin-bottom:14px;">
+          <label>备注 <input id="vipNote" type="text" placeholder="如：老王 / 好友内测" style="width:160px" /></label>
+          <label>高值上限(¥) <input id="vipAmountCny" type="number" step="1" min="0.5" value="5" style="width:74px" /></label>
+          <label>数量 <input id="vipCount" type="number" min="1" max="50" value="1" style="width:64px" /></label>
+          <button onclick="createVipCodes()">+ 手动生成兑换码</button>
+        </div>
         <div style="overflow-x:auto">
           <table>
             <thead>
-              <tr><th>官方兑换码（点击复制）</th><th>备注</th><th>高值总额保护</th><th>状态</th><th>兑换账户 / 时间</th><th>操作</th></tr>
+              <tr><th>兑换码（点击复制）</th><th>备注</th><th>高值保护</th><th>状态</th><th>核销账户 / 时间</th><th>操作</th></tr>
             </thead>
             <tbody id="vipCodesBody"></tbody>
           </table>
         </div>
-      </div>
+      </details>
 
-      <div class="card">
-        <h3 style="margin:0 0 12px;font-size:15px;">📩 用户兑换码申请记录（有余额不可重复申请 · 用完可申请补充）</h3>
+      <!-- 4. USER USAGE OVERVIEW -->
+      <details class="panel">
+        <summary>
+          <span>👥 用户额度与消耗明细</span>
+          <span id="usersSummary" style="font-size:12px;font-weight:500;color:var(--muted);"></span>
+        </summary>
         <div style="overflow-x:auto">
           <table>
             <thead>
-              <tr><th>职业</th><th>使用场景</th><th>申请理由</th><th>联系方式</th><th>时间</th><th>操作</th></tr>
+              <tr><th>账号</th><th>剩余 / 累计消耗</th><th>语音 / 润色</th><th>状态</th><th>操作</th></tr>
             </thead>
-            <tbody id="vipApplicationsBody"></tbody>
+            <tbody id="usersBody"></tbody>
           </table>
         </div>
-      </div>
+      </details>
 
-      <div class="card">
-        <h3 style="margin:0 0 12px;font-size:15px;">🎟️ 豆包语音兑换码（旧版纯 ASR · 默认 500 分钟 ≈ ¥5）</h3>
-        <div class="row" style="margin-bottom:12px;">
-          <label>朋友备注 <input id="vNote" type="text" placeholder="如：老王 / Jeff" style="width:150px" /></label>
-          <label>额度（分钟） <input id="vMinutes" type="number" step="10" min="1" value="500" style="width:95px" /></label>
-          <label>生成数量 <input id="vCount" type="number" min="1" max="50" value="1" style="width:72px" /></label>
-          <button onclick="createVouchers()">+ 生成兑换码</button>
-        </div>
-        <div id="newlyCreatedBox" class="hidden" style="background:var(--lilac);border:1px solid rgba(90,70,232,.22);border-radius:10px;padding:10px 14px;margin-bottom:12px;font-size:12.5px;"></div>
-        <div style="overflow-x:auto">
-          <table>
-            <thead>
-              <tr><th>兑换码（点击复制）</th><th>备注</th><th>已用 / 总额度</th><th>剩余时长</th><th>听写次数</th><th>状态</th><th>操作</th></tr>
-            </thead>
-            <tbody id="vouchersBody"></tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="card">
-        <h3 style="margin:0 0 12px;font-size:15px;">🔔 飞书到期提醒通道 &amp; 全局熔断开关</h3>
+      <!-- 5. SYSTEM SETTINGS, FEISHU & BUDGET GUARD -->
+      <details class="panel">
+        <summary>
+          <span>⚙️ 飞书通知、全局熔断与系统状态</span>
+          <span id="envSummary" style="font-size:12px;font-weight:500;color:var(--muted);"></span>
+        </summary>
+        <div class="row" id="envBadges" style="margin-bottom:14px;"></div>
         <div class="row" style="margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid var(--line);">
-          <input id="feishuUrl" type="text" placeholder="粘贴飞书机器人 Webhook（https://open.feishu.cn/open-apis/bot/v2/hook/...）" style="flex:1;min-width:280px" />
-          <input id="feishuSecret" type="password" placeholder="签名密钥（可选）" style="width:160px" />
+          <input id="feishuUrl" type="text" placeholder="飞书机器人 Webhook（已接飞书应用则可留空）" style="flex:1;min-width:240px" />
+          <input id="feishuSecret" type="password" placeholder="签名密钥（可选）" style="width:150px" />
           <button onclick="saveFeishu()">保存飞书通道</button>
           <button class="sec" onclick="testFeishu()">测试飞书提醒</button>
           <span id="feishuStatusHint" class="mono" style="color:var(--muted)"></span>
         </div>
         <div class="row">
-          <label>新用户成本封顶 (¥) <input id="cfgBonus" type="number" step="0.5" style="width:82px" /></label>
-          <label>有效期 (天) <input id="cfgDays" type="number" step="1" min="1" style="width:68px" /></label>
-          <label>语音配额 (分) <input id="cfgAsrMin" type="number" step="30" min="10" style="width:76px" /></label>
-          <label>成文配额 (次) <input id="cfgLlmCnt" type="number" step="100" min="50" style="width:82px" /></label>
-          <label>每日上限 (¥) <input id="cfgDaily" type="number" step="5" style="width:82px" /></label>
-          <label>总预算熔断 (¥) <input id="cfgTotal" type="number" step="50" style="width:92px" /></label>
-          <label><input id="cfgTrial" type="checkbox" /> 新用户自动赠送</label>
-          <label><input id="cfgRelay" type="checkbox" /> 中转总开关</label>
-          <button onclick="saveSettings()">保存配置</button>
-          <button class="sec" onclick="loadOverview()">刷新数据</button>
+          <label>新注册默认(¥) <input id="trialBonus" type="number" step="0.5" min="0" style="width:74px" /></label>
+          <label>每日总上限(¥) <input id="dailyBudget" type="number" step="5" min="0" style="width:78px" /></label>
+          <label>累计总上限(¥) <input id="totalBudget" type="number" step="10" min="0" style="width:84px" /></label>
+          <label><input id="signupEnabled" type="checkbox" /> 开放新注册</label>
+          <label><input id="relayEnabled" type="checkbox" /> 启用云端代理</label>
+          <button onclick="saveSettings()">保存风控</button>
         </div>
-      </div>
+      </details>
 
-      <div class="card">
-        <h3 style="margin:0 0 10px;font-size:15px;">注册用户与 30 天免费包管理</h3>
-        <div style="overflow-x:auto">
+      <!-- 6. RECENT USAGE LOGS & LEGACY DOUBAO VOUCHERS -->
+      <details class="panel">
+        <summary>
+          <span>📊 最近 60 条调用流水 &amp; 旧版豆包语音码</span>
+          <span style="font-size:12px;font-weight:500;color:var(--muted);">展开查看</span>
+        </summary>
+        <div style="overflow-x:auto;margin-bottom:18px;">
           <table>
             <thead>
-              <tr><th>邮箱</th><th>平台</th><th>剩余进度 / 天数</th><th>语音 (分)</th><th>成文 (次)</th><th>成本余 / 耗 (¥)</th><th>状态</th><th>操作</th></tr>
-            </thead>
-            <tbody id="usersBody"></tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="card">
-        <h3 style="margin:0 0 10px;font-size:15px;">最近 60 条调用与成本流水</h3>
-        <div style="overflow-x:auto">
-          <table>
-            <thead>
-              <tr><th>时间</th><th>邮箱</th><th>服务</th><th>模型</th><th>计量</th><th>成本 (¥)</th></tr>
+              <tr><th>时间</th><th>账号</th><th>服务</th><th>模型</th><th>计量</th><th>成本 (¥)</th></tr>
             </thead>
             <tbody id="logsBody"></tbody>
           </table>
         </div>
-      </div>
+        <h4 style="margin:10px 0 8px;font-size:13.5px;color:var(--muted);">旧版豆包语音单引擎兑换码（TZ-）</h4>
+        <div style="overflow-x:auto">
+          <table>
+            <thead>
+              <tr><th>兑换码</th><th>备注</th><th>已用 / 总额</th><th>状态</th></tr>
+            </thead>
+            <tbody id="vouchersBody"></tbody>
+          </table>
+        </div>
+      </details>
     </div>
   </div>
 
   <script>
-    let token = sessionStorage.getItem("tz_admin_token") || "";
+    // Auto-unlock via Feishu hash (#key=...) and persist permanently in localStorage
+    (function bootstrapAdminToken() {
+      const hash = window.location.hash || "";
+      const match = hash.match(/[#&]key=([^&]+)/);
+      if (match && match[1]) {
+        try {
+          const decoded = decodeURIComponent(match[1]).trim();
+          if (decoded) {
+            localStorage.setItem("tz_admin_token", decoded);
+            sessionStorage.setItem("tz_admin_token", decoded);
+          }
+        } catch (_) {}
+        try {
+          window.history.replaceState(null, "", window.location.pathname + window.location.search);
+        } catch (_) {}
+      }
+    })();
+
+    let token = localStorage.getItem("tz_admin_token") || sessionStorage.getItem("tz_admin_token") || "";
     if (token) {
+      localStorage.setItem("tz_admin_token", token);
       document.getElementById("adminToken").value = token;
       loadOverview();
     }
@@ -162,6 +426,7 @@
     function login() {
       token = document.getElementById("adminToken").value.trim();
       if (!token) return alert("请先输入管理员密钥");
+      localStorage.setItem("tz_admin_token", token);
       sessionStorage.setItem("tz_admin_token", token);
       loadOverview();
     }
@@ -176,51 +441,146 @@
       return data;
     }
 
+    function escapeHtml(s) {
+      return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
+    }
+
+    function fmtTime(iso) {
+      if (!iso) return "-";
+      const dt = new Date(iso);
+      return Number.isNaN(dt.getTime()) ? "-" : dt.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+    }
+
+    function showBanner(html) {
+      const el = document.getElementById("actionBanner");
+      el.innerHTML = html;
+      el.classList.remove("hidden");
+      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+
+    async function copyText(text, label = "已复制") {
+      try {
+        await navigator.clipboard.writeText(text);
+        showBanner(`<div><strong>📋 ${escapeHtml(label)}：</strong><span class="mono">${escapeHtml(text.slice(0, 120))}${text.length > 120 ? "…" : ""}</span></div><button class="sec" onclick="document.getElementById('actionBanner').classList.add('hidden')">关闭</button>`);
+      } catch (_) {
+        prompt("请手动复制：", text);
+      }
+    }
+
     async function loadOverview() {
       try {
         const d = await api("/api/admin/overview");
+        document.getElementById("loginBox").classList.add("hidden");
         document.getElementById("app").classList.remove("hidden");
+        document.getElementById("refreshBtn").classList.remove("hidden");
 
-        const env = d.envStatus;
-        document.getElementById("envBadges").innerHTML = [
-          ["豆包 Seed-ASR Key", env.volcAsrKeyConfigured],
-          ["DeepSeek 4 Flash Key", env.deepseekKeyConfigured],
-          ["飞书到期提醒", env.feishuWebhookConfigured],
-          ["邮箱验证码 SMTP", env.smtpConfigured],
-          ["Google 一键登录 OAuth", env.googleOAuthConfigured],
-        ].map(([name, ok]) => `<span class="pill ${ok ? "ok" : "warn"}">${ok ? "✓" : "○"} ${name}</span>`).join("");
-
-        document.getElementById("feishuStatusHint").textContent = d.feishuWebhookMasked ? `已配置：${d.feishuWebhookMasked}` : "未配置";
-
-        const vouchers = d.vouchers || [];
-        const activatedVouchers = vouchers.filter((v) => v.activated).length;
-        const totalVoucherUsedMin = vouchers.reduce((acc, v) => acc + Number(v.usedMinutes || 0), 0);
         const vipCodes = d.vipCodes || [];
         const redeemedVipCount = vipCodes.filter((c) => c.redeemed).length;
+        const allApps = d.vipApplications || [];
+        const pendingApps = allApps.filter((a) => !a.status || a.status === "pending");
+        const doneApps = allApps.filter((a) => a.status && a.status !== "pending");
 
+        // Top KPIs
         document.getElementById("kpiGrid").innerHTML = `
-          <div class="card"><div class="kpi-val">${vipCodes.length}</div><div class="kpi-label">官方 VIP 兑换码（已兑换 ${redeemedVipCount} · 待兑换 ${vipCodes.length - redeemedVipCount}）</div></div>
-          <div class="card"><div class="kpi-val">${vouchers.length}</div><div class="kpi-label">豆包兑换码（已激活 ${activatedVouchers} · 累计 ${totalVoucherUsedMin.toFixed(1)} 分钟）</div></div>
-          <div class="card"><div class="kpi-val">${d.totalUsers}</div><div class="kpi-label">用户总数（已激活云端 ${d.trialUsers}）</div></div>
-          <div class="card"><div class="kpi-val" style="color:${d.budget.withinBudget ? "var(--green)" : "var(--red)"}">¥${d.budget.todaySpentCny.toFixed(3)}</div><div class="kpi-label">今日 / 累计 ¥${d.budget.totalSpentCny.toFixed(3)}（${d.budget.withinBudget ? "运行中" : "已熔断"}）</div></div>
+          <div class="kpi highlight">
+            <div class="kpi-val" style="color:${pendingApps.length > 0 ? "var(--red)" : "var(--green)"}">${pendingApps.length}</div>
+            <div class="kpi-label">待我处理申请（已处理 ${doneApps.length}）</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-val">${vipCodes.length}</div>
+            <div class="kpi-label">已发兑换码（已激活 ${redeemedVipCount}）</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-val">${d.totalUsers}</div>
+            <div class="kpi-label">总用户（云端激活 ${d.trialUsers}）</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-val" style="color:${d.budget.withinBudget ? "var(--green)" : "var(--red)"}">¥${d.budget.todaySpentCny.toFixed(3)}</div>
+            <div class="kpi-label">今日 / 累计 ¥${d.budget.totalSpentCny.toFixed(3)}</div>
+          </div>
         `;
 
+        // 1. Pending Applications Section
+        const pendingBadge = document.getElementById("pendingCountBadge");
+        pendingBadge.textContent = String(pendingApps.length);
+        pendingBadge.className = `badge-count ${pendingApps.length === 0 ? "zero" : ""}`;
+
+        document.getElementById("pendingApplicationsList").innerHTML = pendingApps.length === 0
+          ? `<div class="empty-state">🎉 太棒了！当前没有待处理的申请，有新申请时会第一时间在飞书通知你。</div>`
+          : pendingApps.map((a) => {
+              const displayWho = a.user_email || a.contact || "免登录设备用户";
+              const kindBadge = a.kind === "topup"
+                ? `<span class="pill warn">🔥 份额用完 · 申请补充</span>`
+                : `<span class="pill violet">✨ 首次申请</span>`;
+              const canAutoCredit = Boolean(a.user_email || (a.contact && a.contact.includes("@")) || a.device_id);
+              return `
+                <div class="app-card" id="app-card-${a.id}">
+                  <div class="app-info">
+                    <div class="app-top">
+                      <span class="app-user">${escapeHtml(displayWho)}</span>
+                      ${kindBadge}
+                      <span class="mono" style="color:var(--muted);font-size:11.5px;">${fmtTime(a.created_at)}</span>
+                    </div>
+                    <div class="app-meta">
+                      <strong>职业：</strong>${escapeHtml(a.occupation || "-")}
+                      &nbsp;·&nbsp;
+                      <strong>场景：</strong>${escapeHtml(a.use_case || "-")}
+                      ${a.contact && a.contact !== displayWho ? `&nbsp;·&nbsp;<strong>联系：</strong><span class="mono">${escapeHtml(a.contact)}</span>` : ""}
+                    </div>
+                    <div class="app-reason">「${escapeHtml(a.reason || "未填理由")}」</div>
+                  </div>
+                  <div class="app-actions">
+                    ${canAutoCredit
+                      ? `<button class="big-cta" onclick="approveApplication(${a.id}, true, this)">⚡ 生成码并推送给对方</button>`
+                      : `<button class="big-cta" onclick="approveApplication(${a.id}, false, this)">⚡ 生成兑换码并复制</button>`}
+                    ${canAutoCredit ? `<button class="sec" onclick="approveApplication(${a.id}, false, this)">仅生成码</button>` : ""}
+                  </div>
+                </div>
+              `;
+            }).join("");
+
+        // 2. Processed Applications Section
+        document.getElementById("doneCountBadge").textContent = String(doneApps.length);
+        document.getElementById("doneApplicationsList").innerHTML = doneApps.length === 0
+          ? `<div class="empty-state">暂无已处理记录。</div>`
+          : doneApps.map((a) => {
+              const displayWho = a.user_email || a.contact || "免登录设备用户";
+              const statusText = a.status === "approved" ? "✓ 已直充到对方软件" : "✓ 已生成待兑换";
+              const shareText = a.status === "approved"
+                ? `你的言说输入法（DictaZero）自研大模型已审核通过并直接激活到账（编号 ${a.issued_code || ""}）！打开软件点一下「刷新」或直接开口说话就能畅用，未用完自然延续不过期～`
+                : `这是你的言说输入法（DictaZero）自研大模型 VIP 兑换码：${a.issued_code || ""}（畅用不限次，未用完自然延续不过期）。打开软件「语音/文字引擎 → 言说自研大模型」粘贴兑换即可！`;
+              return `
+                <div class="app-card done">
+                  <div class="app-info">
+                    <div class="app-top">
+                      <span class="app-user" style="font-size:14px;">${escapeHtml(displayWho)}</span>
+                      <span class="pill ok">${statusText}</span>
+                      ${a.issued_code ? `<span class="mono" style="color:var(--violet);font-weight:600;">${escapeHtml(a.issued_code)}</span>` : ""}
+                      <span class="mono" style="color:var(--muted);font-size:11.5px;">${fmtTime(a.created_at)}</span>
+                    </div>
+                    <div class="app-meta" style="font-size:12px;color:var(--muted);">
+                      职业：${escapeHtml(a.occupation || "-")} · 场景：${escapeHtml(a.use_case || "-")} · 理由：${escapeHtml(a.reason || "-")}
+                    </div>
+                  </div>
+                  <div class="app-actions">
+                    <button class="sec" onclick="copyText(${JSON.stringify(shareText)}, '已复制通知话术')">复制通知话术 📋</button>
+                    <button class="sec" onclick="approveApplication(${a.id}, true, this)">再补 ¥5</button>
+                  </div>
+                </div>
+              `;
+            }).join("");
+
+        // 3. VIP Codes Table
+        document.getElementById("vipCodesSummary").textContent = `共 ${vipCodes.length} 个（已激活 ${redeemedVipCount}）`;
         document.getElementById("vipCodesBody").innerHTML = vipCodes.length === 0
-          ? `<tr><td colspan="6" style="color:var(--muted);text-align:center;padding:16px;">尚未生成官方自研 VIP 兑换码，上方输入金额和备注即可一键发码。</td></tr>`
+          ? `<tr><td colspan="6" style="color:var(--muted);text-align:center;padding:14px;">暂无兑换码。</td></tr>`
           : vipCodes.map((c) => {
-              const fmtTime = (iso) => {
-                if (!iso) return "";
-                const dt = new Date(iso);
-                return Number.isNaN(dt.getTime()) ? "" : dt.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
-              };
               const badge = c.redeemed
-                ? `<span class="pill ok">✓ 已兑换</span>`
+                ? `<span class="pill ok">✓ 已激活</span>`
                 : c.revoked
-                  ? `<span class="pill warn" style="background:rgba(209,50,60,.12);color:var(--red);">已停用</span>`
-                  : `<span class="pill" style="background:var(--lilac);color:var(--violet);">待兑换</span>`;
-              const who = c.redeemed
-                ? `${escapeHtml(c.redeemedByEmail || "-")} · ${fmtTime(c.redeemedAt)}`
-                : "尚未使用";
+                  ? `<span class="pill red">已停用</span>`
+                  : `<span class="pill violet">待兑换</span>`;
+              const who = c.redeemed ? `${escapeHtml(c.redeemedByEmail || "-")} · ${fmtTime(c.redeemedAt)}` : "尚未使用";
               const actions = c.redeemed
                 ? `<span style="color:var(--muted);font-size:12px;">已核销</span>`
                 : c.revoked
@@ -228,9 +588,9 @@
                   : `<button class="sec" onclick="toggleVipCodeStatus('${c.code}','revoked')">停用</button>`;
               return `
                 <tr>
-                  <td class="mono"><button class="sec" style="padding:4px 8px;font-family:ui-monospace,Consolas,monospace;" onclick="copyText('${c.code}')">${c.code} 📋</button></td>
+                  <td class="mono"><button class="sec" style="padding:4px 8px;" onclick="copyText('${c.code}', '已复制兑换码')">${c.code} 📋</button></td>
                   <td>${escapeHtml(c.note || "-")}</td>
-                  <td class="mono"><strong>¥${Number(c.amountCny).toFixed(2)} 高值</strong>${c.monthlyUnlimited ? "（自然延续·不限次）" : ` · ${c.asrMinutes}分 / ${c.llmCount}次`}</td>
+                  <td class="mono"><strong>¥${Number(c.amountCny).toFixed(2)}</strong>（自然延续）</td>
                   <td>${badge}</td>
                   <td style="font-size:12px;color:var(--muted);">${who}</td>
                   <td>${actions}</td>
@@ -238,195 +598,108 @@
               `;
             }).join("");
 
-        const vipApplications = d.vipApplications || [];
-        document.getElementById("vipApplicationsBody").innerHTML = vipApplications.length === 0
-          ? `<tr><td colspan="6" style="color:var(--muted);text-align:center;padding:16px;">暂无用户提交兑换码申请。</td></tr>`
-          : vipApplications.map((a) => {
-              const dt = a.created_at ? new Date(a.created_at) : null;
-              const ts = dt && !Number.isNaN(dt.getTime())
-                ? dt.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
-                : "-";
-              const noteSuggestion = `${a.occupation || "用户"}${a.contact ? "·" + a.contact : ""}`.slice(0, 60);
-              const kindBadge = a.kind === "topup"
-                ? `<span class="pill warn" style="margin-left:6px;">🔥 用完申请补充</span>`
-                : `<span class="pill" style="margin-left:6px;background:var(--lilac);color:var(--violet);">首次申请</span>`;
-              return `
-                <tr>
-                  <td><strong>${escapeHtml(a.occupation || "-")}</strong>${kindBadge}</td>
-                  <td>${escapeHtml(a.use_case || "-")}</td>
-                  <td style="max-width:260px;">${escapeHtml(a.reason || "-")}</td>
-                  <td class="mono">${escapeHtml(a.contact || a.user_email || "-")}</td>
-                  <td class="mono" style="color:var(--muted);font-size:12px;">${ts}</td>
-                  <td style="white-space:nowrap;">
-                    <button class="sec" onclick="quickIssueMonthlyCode(${JSON.stringify(noteSuggestion)})">一键发码</button>
-                    <button class="sec" onclick="prefillVipCodeNote(${JSON.stringify(noteSuggestion)})">填备注</button>
-                  </td>
-                </tr>
-              `;
-            }).join("");
-
-        document.getElementById("vouchersBody").innerHTML = vouchers.length === 0
-          ? `<tr><td colspan="7" style="color:var(--muted);text-align:center;padding:16px;">尚未生成豆包语音兑换码，上方填好朋友备注和分钟数即可一键生成。</td></tr>`
-          : vouchers.map((v) => {
-              const pct = v.quotaMinutes > 0 ? Math.min(100, (v.usedMinutes / v.quotaMinutes) * 100) : 100;
-              const fmtTime = (iso) => {
-                if (!iso) return "";
-                const dt = new Date(iso);
-                return Number.isNaN(dt.getTime()) ? "" : dt.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
-              };
-              const badge = v.revoked
-                ? `<span class="pill warn" style="background:rgba(209,50,60,.12);color:var(--red);">已停用</span>`
-                : v.exhausted
-                  ? `<span class="pill warn" style="background:rgba(209,50,60,.12);color:var(--red);">已用完${v.notifiedExhausted ? "·已飞书提醒" : ""}</span>`
-                  : v.remainingMinutes < 10
-                    ? `<span class="pill warn">即将用完</span>`
-                    : v.sessionCount > 0
-                      ? `<span class="pill ok">使用中</span>`
-                      : v.activated
-                        ? `<span class="pill" style="background:var(--lilac);color:var(--violet);">✓ 已激活</span>`
-                        : `<span class="pill" style="background:var(--well);color:var(--muted);">待激活</span>`;
-              const subTime = v.lastUsedAt
-                ? `最近 ${fmtTime(v.lastUsedAt)}`
-                : v.activatedAt
-                  ? `激活 ${fmtTime(v.activatedAt)}`
-                  : "尚未绑定";
-              return `
-                <tr>
-                  <td class="mono"><button class="sec" style="padding:4px 8px;font-family:ui-monospace,Consolas,monospace;" onclick="copyText('${v.code}')">${v.code} 📋</button></td>
-                  <td>${escapeHtml(v.note || "-")}</td>
-                  <td class="mono">
-                    <div>${v.usedMinutes.toFixed(1)} / ${v.quotaMinutes.toFixed(0)} 分钟</div>
-                    <div style="width:120px;height:5px;background:var(--well);border-radius:99px;margin-top:4px;overflow:hidden;">
-                      <div style="width:${pct.toFixed(1)}%;height:100%;background:${v.exhausted ? "var(--red)" : "var(--violet)"};"></div>
-                    </div>
-                  </td>
-                  <td class="mono"><strong>${v.remainingMinutes.toFixed(1)} 分钟</strong></td>
-                  <td class="mono">${v.sessionCount}</td>
-                  <td>
-                    <div>${badge}</div>
-                    <div style="font-size:10.5px;color:var(--muted);margin-top:3px;">${subTime}</div>
-                  </td>
-                  <td class="row">
-                    <button class="sec" onclick="addVoucherMinutes('${v.code}', 500)">+500分</button>
-                    <button class="sec" onclick="editVoucherQuota('${v.code}', ${v.quotaMinutes})">改额度</button>
-                    <button class="${v.revoked ? "sec" : "red"}" onclick="toggleVoucherStatus('${v.code}', '${v.revoked ? "active" : "revoked"}')">${v.revoked ? "恢复" : "停用"}</button>
-                  </td>
-                </tr>
-              `;
-            }).join("");
-
-        document.getElementById("cfgBonus").value = d.budget.trialBonusCny;
-        document.getElementById("cfgDays").value = d.budget.trialDurationDays ?? 30;
-        document.getElementById("cfgAsrMin").value = d.budget.trialAsrMinutes ?? 300;
-        document.getElementById("cfgLlmCnt").value = d.budget.trialLlmQuotaCount ?? 1500;
-        document.getElementById("cfgDaily").value = d.budget.dailyBudgetCny;
-        document.getElementById("cfgTotal").value = d.budget.totalBudgetCny;
-        document.getElementById("cfgTrial").checked = d.budget.trialSignupEnabled;
-        document.getElementById("cfgRelay").checked = d.budget.relayEnabled;
-
-        document.getElementById("usersBody").innerHTML = d.users.map((u) => {
+        // 4. Users Table
+        const users = d.users || [];
+        document.getElementById("usersSummary").textContent = `共 ${users.length} 人`;
+        document.getElementById("usersBody").innerHTML = users.map((u) => {
           const t = u.trial || {};
-          const daysStr = t.daysRemaining != null ? `剩 ${t.daysRemaining} 天` : "无期限";
-          const pctStr = t.remainingPercent != null ? `${t.remainingPercent}%` : "-";
-          const stLabel = u.isBanned ? "已封禁" : (t.status === "expired" ? "已到期" : t.status === "exhausted" ? "已用完" : t.status === "low" ? "余量低" : t.status === "not_granted" ? "未发放" : "正常");
-          const stClass = (u.isBanned || t.status === "expired" || t.status === "exhausted" || t.status === "low") ? "warn" : "ok";
+          const badge = u.isBanned
+            ? `<span class="pill red">已禁用</span>`
+            : t.canUseAsr
+              ? `<span class="pill ok">畅用中 · ${t.remainingPercent ?? 0}%</span>`
+              : `<span class="pill warn">已用完</span>`;
           return `
-          <tr>
-            <td class="mono">${escapeHtml(u.email)}</td>
-            <td>${escapeHtml(u.platform || "-")}</td>
-            <td class="mono"><strong>${pctStr}</strong> · ${daysStr}</td>
-            <td class="mono">${(t.asrUsedMinutes ?? 0).toFixed(1)} / ${t.asrQuotaMinutes ?? 300}</td>
-            <td class="mono">${t.llmUsedCount ?? u.llmRequestsUsed} / ${t.llmQuotaCount ?? 1500}</td>
-            <td class="mono"><strong>¥${u.balanceCny.toFixed(2)}</strong> / ¥${u.totalUsedCny.toFixed(3)}</td>
-            <td><span class="pill ${stClass}">${stLabel}</span></td>
-            <td class="row">
-              <button class="sec" onclick="grant('${u.id}', 3)">+1个月(¥3)</button>
-              <button class="${u.isBanned ? "sec" : "red"}" onclick="toggleBan('${u.id}', ${!u.isBanned})">${u.isBanned ? "解封" : "封禁"}</button>
-            </td>
-          </tr>
-        `;
+            <tr>
+              <td class="mono">${escapeHtml(u.email)}</td>
+              <td class="mono"><strong>¥${Number(u.balanceCny || 0).toFixed(2)}</strong> / ¥${Number(u.totalUsedCny || 0).toFixed(3)}</td>
+              <td class="mono">${(Number(u.asrSecondsUsed || 0) / 60).toFixed(1)}分 · ${u.llmRequestsUsed || 0}次</td>
+              <td>${badge}</td>
+              <td>
+                <button class="sec" onclick="grantUser('${u.id}')">+¥5 补血</button>
+                <button class="${u.isBanned ? "sec" : "danger"}" onclick="toggleBan('${u.id}', ${!u.isBanned})">${u.isBanned ? "解封" : "禁用"}</button>
+              </td>
+            </tr>
+          `;
         }).join("");
 
-        document.getElementById("logsBody").innerHTML = d.recentLogs.map((l) => `
+        // 5. Env & Settings
+        const env = d.envStatus || {};
+        document.getElementById("envSummary").textContent = `${env.volcAsrKeyConfigured && env.deepseekKeyConfigured ? "双引擎在线" : "配置缺失"} · 飞书${env.feishuWebhookConfigured ? "已连" : "未连"}`;
+        document.getElementById("envBadges").innerHTML = [
+          ["豆包 ASR", env.volcAsrKeyConfigured],
+          ["DeepSeek 润色", env.deepseekKeyConfigured],
+          ["飞书通知", env.feishuWebhookConfigured],
+          ["SMTP 邮件", env.smtpConfigured],
+        ].map(([name, ok]) => `<span class="pill ${ok ? "ok" : "warn"}">${ok ? "✓" : "○"} ${name}</span>`).join("");
+
+        document.getElementById("feishuStatusHint").textContent = d.feishuWebhookMasked ? `已配置：${d.feishuWebhookMasked}` : "";
+        document.getElementById("trialBonus").value = (d.settings.trialBonusMicroCny / 100000).toFixed(2);
+        document.getElementById("dailyBudget").value = (d.settings.dailyBudgetMicroCny / 100000).toFixed(2);
+        document.getElementById("totalBudget").value = (d.settings.totalBudgetMicroCny / 100000).toFixed(2);
+        document.getElementById("signupEnabled").checked = d.settings.trialSignupEnabled;
+        document.getElementById("relayEnabled").checked = d.settings.relayEnabled;
+
+        // 6. Logs & Legacy Vouchers
+        document.getElementById("logsBody").innerHTML = (d.recentLogs || []).map((l) => `
           <tr>
-            <td class="mono">${l.created_at.slice(5, 19).replace("T", " ")}</td>
-            <td class="mono">${escapeHtml(l.email)}</td>
-            <td>${l.service.toUpperCase()}</td>
-            <td class="mono">${l.model}</td>
-            <td class="mono">${l.service === "asr" || l.service === "asr_voucher" ? l.units + "s" : l.units + " tok"}</td>
-            <td class="mono">¥${l.costCny.toFixed(5)}</td>
+            <td class="mono">${escapeHtml(String(l.created_at || "").slice(5, 19).replace("T", " "))}</td>
+            <td class="mono">${escapeHtml(l.email || "-")}</td>
+            <td>${escapeHtml(l.service)}</td>
+            <td class="mono">${escapeHtml(l.model)}</td>
+            <td class="mono">${l.service === "asr" ? Number(l.units || 0).toFixed(1) + "s" : Math.round(l.units || 0) + " tok"}</td>
+            <td class="mono">¥${(Number(l.cost_micro_cny || 0) / 100000).toFixed(4)}</td>
           </tr>
         `).join("");
+
+        const vouchers = d.vouchers || [];
+        document.getElementById("vouchersBody").innerHTML = vouchers.length === 0
+          ? `<tr><td colspan="4" style="color:var(--muted);text-align:center;">无旧版豆包码</td></tr>`
+          : vouchers.map((v) => `
+            <tr>
+              <td class="mono">${escapeHtml(v.code)}</td>
+              <td>${escapeHtml(v.note || "-")}</td>
+              <td class="mono">${Number(v.usedMinutes || 0).toFixed(1)} / ${Number(v.quotaMinutes || 0).toFixed(0)} 分</td>
+              <td>${v.revoked ? "已停用" : v.exhausted ? "已用完" : "有效"}</td>
+            </tr>
+          `).join("");
       } catch (e) {
-        alert("加载失败：" + e.message);
+        document.getElementById("loginBox").classList.remove("hidden");
+        document.getElementById("app").classList.add("hidden");
+        localStorage.removeItem("tz_admin_token");
+        sessionStorage.removeItem("tz_admin_token");
+        alert("进入后台失败：" + e.message);
       }
     }
 
-    async function saveSettings() {
+    async function approveApplication(appId, autoRedeem, btnEl) {
+      if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.textContent = "处理中…";
+      }
       try {
-        await api("/api/admin/settings", {
+        const res = await api(`/api/admin/vip-applications/${appId}/approve`, {
           method: "POST",
-          body: JSON.stringify({
-            trialBonusCny: Number(document.getElementById("cfgBonus").value),
-            trialDurationDays: Number(document.getElementById("cfgDays").value),
-            trialAsrMinutes: Number(document.getElementById("cfgAsrMin").value),
-            trialLlmCount: Number(document.getElementById("cfgLlmCnt").value),
-            dailyBudgetCny: Number(document.getElementById("cfgDaily").value),
-            totalBudgetCny: Number(document.getElementById("cfgTotal").value),
-            trialSignupEnabled: document.getElementById("cfgTrial").checked,
-            relayEnabled: document.getElementById("cfgRelay").checked,
-          }),
+          body: JSON.stringify({ amountCny: 5, autoRedeem }),
         });
-        alert("配额与熔断配置已保存并立即生效");
-        loadOverview();
+        try { await navigator.clipboard.writeText(res.shareText || res.vipCode?.code || ""); } catch (_) {}
+        const msg = res.autoRedeemed
+          ? `🚀 已生成 <span class="mono">${escapeHtml(res.vipCode?.code || "")}</span> 并<strong>直接推送激活到 ${escapeHtml(res.creditedAccount || "对方软件")}</strong>！对方刷新或直接说话即可畅用（通知话术已自动复制）。`
+          : `🎉 已生成兑换码 <span class="mono">${escapeHtml(res.vipCode?.code || "")}</span>（通知话术已自动复制，直接发给对方兑换）。`;
+        showBanner(`
+          <div style="flex:1;line-height:1.5;">${msg}</div>
+          <div class="row">
+            <button class="sec" onclick="copyText(${JSON.stringify(res.shareText || "")}, '已再次复制通知话术')">再次复制话术</button>
+            <button class="sec" onclick="document.getElementById('actionBanner').classList.add('hidden')">知道了</button>
+          </div>
+        `);
+        await loadOverview();
       } catch (e) {
-        alert(e.message);
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.textContent = autoRedeem ? "⚡ 生成码并推送给对方" : "仅生成码";
+        }
+        alert("操作失败：" + e.message);
       }
-    }
-
-    async function grant(id, amountCny) {
-      await api(`/api/admin/users/${id}/grant`, { method: "POST", body: JSON.stringify({ amountCny }) });
-      loadOverview();
-    }
-
-    async function toggleBan(id, banned) {
-      await api(`/api/admin/users/${id}/ban`, { method: "POST", body: JSON.stringify({ banned }) });
-      loadOverview();
-    }
-
-    function escapeHtml(s) {
-      return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
-    }
-
-    async function copyText(txt) {
-      try {
-        await navigator.clipboard.writeText(txt);
-      } catch {
-        prompt("请复制：", txt);
-      }
-    }
-
-    function prefillVipCodeNote(note) {
-      const el = document.getElementById("vipNote");
-      if (el) {
-        el.value = note;
-        el.focus();
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
-      }
-    }
-
-    async function quickIssueMonthlyCode(note) {
-      const noteEl = document.getElementById("vipNote");
-      const daysEl = document.getElementById("vipDurationDays");
-      const amtEl = document.getElementById("vipAmountCny");
-      const cntEl = document.getElementById("vipCount");
-      if (noteEl) noteEl.value = note;
-      if (daysEl) daysEl.value = "30";
-      if (amtEl) amtEl.value = "5";
-      if (cntEl) cntEl.value = "1";
-      await createVipCodes();
-      const box = document.getElementById("newlyCreatedVipBox");
-      if (box) box.scrollIntoView({ behavior: "smooth", block: "center" });
     }
 
     async function createVipCodes() {
@@ -438,19 +711,15 @@
           method: "POST",
           body: JSON.stringify({ note, amountCny, count }),
         });
-        const box = document.getElementById("newlyCreatedVipBox");
         const list = res.vipCodes || [];
-        const codesText = list.map((c) => `${c.code}${c.note ? " (" + c.note + ")" : ""} · ¥${c.amountCny}高值`).join("\n");
         const shareText = list.length === 1
-          ? `这是你的言说输入法（DictaZero）自研大模型 VIP 兑换码：${list[0].code}（畅用不限次，未用完自然延续不过期，用完后可再次申请补充）。打开软件「语音/文字引擎 → 自研大模型」，粘贴兑换即可免配置直用！`
-          : codesText;
-        box.innerHTML = `
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-            <div><strong>🎉 已生成 ${list.length} 个官方兑换码：</strong><span class="mono">${list.map((c) => c.code).join(" , ")}</span></div>
-            <button class="sec" onclick="copyText(${JSON.stringify(shareText)})">一键复制发给用户</button>
-          </div>
-        `;
-        box.classList.remove("hidden");
+          ? `这是你的言说输入法（DictaZero）自研大模型 VIP 兑换码：${list[0].code}（畅用不限次，未用完自然延续不过期）。打开软件「语音/文字引擎 → 言说自研大模型」，粘贴兑换即可免配置直用！`
+          : list.map((c) => `${c.code}${c.note ? " (" + c.note + ")" : ""}`).join("\n");
+        try { await navigator.clipboard.writeText(shareText); } catch (_) {}
+        showBanner(`
+          <div><strong>🎉 已生成 ${list.length} 个兑换码：</strong><span class="mono">${list.map((c) => c.code).join(" , ")}</span>（话术已复制）</div>
+          <button class="sec" onclick="copyText(${JSON.stringify(shareText)}, '已复制发码话术')">复制发给对方</button>
+        `);
         document.getElementById("vipNote").value = "";
         loadOverview();
       } catch (e) {
@@ -466,88 +735,51 @@
       loadOverview();
     }
 
-    async function createVouchers() {
-      const note = document.getElementById("vNote").value.trim();
-      const quotaMinutes = Number(document.getElementById("vMinutes").value || 500);
-      const count = Number(document.getElementById("vCount").value || 1);
-      try {
-        const res = await api("/api/admin/vouchers", {
-          method: "POST",
-          body: JSON.stringify({ note, quotaMinutes, count }),
-        });
-        const box = document.getElementById("newlyCreatedBox");
-        const list = res.vouchers || [];
-        const codesText = list.map((v) => `${v.code}${v.note ? " (" + v.note + ")" : ""} · ${v.quotaMinutes} 分钟`).join("\n");
-        const shareText = list.length === 1
-          ? `这是你的 TypeZero 豆包语音兑换码：${list[0].code}（含 ${list[0].quotaMinutes} 分钟语音识别时长）。打开 TypeZero「引擎与快捷键 → 豆包流式语音大模型 2.0」，直接把兑换码粘贴到 API Key 输入框里点击「校验并生效」即可使用！`
-          : codesText;
-        box.innerHTML = `
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-            <div><strong>🎉 已生成 ${list.length} 个兑换码：</strong><span class="mono">${list.map((v) => v.code).join(" , ")}</span></div>
-            <button class="sec" onclick="copyText(${JSON.stringify(shareText)})">一键复制发给朋友</button>
-          </div>
-        `;
-        box.classList.remove("hidden");
-        document.getElementById("vNote").value = "";
-        loadOverview();
-      } catch (e) {
-        alert("生成失败：" + e.message);
-      }
-    }
-
-    async function addVoucherMinutes(code, addMinutes) {
-      await api(`/api/admin/vouchers/${encodeURIComponent(code)}/update`, {
+    async function grantUser(id) {
+      await api(`/api/admin/users/${id}/grant`, {
         method: "POST",
-        body: JSON.stringify({ addMinutes }),
+        body: JSON.stringify({ amountCny: 5, addDays: 0 }),
       });
       loadOverview();
     }
 
-    async function editVoucherQuota(code, currentMin) {
-      const raw = prompt(`修改兑换码 ${code} 的总时长额度（单位：分钟）：`, String(currentMin));
-      if (raw === null) return;
-      const mins = Number(raw);
-      if (!Number.isFinite(mins) || mins < 0) return alert("请输入有效数字");
-      await api(`/api/admin/vouchers/${encodeURIComponent(code)}/update`, {
+    async function toggleBan(id, ban) {
+      await api(`/api/admin/users/${id}/ban`, {
         method: "POST",
-        body: JSON.stringify({ quotaMinutes: mins }),
-      });
-      loadOverview();
-    }
-
-    async function toggleVoucherStatus(code, status) {
-      await api(`/api/admin/vouchers/${encodeURIComponent(code)}/update`, {
-        method: "POST",
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ ban }),
       });
       loadOverview();
     }
 
     async function saveFeishu() {
       const webhookUrl = document.getElementById("feishuUrl").value.trim();
-      const secret = document.getElementById("feishuSecret").value.trim();
-      if (!webhookUrl) return alert("请先粘贴飞书 Webhook 地址");
-      try {
-        await api("/api/admin/feishu/config", {
-          method: "POST",
-          body: JSON.stringify({ webhookUrl, secret }),
-        });
-        document.getElementById("feishuUrl").value = "";
-        document.getElementById("feishuSecret").value = "";
-        alert("飞书提醒通道已保存！");
-        loadOverview();
-      } catch (e) {
-        alert(e.message);
-      }
+      const webhookSecret = document.getElementById("feishuSecret").value.trim();
+      await api("/api/admin/feishu", {
+        method: "POST",
+        body: JSON.stringify({ webhookUrl, webhookSecret }),
+      });
+      showBanner(`<div>✅ 飞书通知通道已保存。</div>`);
+      loadOverview();
     }
 
     async function testFeishu() {
-      try {
-        const res = await api("/api/admin/feishu/test", { method: "POST" });
-        alert(res.message || "测试成功");
-      } catch (e) {
-        alert(e.message);
-      }
+      const res = await api("/api/admin/feishu/test", { method: "POST" });
+      showBanner(`<div>✅ ${escapeHtml(res.message || "飞书测试消息已发送")}</div>`);
+    }
+
+    async function saveSettings() {
+      await api("/api/admin/settings", {
+        method: "POST",
+        body: JSON.stringify({
+          trialBonusCny: Number(document.getElementById("trialBonus").value),
+          dailyBudgetCny: Number(document.getElementById("dailyBudget").value),
+          totalBudgetCny: Number(document.getElementById("totalBudget").value),
+          trialSignupEnabled: document.getElementById("signupEnabled").checked,
+          relayEnabled: document.getElementById("relayEnabled").checked,
+        }),
+      });
+      showBanner(`<div>✅ 全局风控配置已保存。</div>`);
+      loadOverview();
     }
   </script>
 </body>

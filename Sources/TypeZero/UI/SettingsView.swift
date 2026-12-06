@@ -759,13 +759,6 @@ struct SettingsView: View {
                 }
             }
 
-            TZGroupedSection(title: L10n.t("settings.voucher.sectionTitle")) {
-                VStack(alignment: .leading, spacing: 10) {
-                    TZVoucherDrawerView(appState: appState)
-                }
-                .padding(16)
-            }
-
             TZGroupedSection(title: L10n.t("settings.about.sectionTitle")) {
                 HStack(spacing: 12) {
                     TZBrandEmblemView(size: 36, language: appState.resolvedAppLanguage)

@@ -18,7 +18,6 @@ struct EnginesView: View {
     @State private var draftLLMKey: String = ""
     @State private var draftLLMModel: String = ""
     @State private var draftLLMBaseURL: String = ""
-    @State private var showVoucherDrawer: Bool = false
     @State private var justClaimedTrial: Bool = false
     @State private var resendCooldown: Int = 0
     @State private var cooldownTimer: Timer? = nil
@@ -1165,7 +1164,9 @@ struct EnginesView: View {
                             applyFeedback = res.message
                             if res.ok {
                                 applyUseCase = ""
+                                applyOccupation = ""
                                 applyReason = ""
+                                applyContact = ""
                             }
                         }
                     }
@@ -1481,24 +1482,6 @@ struct EnginesView: View {
                     .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
                     .disabled(appState.activatingASRProvider != nil)
                 }
-            }
-
-            if showVoucherDrawer || appState.hasDoubaoVoucher {
-                TZVoucherDrawerView(appState: appState) {
-                    withAnimation(.easeOut(duration: 0.14)) { showVoucherDrawer = false }
-                }
-            } else {
-                Button {
-                    withAnimation(.easeOut(duration: 0.14)) { showVoucherDrawer = true }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(L10n.t("engines.voucher.useCode"))
-                        Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold))
-                    }
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(TZTheme.inkSecondary)
-                }
-                .buttonStyle(.plain)
             }
 
             if let err = appState.asrActivationErrors[.volcSeedASR], !err.isEmpty {
