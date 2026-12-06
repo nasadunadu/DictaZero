@@ -41,11 +41,22 @@ else
 fi
 
 if [ -n "$DMG_PATH" ]; then
+    SHA_SIDECAR="$ROOT_DIR/site/downloads/$(basename "$DMG_PATH").sha256"
+    if [ ! -f "$SHA_SIDECAR" ] && [ -f "${DMG_PATH}.sha256" ]; then
+        SHA_SIDECAR="${DMG_PATH}.sha256"
+    fi
     echo "==> [Deploy-Site 2/3] Uploading stapled DMG separately -> ${REMOTE_HOST}:${REMOTE_DIR}/downloads/"
     if [ "$DRY_RUN" -eq 1 ]; then
         echo "  [dry-run] scp '${DMG_PATH}' '${REMOTE_HOST}:${REMOTE_DIR}/downloads/'"
+        if [ -f "$SHA_SIDECAR" ]; then
+            echo "  [dry-run] scp '${SHA_SIDECAR}' '${REMOTE_HOST}:${REMOTE_DIR}/downloads/'"
+        fi
     else
         scp "$DMG_PATH" "${REMOTE_HOST}:${REMOTE_DIR}/downloads/"
+        if [ -f "$SHA_SIDECAR" ]; then
+            scp "$SHA_SIDECAR" "${REMOTE_HOST}:${REMOTE_DIR}/downloads/"
+            echo "  ✓ Uploaded matching SHA-256 sidecar: $(basename "$SHA_SIDECAR")"
+        fi
     fi
 else
     echo "==> [Deploy-Site 2/3] No --dmg provided; skipping DMG upload."

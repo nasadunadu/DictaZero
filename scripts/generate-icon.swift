@@ -2,6 +2,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import ImageIO
 
 /// Renders the TypeZero 2.0 flagship macOS squircle icon:
 /// Deep Sapphire-Indigo optical crystal squircle + razor-sharp 3D woven Pure-White/Ice-Silver Möbius ribbon.
@@ -268,13 +269,63 @@ func renderMobiusIcon(pixelSize: Int, to url: URL) throws {
     try pngData.write(to: url)
 }
 
+/// Renders a PNG brand logo onto the macOS Big Sur/Sequoia standard 824px centered tile
+/// on a 1024px transparent canvas (ratio 824/1024, inset 100/1024) using zero external dependencies.
+func renderBrandedIcon(sourceImage: CGImage, pixelSize: Int, to url: URL) throws {
+    guard let rep = NSBitmapImageRep(
+        bitmapDataPlanes: nil,
+        pixelsWide: pixelSize,
+        pixelsHigh: pixelSize,
+        bitsPerSample: 8,
+        samplesPerPixel: 4,
+        hasAlpha: true,
+        isPlanar: false,
+        colorSpaceName: .deviceRGB,
+        bytesPerRow: 0,
+        bitsPerPixel: 0
+    ), let nsCtx = NSGraphicsContext(bitmapImageRep: rep) else {
+        throw NSError(domain: "TypeZeroIconGen", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to allocate bitmap context"])
+    }
+
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = nsCtx
+    let cg = nsCtx.cgContext
+    cg.setAllowsAntialiasing(true)
+    cg.setShouldAntialias(true)
+    cg.interpolationQuality = .high
+
+    let s = CGFloat(pixelSize)
+    let inset = s * (100.0 / 1024.0)
+    let tileSide = s * (824.0 / 1024.0)
+    let targetRect = CGRect(x: inset, y: inset, width: tileSide, height: tileSide)
+    cg.draw(sourceImage, in: targetRect)
+    NSGraphicsContext.restoreGraphicsState()
+
+    guard let pngData = rep.representation(using: .png, properties: [:]) else {
+        throw NSError(domain: "TypeZeroIconGen", code: 2, userInfo: [NSLocalizedDescriptionKey: "Failed to encode PNG"])
+    }
+    try pngData.write(to: url)
+}
+
 let args = CommandLine.arguments
 guard args.count >= 2 else {
-    fputs("Usage: generate-icon.swift <output-iconset-dir>\n", stderr)
+    fputs("Usage: generate-icon.swift <output-iconset-dir> [--source <brand-logo.png>]\n", stderr)
     exit(1)
 }
 
 let iconsetDir = URL(fileURLWithPath: args[1], isDirectory: true)
+var sourceLogoPath: String?
+var argIdx = 2
+while argIdx < args.count {
+    if args[argIdx] == "--source", argIdx + 1 < args.count {
+        sourceLogoPath = args[argIdx + 1]
+        argIdx += 2
+    } else {
+        fputs("Unknown option: \(args[argIdx])\n", stderr)
+        exit(1)
+    }
+}
+
 try FileManager.default.createDirectory(at: iconsetDir, withIntermediateDirectories: true)
 
 let specs: [(name: String, px: Int)] = [
@@ -290,7 +341,20 @@ let specs: [(name: String, px: Int)] = [
     ("icon_512x512@2x.png", 1024)
 ]
 
-for spec in specs {
-    try renderMobiusIcon(pixelSize: spec.px, to: iconsetDir.appendingPathComponent(spec.name))
+if let logoPath = sourceLogoPath {
+    let logoURL = URL(fileURLWithPath: logoPath)
+    guard let imgSource = CGImageSourceCreateWithURL(logoURL as CFURL, nil),
+          let cgImage = CGImageSourceCreateImageAtIndex(imgSource, 0, nil) else {
+        fputs("Failed to load source logo image: \(logoPath)\n", stderr)
+        exit(1)
+    }
+    for spec in specs {
+        try renderBrandedIcon(sourceImage: cgImage, pixelSize: spec.px, to: iconsetDir.appendingPathComponent(spec.name))
+    }
+    print("Generated unified brand AppIcon iconset from \(logoPath) at \(iconsetDir.path)")
+} else {
+    for spec in specs {
+        try renderMobiusIcon(pixelSize: spec.px, to: iconsetDir.appendingPathComponent(spec.name))
+    }
+    print("Generated TypeZero 2.0 Sapphire-Indigo 3D Möbius iconset at \(iconsetDir.path)")
 }
-print("Generated TypeZero 2.0 Sapphire-Indigo 3D Möbius iconset at \(iconsetDir.path)")

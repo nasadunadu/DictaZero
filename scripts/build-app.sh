@@ -103,32 +103,7 @@ EOF
 ICONSET_TMP="$(mktemp -d -t typezero_iconset).iconset"
 mkdir -p "$ICONSET_TMP"
 if [ -f "$ROOT_DIR/Resources/UIKitAssets/brand-logo.png" ]; then
-    python3 - "$ROOT_DIR/Resources/UIKitAssets/brand-logo.png" "$ICONSET_TMP" <<'PYEOF'
-import os, sys
-from PIL import Image
-
-src = Image.open(sys.argv[1]).convert("RGBA")
-out_dir = sys.argv[2]
-# macOS Big Sur/Sequoia standard 824px tile centered on 1024px transparent canvas
-canvas = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
-tile = src.resize((824, 824), Image.Resampling.LANCZOS)
-canvas.paste(tile, (100, 100), tile)
-
-sizes = [
-    ("icon_16x16.png", 16),
-    ("icon_16x16@2x.png", 32),
-    ("icon_32x32.png", 32),
-    ("icon_32x32@2x.png", 64),
-    ("icon_128x128.png", 128),
-    ("icon_128x128@2x.png", 256),
-    ("icon_256x256.png", 256),
-    ("icon_256x256@2x.png", 512),
-    ("icon_512x512.png", 512),
-    ("icon_512x512@2x.png", 1024),
-]
-for name, sz in sizes:
-    canvas.resize((sz, sz), Image.Resampling.LANCZOS).save(os.path.join(out_dir, name), "PNG")
-PYEOF
+    swift "$ROOT_DIR/scripts/generate-icon.swift" "$ICONSET_TMP" --source "$ROOT_DIR/Resources/UIKitAssets/brand-logo.png"
     echo "Generated unified brand AppIcon.icns from Resources/UIKitAssets/brand-logo.png"
 else
     swift "$ROOT_DIR/scripts/generate-icon.swift" "$ICONSET_TMP"

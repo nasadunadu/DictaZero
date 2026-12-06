@@ -158,11 +158,39 @@ for swift_file in (root / "Sources/TypeZero").rglob("*.swift"):
             rel = swift_file.relative_to(root)
             errors.append(f"{rel}: public enum {m.group(1)} must explicitly conform to Sendable")
 
+# 6. Ban third-party Python packages in scripts/ (must stay stdlib-only so clean CI runners never break)
+import ast
+stdlib_names = set(getattr(sys, "stdlib_module_names", ()))
+if stdlib_names:
+    def check_py_source(src: str, label: str) -> None:
+        try:
+            tree = ast.parse(src)
+        except SyntaxError:
+            return
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    top = alias.name.split(".")[0]
+                    if top not in stdlib_names:
+                        errors.append(f"{label}: third-party Python import '{top}' is forbidden in scripts/ (use stdlib or native Swift)")
+            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                top = node.module.split(".")[0]
+                if top not in stdlib_names:
+                    errors.append(f"{label}: third-party Python import '{top}' is forbidden in scripts/ (use stdlib or native Swift)")
+
+    for py_file in (root / "scripts").glob("*.py"):
+        check_py_source(py_file.read_text(encoding="utf-8"), py_file.relative_to(root).as_posix())
+    heredoc_re = re.compile(r"<<'?(PY[A-Z0-9_]*)'?\n(.*?)\n\1\b", re.S)
+    for sh_file in (root / "scripts").glob("*.sh"):
+        sh_txt = sh_file.read_text(encoding="utf-8")
+        for m in heredoc_re.finditer(sh_txt):
+            check_py_source(m.group(2), sh_file.relative_to(root).as_posix())
+
 if errors:
     for e in errors:
         print(f"  ✗ {e}", file=sys.stderr)
     sys.exit(1)
-print("  ✓ Architecture & policy invariants verified (Windows CI cadence, AppState line budget, DeepSeek thinking guard, clean index, Sendable errors).")
+print("  ✓ Architecture & policy invariants verified (Windows CI cadence, AppState line budget, DeepSeek thinking guard, clean index, Sendable errors, stdlib-only scripts).")
 PY
 
 if [ "${CHECK_MERGE_HYGIENE:-0}" = "1" ] && [ -f "$ROOT_DIR/.unlock-dictation-core" ]; then
