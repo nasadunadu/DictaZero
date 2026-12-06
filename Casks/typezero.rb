@@ -1,5 +1,5 @@
 cask "typezero" do
-  version "0.6.21"
+  version "0.6.22"
   sha256 "7778bf00423fd9e13a8d44cb48b6d56f3408eebad08a5cac35ae6c469e9c3ebb"
 
   url "https://github.com/nasadunadu/TypeZero/releases/download/v#{version}/TypeZero-v#{version}-macOS-arm64.dmg"
