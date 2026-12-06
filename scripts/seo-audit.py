@@ -99,8 +99,9 @@ def main() -> int:
             gt = gp.read_text(encoding="utf-8")
             if ver and f"v{ver}" not in gt:
                 errors.append(f"site/{geo_file} missing current version v{ver}")
-            if "言法" not in gt or "言出法随" not in gt:
-                errors.append(f"site/{geo_file} missing Chinese brand entity 言法/言出法随")
+            for kw in ("言说输入法", "DictaZero", "言出法随"):
+                if kw not in gt:
+                    errors.append(f"site/{geo_file} missing brand entity token: {kw}")
 
     robots = (SITE / "robots.txt").read_text(encoding="utf-8")
     for token in ["Sitemap:", "GPTBot", "ClaudeBot", "PerplexityBot"]:
