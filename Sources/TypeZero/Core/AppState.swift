@@ -425,9 +425,12 @@ public final class AppState: ObservableObject {
                 forName: NSWorkspace.didActivateApplicationNotification,
                 object: nil,
                 queue: .main
-            ) { [weak self] _ in
+            ) { [weak self] note in
+                let activatedBundle = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier ?? ""
                 Task { @MainActor in
-                    guard let self, !self.isSessionActive else { return }
+                    guard let self else { return }
+                    self.handleAutoLearnAppDidSwitch(toBundleID: activatedBundle)
+                    guard !self.isSessionActive else { return }
                     self.asrEngine.prewarmCloudSocketIfReady()
                 }
             }
@@ -691,6 +694,7 @@ public final class AppState: ObservableObject {
             self?.statusBanner = "⚠️ 快捷键「\(comboLabel)」被系统或其他应用占用，请在设置中更换"
         }
         hotkeyMonitor.onTriggerChannelStart = { [weak self] channel in
+            self?.flushAutoLearnBeforeSessionBoundary(closeSession: true)
             self?.beginDictationSession(mode: channel == .translate ? .translate : .dictate)
         }
         hotkeyMonitor.onTriggerChannelStop = { [weak self] _ in
@@ -699,6 +703,7 @@ public final class AppState: ObservableObject {
             }
         }
         hotkeyMonitor.onTriggerStart = { [weak self] in
+            self?.flushAutoLearnBeforeSessionBoundary(closeSession: true)
             self?.beginDictationSession(mode: .dictate)
         }
         hotkeyMonitor.onTriggerStop = { [weak self] in
@@ -713,6 +718,7 @@ public final class AppState: ObservableObject {
             self?.handleAutoLearnBeforeSubmitEnter()
             self?.handleUserPressedSubmitEnter()
         }
+        wireAutoLearnActivityHooks()
     }
 
     func playSubtleCue(_ soundName: String, volume: Float = 0.30) {

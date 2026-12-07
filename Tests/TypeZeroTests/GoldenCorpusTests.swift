@@ -185,4 +185,97 @@ struct GoldenCorpusTests {
         )
         #expect(blocked == false)
     }
+
+    @Test("Fast AutoLearn captures multi-word fixes, mid-document edits, lowercase tech nouns, top promotion, undo & app-switch flush")
+    @MainActor
+    func fastAutoLearnTimelinessAndRecallRegression() {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("tz_fast_autolearn_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.trashItem(at: tmpDir, resultingItemURL: nil) }
+        let appState = AppState(forQAPreview: true, isolatedStorageDirectory: tmpDir)
+        let store = appState.lexiconStore
+
+        // 1. Multi-word correction in one sentence captures BOTH words and places them at the top of 词库
+        let multi = store.learnAllFromManualEdit(
+            injectedText: "我们今天去杨木路测试太普零的功能",
+            editedBoxValue: "我们今天去良睦路测试TypeZero的功能"
+        )
+        #expect(multi.count == 2)
+        #expect(multi.contains { $0.wrong == "杨木路" && $0.corrected == "良睦路" })
+        #expect(multi.contains { $0.wrong == "太普零" && $0.corrected == "TypeZero" })
+        // Updating existing TypeZero promotes it to row #1 (index 0)
+        #expect(store.entries.first?.term == "TypeZero")
+        #expect(store.isRecentlyAutoLearned(store.entries[0].id))
+
+        // 2. Mid-document edit with baselineBoxValue (even when editing the VERY FIRST word of injectedText)
+        let baseline = "背景说明：昨天我们复盘了核心指标。杨木路的新方案已经同步给团队，下周二继续跟进。"
+        let edited = "背景说明：昨天我们复盘了核心指标。良睦路的新方案已经同步给团队，下周二继续跟进。"
+        let midDoc = store.learnAllFromManualEdit(
+            injectedText: "杨木路的新方案已经同步给团队，",
+            baselineBoxValue: baseline,
+            editedBoxValue: edited
+        )
+        #expect(midDoc.contains { $0.wrong == "杨木路" && $0.corrected == "良睦路" })
+        #expect(store.entries.first?.term == "良睦路")
+
+        // 3. Real-world English proper noun / lowercase tech term fixes (trimming stray trailing period) + startup sanitization survival
+        let en1 = store.learnAllFromManualEdit(
+            injectedText: "把刚才的 IQOO 文档发我看看",
+            editedBoxValue: "把刚才的 Echo 文档发我看看"
+        )
+        #expect(en1.first?.wrong == "IQOO" && en1.first?.corrected == "Echo")
+
+        let en2 = store.learnAllFromManualEdit(
+            injectedText: "打开 Iterative. 测试一下",
+            editedBoxValue: "打开 antigravity 测试一下"
+        )
+        #expect(en2.first?.wrong == "Iterative" && en2.first?.corrected == "antigravity")
+
+        let cjkToLowerTech = store.learnAllFromManualEdit(
+            injectedText: "我们用反重力来写代码",
+            editedBoxValue: "我们用antigravity来写代码"
+        )
+        #expect(cjkToLowerTech.first?.wrong == "反重力" && cjkToLowerTech.first?.corrected == "antigravity")
+
+        let shortSingle = store.learnAllFromManualEdit(injectedText: "星合", editedBoxValue: "星河")
+        #expect(shortSingle.first?.wrong == "星合" && shortSingle.first?.corrected == "星河")
+
+        // Startup sanitizer must NOT purge newly learned valid terms (`Echo`, `antigravity`, `星河`)
+        let (sanitized, _) = PersonalLexiconStore.sanitizeLoadedEntries(store.entries)
+        let sanitizedTerms = Set(sanitized.map(\.term))
+        #expect(sanitizedTerms.contains("Echo"))
+        #expect(sanitizedTerms.contains("antigravity"))
+        #expect(sanitizedTerms.contains("星河"))
+
+        // 4. Undo cleanly reverts a newly auto-learned entry
+        if let starFeedback = shortSingle.first {
+            store.undoAutoLearned(starFeedback)
+            #expect(!store.entries.contains { $0.term == "星河" })
+        }
+
+        // 5. Pinyin preedit & everyday English semantic rewrites stay strictly blocked
+        #expect(PersonalLexiconStore.isLikelyPinyinPreedit("xianche") == true)
+        #expect(PersonalLexiconStore.isLikelyPinyinPreedit("feichang") == true)
+        #expect(PersonalLexiconStore.isLikelyPinyinPreedit("antigravity") == false)
+        #expect(PersonalLexiconStore.isLikelyPinyinPreedit("cursor") == false)
+        #expect(store.learnAllFromManualEdit(
+            injectedText: "这个地方我觉得还需要看",
+            editedBoxValue: "这个feichang我觉得还需要看"
+        ).isEmpty)
+        #expect(store.learnAllFromManualEdit(
+            injectedText: "Please check this module before release.",
+            editedBoxValue: "Please verify this module before release."
+        ).isEmpty)
+
+        // 6. Switching apps immediately flushes cached snapshot into 词库
+        appState.scheduleAutoLearnObservation(
+            injectedText: "帮我查一下 Kate 的最新进展",
+            expectedBundleID: "com.apple.Notes",
+            wasInsideSandbox: false
+        )
+        appState.activeAutoLearnSession?.latestEditedSnapshot = "帮我查一下 Kite 的最新进展"
+        appState.handleAutoLearnAppDidSwitch(toBundleID: "io.github.typezero.macos")
+        #expect(appState.activeAutoLearnSession == nil)
+        #expect(store.entries.first?.term == "Kite")
+        #expect(store.entries.first?.aliases.contains("Kate") == true)
+    }
 }
