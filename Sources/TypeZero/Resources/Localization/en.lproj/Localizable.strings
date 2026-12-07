@@ -365,6 +365,10 @@
 "dict.empty.noMatch" = "No matching terms";
 "dict.empty.subtitle" = "Click \"Add Term\" or \"Smart Import\" to keep names, acronyms, and technical jargon 100% accurate.";
 "dict.badge.core" = "★ Core";
+"dict.badge.justLearned" = "Just learned";
+"dict.autolearn.banner" = "Auto-learned correction: \"%@\" → \"%@\"";
+"dict.autolearn.undo" = "Undo";
+"dict.autolearn.undone" = "Undid auto-learned term \"%@\"";
 "dict.edit.title" = "Edit Term";
 "dict.edit.pinCore" = "★ Pin as Core Term";
 "dict.field.term" = "Term";

@@ -365,6 +365,10 @@
 "dict.empty.noMatch" = "一致する単語がありません";
 "dict.empty.subtitle" = "右上の「単語を追加」または「スマート取込」から専門用語や固有名詞を登録できます。";
 "dict.badge.core" = "★ 優先";
+"dict.badge.justLearned" = "自動学習";
+"dict.autolearn.banner" = "修正を自動学習：「%@」→「%@」";
+"dict.autolearn.undo" = "取り消す";
+"dict.autolearn.undone" = "自動学習「%@」を取り消しました";
 "dict.edit.title" = "単語を編集";
 "dict.edit.pinCore" = "★ 優先単語に固定";
 "dict.field.term" = "標準表記";

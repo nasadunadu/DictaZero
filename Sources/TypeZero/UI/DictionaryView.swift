@@ -40,7 +40,13 @@ struct DictionaryView: View {
         VStack(alignment: .leading, spacing: 16) {
             headerBar
             filterToolbar
+            if let recent = latestRecentAutoLearn {
+                recentAutoLearnBanner(recent)
+            }
             entriesTableCard
+        }
+        .onAppear {
+            appState.flushAutoLearnBeforeSessionBoundary(closeSession: false)
         }
         .sheet(isPresented: $showAddSheet) {
             AddLexiconEntrySheet(
@@ -198,6 +204,58 @@ struct DictionaryView: View {
         .buttonStyle(.plain)
     }
 
+    private var latestRecentAutoLearn: AutoLearnFeedback? {
+        guard let first = lexiconStore.recentAutoLearned.first,
+              Date().timeIntervalSince(first.learnedAt) <= 300 else {
+            return nil
+        }
+        return first
+    }
+
+    private func recentAutoLearnBanner(_ item: AutoLearnFeedback) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(TZTheme.emerald)
+
+            Text(L10n.f("dict.autolearn.banner", item.wrong, item.corrected))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(TZTheme.inkPrimary)
+                .lineLimit(1)
+
+            Spacer()
+
+            Button(L10n.t("dict.autolearn.undo")) {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    lexiconStore.undoAutoLearned(item)
+                    appState.statusBanner = L10n.f("dict.autolearn.undone", item.corrected)
+                }
+            }
+            .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
+
+            Button {
+                withAnimation(.easeOut(duration: 0.14)) {
+                    lexiconStore.dismissAutoLearnBanner(item.id)
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(TZTheme.inkMuted)
+                    .frame(width: 20, height: 20)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 8)
+        .background(TZTheme.emeraldSoft.opacity(0.62))
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(TZTheme.emerald.opacity(0.28), lineWidth: 1)
+        )
+        .transition(.move(edge: .top).combined(with: .opacity))
+    }
+
     // MARK: Entries List Card
 
     private var entriesTableCard: some View {
@@ -239,6 +297,7 @@ struct DictionaryView: View {
 
     private func displayRow(_ item: LexiconEntry) -> some View {
         let isHovered = (hoveredID == item.id)
+        let isJustLearned = lexiconStore.isRecentlyAutoLearned(item.id)
 
         return HStack(spacing: 10) {
             if isBatchMode {
@@ -250,6 +309,16 @@ struct DictionaryView: View {
             Text(item.term)
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(TZTheme.inkPrimary)
+
+            if isJustLearned {
+                Text(L10n.t("dict.badge.justLearned"))
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(TZTheme.emerald)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2)
+                    .background(TZTheme.emeraldSoft)
+                    .clipShape(Capsule())
+            }
 
             if item.weight >= 9 {
                 Text(L10n.t("dict.badge.core"))
@@ -323,7 +392,7 @@ struct DictionaryView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10.5)
-        .background(isHovered ? TZTheme.hoverFill : Color.clear)
+        .background(isHovered ? TZTheme.hoverFill : (isJustLearned ? TZTheme.emeraldSoft.opacity(0.32) : Color.clear))
         .contentShape(Rectangle())
         .onHover { inside in
             withAnimation(.easeOut(duration: 0.10)) {

@@ -365,6 +365,10 @@
 "dict.empty.noMatch" = "未找到匹配词条";
 "dict.empty.subtitle" = "点击右上角「+ 添加词条」或「智能导入」会议纪要，让专业术语 100% 精准识别。";
 "dict.badge.core" = "★ 核心";
+"dict.badge.justLearned" = "刚刚收录";
+"dict.autolearn.banner" = "已自动收录纠错：「%@」→「%@」";
+"dict.autolearn.undo" = "撤销";
+"dict.autolearn.undone" = "已撤销自动收录「%@」";
 "dict.edit.title" = "编辑词条";
 "dict.edit.pinCore" = "★ 核心常驻（优先热词）";
 "dict.field.term" = "标准词";

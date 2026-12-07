@@ -88,8 +88,27 @@ public final class HotkeyMonitor {
     /// Fires when the user physically presses bare `Return` / `Numpad Enter` / `Cmd+Return` (not Shift/Opt newline),
     /// allowing TypeZero to immediately abort post-polish pasting if the user already sent the message!
     public var onUserSubmitKeyPressed: (() -> Void)?
+    /// Lightweight post-dictation activity hooks (enabled ONLY during an active AutoLearn observation window).
+    public var onUserKeyActivity: (() -> Void)?
+    public var onUserMouseDownActivity: (() -> Void)?
     /// Fires if Carbon `RegisterEventHotKey` returns an error (e.g. shortcut conflict with macOS or another app).
     public var onRegistrationFailed: ((String) -> Void)?
+
+    private let activityFlagLock = NSLock()
+    private var autoLearnActivityTracking: Bool = false
+
+    public func setAutoLearnActivityTracking(_ enabled: Bool) {
+        activityFlagLock.lock()
+        autoLearnActivityTracking = enabled
+        activityFlagLock.unlock()
+    }
+
+    private var isAutoLearnActivityTrackingEnabled: Bool {
+        activityFlagLock.lock()
+        let v = autoLearnActivityTracking
+        activityFlagLock.unlock()
+        return v
+    }
 
     private var isStarted: Bool = false
     private var globalFlagsMonitor: Any?
@@ -261,11 +280,20 @@ public final class HotkeyMonitor {
             .leftMouseDown, .rightMouseDown, .otherMouseDown,
             .leftMouseDragged, .rightMouseDragged, .scrollWheel
         ]
-        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mouseMask) { [weak self] _ in
-            self?.handleMouseChordActivity()
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mouseMask) { [weak self] event in
+            guard let self else { return }
+            self.handleMouseChordActivity()
+            if event.type == .leftMouseDown && self.isAutoLearnActivityTrackingEnabled {
+                DispatchQueue.main.async { self.onUserMouseDownActivity?() }
+            }
         }
         localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: mouseMask) { [weak self] event in
-            self?.handleMouseChordActivity()
+            if let self {
+                self.handleMouseChordActivity()
+                if event.type == .leftMouseDown && self.isAutoLearnActivityTrackingEnabled {
+                    DispatchQueue.main.async { self.onUserMouseDownActivity?() }
+                }
+            }
             return event
         }
         installCarbonEventHandlerIfNeeded()
@@ -573,6 +601,8 @@ public final class HotkeyMonitor {
 
         if Self.isUserSubmitEnterKey(keyCode: event.keyCode, modifiers: event.modifierFlags) {
             DispatchQueue.main.async { self.onUserSubmitKeyPressed?() }
+        } else if isAutoLearnActivityTrackingEnabled {
+            DispatchQueue.main.async { self.onUserKeyActivity?() }
         }
     }
 

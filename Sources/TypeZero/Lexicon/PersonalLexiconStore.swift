@@ -116,6 +116,31 @@ public enum PhoneticIndexer {
     }
 }
 
+public struct AutoLearnFeedback: Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public let entryID: UUID
+    public let wrong: String
+    public let corrected: String
+    public let learnedAt: Date
+    public let createdNewEntry: Bool
+
+    public init(
+        id: UUID = UUID(),
+        entryID: UUID,
+        wrong: String,
+        corrected: String,
+        learnedAt: Date = Date(),
+        createdNewEntry: Bool
+    ) {
+        self.id = id
+        self.entryID = entryID
+        self.wrong = wrong
+        self.corrected = corrected
+        self.learnedAt = learnedAt
+        self.createdNewEntry = createdNewEntry
+    }
+}
+
 public final class PersonalLexiconStore: ObservableObject {
     public private(set) var revision: UInt64 = 1
     @Published public private(set) var entries: [LexiconEntry] = [] {
@@ -123,6 +148,7 @@ public final class PersonalLexiconStore: ObservableObject {
             revision &+= 1
         }
     }
+    @Published public private(set) var recentAutoLearned: [AutoLearnFeedback] = []
 
     private let storageURL: URL
 
@@ -186,21 +212,115 @@ public final class PersonalLexiconStore: ObservableObject {
         }
     }
 
-    public func upsert(term: String, aliases: [String] = [], category: LexiconCategory = .project, weight: Int = 2) {
+    public func upsert(
+        term: String,
+        aliases: [String] = [],
+        category: LexiconCategory = .project,
+        weight: Int = 2,
+        promoteToTop: Bool = false
+    ) {
         let cleanTerm = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard cleanTerm.count >= 2 else { return }
+        let cleanAliases = aliases
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && $0.caseInsensitiveCompare(cleanTerm) != .orderedSame }
 
         if let idx = entries.firstIndex(where: { $0.term.caseInsensitiveCompare(cleanTerm) == .orderedSame }) {
-            let mergedAliases = Array(Set(entries[idx].aliases + aliases)).filter { !$0.isEmpty }
-            entries[idx].aliases = mergedAliases
+            var merged = entries[idx].aliases
+            for alias in cleanAliases.reversed() {
+                if !merged.contains(where: { $0.caseInsensitiveCompare(alias) == .orderedSame }) {
+                    merged.insert(alias, at: 0)
+                }
+            }
+            entries[idx].aliases = merged.filter { !$0.isEmpty }
             entries[idx].weight = max(entries[idx].weight, weight)
             entries[idx].phoneticKey = PhoneticIndexer.normalize(cleanTerm)
+            if promoteToTop && idx > 0 {
+                let updated = entries.remove(at: idx)
+                entries.insert(updated, at: 0)
+            }
         } else {
             entries.insert(
-                LexiconEntry(term: cleanTerm, aliases: aliases, category: category, weight: weight),
+                LexiconEntry(term: cleanTerm, aliases: cleanAliases, category: category, weight: weight),
                 at: 0
             )
         }
+        save()
+    }
+
+    @discardableResult
+    public func recordAutoLearnedPair(wrong: String, corrected: String, weight: Int = 8) -> AutoLearnFeedback? {
+        let cleanWrong = wrong.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTerm = corrected.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard cleanTerm.count >= 2, !cleanWrong.isEmpty, cleanWrong.caseInsensitiveCompare(cleanTerm) != .orderedSame else {
+            return nil
+        }
+
+        let feedback: AutoLearnFeedback
+        if let idx = entries.firstIndex(where: { $0.term.caseInsensitiveCompare(cleanTerm) == .orderedSame }) {
+            var existing = entries[idx]
+            let alreadyHadAlias = existing.aliases.contains { $0.caseInsensitiveCompare(cleanWrong) == .orderedSame }
+            if !alreadyHadAlias {
+                existing.aliases.insert(cleanWrong, at: 0)
+            }
+            existing.weight = max(existing.weight, weight)
+            existing.phoneticKey = PhoneticIndexer.normalize(existing.term)
+            if idx > 0 {
+                entries.remove(at: idx)
+                entries.insert(existing, at: 0)
+            } else {
+                entries[idx] = existing
+            }
+            feedback = AutoLearnFeedback(
+                entryID: existing.id,
+                wrong: cleanWrong,
+                corrected: existing.term,
+                createdNewEntry: false
+            )
+        } else {
+            let entry = LexiconEntry(term: cleanTerm, aliases: [cleanWrong], category: .autoLearned, weight: weight)
+            entries.insert(entry, at: 0)
+            feedback = AutoLearnFeedback(
+                entryID: entry.id,
+                wrong: cleanWrong,
+                corrected: entry.term,
+                createdNewEntry: true
+            )
+        }
+        save()
+
+        recentAutoLearned.removeAll {
+            $0.entryID == feedback.entryID && $0.wrong.caseInsensitiveCompare(feedback.wrong) == .orderedSame
+        }
+        recentAutoLearned.insert(feedback, at: 0)
+        if recentAutoLearned.count > 8 {
+            recentAutoLearned = Array(recentAutoLearned.prefix(8))
+        }
+        return feedback
+    }
+
+    public func isRecentlyAutoLearned(_ entryID: UUID, within seconds: TimeInterval = 300) -> Bool {
+        let now = Date()
+        return recentAutoLearned.contains {
+            $0.entryID == entryID && now.timeIntervalSince($0.learnedAt) <= seconds
+        }
+    }
+
+    public func dismissAutoLearnBanner(_ feedbackID: UUID? = nil) {
+        if let feedbackID {
+            recentAutoLearned.removeAll { $0.id == feedbackID }
+        } else {
+            recentAutoLearned.removeAll()
+        }
+    }
+
+    public func undoAutoLearned(_ feedback: AutoLearnFeedback) {
+        if feedback.createdNewEntry {
+            entries.removeAll { $0.id == feedback.entryID }
+        } else if let idx = entries.firstIndex(where: { $0.id == feedback.entryID }) {
+            entries[idx].aliases.removeAll { $0.caseInsensitiveCompare(feedback.wrong) == .orderedSame }
+        }
+        recentAutoLearned.removeAll { $0.id == feedback.id }
         save()
     }
 
@@ -224,12 +344,14 @@ public final class PersonalLexiconStore: ObservableObject {
 
     public func remove(id: UUID) {
         entries.removeAll { $0.id == id }
+        recentAutoLearned.removeAll { $0.entryID == id }
         save()
     }
 
     public func removeBatch(ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
         entries.removeAll { ids.contains($0.id) }
+        recentAutoLearned.removeAll { ids.contains($0.entryID) }
         save()
     }
 
@@ -278,33 +400,156 @@ public final class PersonalLexiconStore: ObservableObject {
         save()
     }
 
-    /// P6: Auto-Learn Correction Watcher — extracts clean word-level user corrections (1–10 chars)
-    /// across single-line, multi-paragraph (`\n`), and pre-populated input boxes!
+    /// P6: Auto-Learn Correction Watcher — extracts clean word-level user corrections (single or multiple per edit)
+    /// across single-line, multi-paragraph (`\n`), mid-document, and pre-populated input boxes!
     public func learnFromManualEditIfApplicable(injectedText: String, editedBoxValue: String) -> (wrong: String, corrected: String)? {
+        let learned = learnAllFromManualEdit(
+            injectedText: injectedText,
+            baselineBoxValue: nil,
+            editedBoxValue: editedBoxValue
+        )
+        guard let first = learned.first else { return nil }
+        return (first.wrong, first.corrected)
+    }
+
+    /// Extracts and records all valid word-level corrections (up to 3 per pass) from a post-dictation manual edit.
+    /// When `baselineBoxValue` (captured right after injection) is supplied, edits inside long/pre-populated documents
+    /// or edits to the very first word of `injectedText` are aligned with 100% precision.
+    @discardableResult
+    public func learnAllFromManualEdit(
+        injectedText: String,
+        baselineBoxValue: String? = nil,
+        editedBoxValue: String,
+        excludingPairs: Set<String> = []
+    ) -> [AutoLearnFeedback] {
         let orig = injectedText.trimmingCharacters(in: .whitespacesAndNewlines)
         let edited = editedBoxValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard orig.count >= 3, edited.count >= 3, orig != edited else { return nil }
+        guard orig.count >= 2, edited.count >= 2, orig != edited else { return [] }
 
-        let origLines = orig.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { $0.count >= 3 }
-        let editedLines = edited.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { $0.count >= 3 }
+        let linePairs = Self.alignChangedLinePairs(
+            injectedText: orig,
+            baselineBoxValue: baselineBoxValue,
+            editedBoxValue: edited
+        )
+        guard !linePairs.isEmpty else { return [] }
 
-        for oLine in origLines {
-            // Skip lines that remained 100% identical in the edited box
-            if editedLines.contains(oLine) { continue }
+        var recorded: [AutoLearnFeedback] = []
+        var seenPairs = excludingPairs
 
-            for eLine in editedLines {
-                if let pair = Self.extractSingleWordReplacement(origLine: oLine, editedLine: eLine) {
-                    guard Self.isValidAutoLearnPair(wrong: pair.wrong, corrected: pair.corrected) else { continue }
-                    upsert(term: pair.corrected, aliases: [pair.wrong], category: .autoLearned, weight: 8)
-                    return pair
+        for (oLine, eLine) in linePairs {
+            let lineHasCJK = Self.containsCJK(oLine) || Self.containsCJK(eLine)
+            let replacements = Self.extractWordReplacements(origLine: oLine, editedLine: eLine)
+            for pair in replacements {
+                guard Self.isValidAutoLearnPair(
+                    wrong: pair.wrong,
+                    corrected: pair.corrected,
+                    sentenceHasCJK: lineHasCJK
+                ) else {
+                    continue
+                }
+                let dedupeKey = "\(pair.wrong.lowercased())\u{1F}\(pair.corrected.lowercased())"
+                guard !seenPairs.contains(dedupeKey) else { continue }
+                seenPairs.insert(dedupeKey)
+
+                if let fb = recordAutoLearnedPair(wrong: pair.wrong, corrected: pair.corrected, weight: 8) {
+                    recorded.append(fb)
+                    if recorded.count >= 3 {
+                        return recorded
+                    }
                 }
             }
         }
-        return nil
+        return recorded
+    }
+
+    private static func alignChangedLinePairs(
+        injectedText orig: String,
+        baselineBoxValue: String?,
+        editedBoxValue edited: String
+    ) -> [(String, String)] {
+        // 1. If we captured the exact post-injection baseline box, slice out the exact edited region around `orig`!
+        if let rawBase = baselineBoxValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawBase.isEmpty,
+           rawBase != edited {
+            if let scopedEdited = sliceRegionUsingBaselineAnchors(orig: orig, baseline: rawBase, edited: edited),
+               scopedEdited != orig {
+                let pairs = pairDifferentLines(orig: orig, edited: scopedEdited)
+                if !pairs.isEmpty { return pairs }
+            }
+            // Fallback: pair changed lines between baseline and edited that overlap with `orig`
+            let baseLines = rawBase.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+            let editLines = edited.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+            if baseLines.count == editLines.count {
+                var directPairs: [(String, String)] = []
+                for idx in baseLines.indices {
+                    let b = baseLines[idx]
+                    let e = editLines[idx]
+                    if b != e, b.count >= 2, e.count >= 2 {
+                        directPairs.append((b, e))
+                    }
+                }
+                if !directPairs.isEmpty { return directPairs }
+            }
+        }
+
+        // 2. Standard line-by-line pairing between `injectedText` and `editedBoxValue`
+        return pairDifferentLines(orig: orig, edited: edited)
+    }
+
+    private static func sliceRegionUsingBaselineAnchors(orig: String, baseline: String, edited: String) -> String? {
+        guard let range = baseline.range(of: orig, options: .backwards) else { return nil }
+
+        let beforeSlice = baseline[..<range.lowerBound]
+        let leftRaw = beforeSlice.split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
+        let leftAnchor = String(leftRaw.suffix(16))
+
+        let afterSlice = baseline[range.upperBound...]
+        let rightRaw = afterSlice.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        let rightAnchor = String(rightRaw.prefix(16))
+
+        if leftAnchor.isEmpty && rightAnchor.isEmpty {
+            return edited
+        }
+
+        var lower = edited.startIndex
+        var upper = edited.endIndex
+
+        if !leftAnchor.isEmpty {
+            guard let lRange = edited.range(of: leftAnchor, options: .backwards) else { return nil }
+            lower = lRange.upperBound
+        }
+        if !rightAnchor.isEmpty {
+            guard let rRange = edited.range(of: rightAnchor, range: lower..<edited.endIndex) else { return nil }
+            upper = rRange.lowerBound
+        }
+        guard lower < upper else { return nil }
+        return String(edited[lower..<upper]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func pairDifferentLines(orig: String, edited: String) -> [(String, String)] {
+        let origLines = orig.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { $0.count >= 2 }
+        let editedLines = edited.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { $0.count >= 2 }
+
+        let editedSet = Set(editedLines)
+        let origSet = Set(origLines)
+        let changedOrig = origLines.filter { !editedSet.contains($0) }
+        let changedEdited = editedLines.filter { !origSet.contains($0) }
+
+        if changedOrig.count == 1 && changedEdited.count == 1 {
+            return [(changedOrig[0], changedEdited[0])]
+        }
+
+        var pairs: [(String, String)] = []
+        for oLine in changedOrig {
+            for eLine in changedEdited {
+                pairs.append((oLine, eLine))
+            }
+        }
+        return pairs
     }
 
     public static func containsCJK(_ text: String) -> Bool {
@@ -314,8 +559,74 @@ public final class PersonalLexiconStore: ObservableObject {
         }
     }
 
+    private static let mandarinPinyinSyllables: Set<String> = [
+        "a", "ai", "an", "ang", "ao",
+        "ba", "bai", "ban", "bang", "bao", "bei", "ben", "beng", "bi", "bian", "biao", "bie", "bin", "bing", "bo", "bu",
+        "ca", "cai", "can", "cang", "cao", "ce", "cen", "ceng", "cha", "chai", "chan", "chang", "chao", "che", "chen", "cheng", "chi", "chong", "chou", "chu", "chua", "chuai", "chuan", "chuang", "chui", "chun", "chuo", "ci", "cong", "cou", "cu", "cuan", "cui", "cun", "cuo",
+        "da", "dai", "dan", "dang", "dao", "de", "dei", "den", "deng", "di", "dia", "dian", "diao", "die", "ding", "diu", "dong", "dou", "du", "duan", "dui", "dun", "duo",
+        "e", "ei", "en", "eng", "er",
+        "fa", "fan", "fang", "fei", "fen", "feng", "fo", "fou", "fu",
+        "ga", "gai", "gan", "gang", "gao", "ge", "gei", "gen", "geng", "gong", "gou", "gu", "gua", "guai", "guan", "guang", "gui", "gun", "guo",
+        "ha", "hai", "han", "hang", "hao", "he", "hei", "hen", "heng", "hong", "hou", "hu", "hua", "huai", "huan", "huang", "hui", "hun", "huo",
+        "ji", "jia", "jian", "jiang", "jiao", "jie", "jin", "jing", "jiong", "jiu", "ju", "juan", "jue", "jun",
+        "ka", "kai", "kan", "kang", "kao", "ke", "kei", "ken", "keng", "kong", "kou", "ku", "kua", "kuai", "kuan", "kuang", "kui", "kun", "kuo",
+        "la", "lai", "lan", "lang", "lao", "le", "lei", "leng", "li", "lia", "lian", "liang", "liao", "lie", "lin", "ling", "liu", "lo", "long", "lou", "lu", "luan", "lue", "lun", "luo", "lv", "lve",
+        "ma", "mai", "man", "mang", "mao", "me", "mei", "men", "meng", "mi", "mian", "miao", "mie", "min", "ming", "miu", "mo", "mou", "mu",
+        "na", "nai", "nan", "nang", "nao", "ne", "nei", "nen", "neng", "ni", "nian", "niang", "niao", "nie", "nin", "ning", "niu", "nong", "nou", "nu", "nuan", "nue", "nun", "nuo", "nv", "nve",
+        "o", "ou",
+        "pa", "pai", "pan", "pang", "pao", "pei", "pen", "peng", "pi", "pian", "piao", "pie", "pin", "ping", "po", "pou", "pu",
+        "qi", "qia", "qian", "qiang", "qiao", "qie", "qin", "qing", "qiong", "qiu", "qu", "quan", "que", "qun",
+        "ran", "rang", "rao", "re", "ren", "reng", "ri", "rong", "rou", "ru", "rua", "ruan", "rui", "run", "ruo",
+        "sa", "sai", "san", "sang", "sao", "se", "sen", "seng", "sha", "shai", "shan", "shang", "shao", "she", "shei", "shen", "sheng", "shi", "shou", "shu", "shua", "shuai", "shuan", "shuang", "shui", "shun", "shuo", "si", "song", "sou", "su", "suan", "sui", "sun", "suo",
+        "ta", "tai", "tan", "tang", "tao", "te", "tei", "teng", "ti", "tian", "tiao", "tie", "ting", "tong", "tou", "tu", "tuan", "tui", "tun", "tuo",
+        "wa", "wai", "wan", "wang", "wei", "wen", "weng", "wo", "wu",
+        "xi", "xia", "xian", "xiang", "xiao", "xie", "xin", "xing", "xiong", "xiu", "xu", "xuan", "xue", "xun",
+        "ya", "yan", "yang", "yao", "ye", "yi", "yin", "ying", "yo", "yong", "you", "yu", "yuan", "yue", "yun",
+        "za", "zai", "zan", "zang", "zao", "ze", "zei", "zen", "zeng", "zha", "zhai", "zhan", "zhang", "zhao", "zhe", "zhei", "zhen", "zheng", "zhi", "zhong", "zhou", "zhu", "zhua", "zhuai", "zhuan", "zhuang", "zhui", "zhun", "zhuo", "zi", "zong", "zou", "zu", "zuan", "zui", "zun", "zuo"
+    ]
+
+    private static let mandarinPinyinPrefixes: Set<String> = {
+        var prefixes = Set<String>()
+        for syl in mandarinPinyinSyllables {
+            var end = syl.startIndex
+            while end < syl.endIndex {
+                end = syl.index(after: end)
+                prefixes.insert(String(syl[..<end]))
+            }
+        }
+        return prefixes
+    }()
+
+    /// Returns true if an all-lowercase ASCII string can be cleanly segmented into Mandarin Pinyin syllables
+    /// (with an optional incomplete trailing syllable prefix, e.g. `xianche`, `liangm`, `feichang`, `cu`).
+    public static func isLikelyPinyinPreedit(_ ascii: String) -> Bool {
+        let lower = ascii.lowercased()
+        guard !lower.isEmpty, lower.allSatisfy({ $0.isASCII && $0.isLetter }) else { return false }
+        let chars = Array(lower)
+        let n = chars.count
+        var dp = Array(repeating: false, count: n + 1)
+        dp[0] = true
+        for i in 0..<n where dp[i] {
+            let maxLen = min(6, n - i)
+            var buf = ""
+            buf.reserveCapacity(maxLen)
+            for len in 1...maxLen {
+                buf.append(chars[i + len - 1])
+                if i + len == n {
+                    if mandarinPinyinSyllables.contains(buf) || mandarinPinyinPrefixes.contains(buf) {
+                        dp[n] = true
+                    }
+                } else if mandarinPinyinSyllables.contains(buf) {
+                    dp[i + len] = true
+                }
+            }
+        }
+        return dp[n]
+    }
+
     /// Detects unfinished macOS/CJK IME Pinyin preedit buffers (e.g. `xianche`, `ei'chang`, `cu`, `kong7`)
-    /// captured while the user is still typing in the input box.
+    /// captured while the user is still typing in the input box, while allowing genuine lowercase English
+    /// product/tech words (e.g. `antigravity`, `cursor`, `claude`, `deepseek`).
     public static func isLikelyIMEPreeditOrBrokenTerm(_ term: String, wrongAlias: String? = nil) -> Bool {
         let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return true }
@@ -336,13 +647,23 @@ public final class PersonalLexiconStore: ObservableObject {
             }
         }
 
-        // When replacing a CJK phrase, an all-lowercase ASCII/digit fragment (no uppercase letters, e.g. `xianche`, `cu`, `kong7`)
-        // is almost always an uncommitted Chinese IME Pinyin keystroke stream rather than a finalized proper noun.
+        // When replacing a CJK phrase, block uncommitted Chinese IME Pinyin streams (`xianche`, `cu`, `kong7`, `liangm`),
+        // while allowing finalized English terms (`TypeZero`, `Claude`, `antigravity`, `cursor`, `deepseek`).
         if let wrong = wrongAlias, containsCJK(wrong) {
             let isPureASCII = trimmed.allSatisfy(\.isASCII)
             let hasUppercase = trimmed.contains(where: \.isUppercase)
             if isPureASCII && !hasUppercase {
-                return true
+                // Candidate selection digits (`kong7`) or tiny <=3-char lowercase fragments (`cu`, `zh`) are IME preedit
+                if trimmed.count <= 3 || trimmed.contains(where: \.isNumber) {
+                    return true
+                }
+                let wrongPinyin = PhoneticIndexer.normalize(wrong)
+                if !wrongPinyin.isEmpty && (wrongPinyin.hasPrefix(trimmed) || trimmed.hasPrefix(wrongPinyin)) {
+                    return true
+                }
+                if isLikelyPinyinPreedit(trimmed) {
+                    return true
+                }
             }
         }
 
@@ -389,10 +710,21 @@ public final class PersonalLexiconStore: ObservableObject {
         return out
     }
 
+    private static let commonEnglishStopwords: Set<String> = [
+        "the", "and", "for", "with", "that", "this", "from", "have", "will", "just", "very",
+        "good", "make", "keep", "want", "need", "look", "time", "work", "test", "here", "there",
+        "then", "than", "when", "what", "where", "which", "while", "into", "over", "after",
+        "before", "under", "about", "their", "they", "them", "some", "more", "most", "much",
+        "many", "only", "also", "back", "even", "well", "fast", "slow", "high", "low", "open",
+        "close", "save", "edit", "send", "done", "next", "last", "first", "check", "verify",
+        "start", "stop", "please", "thank", "thanks", "okay", "sure", "right", "left", "down"
+    ]
+
     /// Strict admission gate for passive manual-edit auto-learning:
     /// 1. Blocks single-char aliases (`开 -> 秒开`), common/disposable words on either side, and IME Pinyin fragments (`xianche`, `ei'chang`, `cu`, `kong7`).
     /// 2. Requires phonetic/homophone plausibility for CJK->CJK edits so semantic rewrites (`会比较严重 -> 是否存在`) are never learned as ASR typos.
-    public static func isValidAutoLearnPair(wrong: String, corrected: String) -> Bool {
+    /// 3. Captures genuine cross-script & proper-noun ASR fixes (e.g. `太普零 -> TypeZero`, `反重力 -> antigravity`, `IQOO -> Echo`, `Iterative -> antigravity`).
+    public static func isValidAutoLearnPair(wrong: String, corrected: String, sentenceHasCJK: Bool = false) -> Bool {
         let w = wrong.trimmingCharacters(in: .whitespacesAndNewlines)
         let c = corrected.trimmingCharacters(in: .whitespacesAndNewlines)
         guard w.count >= 2, c.count >= 2, w != c else { return false }
@@ -407,28 +739,60 @@ public final class PersonalLexiconStore: ObservableObject {
             let wf = PhoneticIndexer.fuzzySkeleton(w)
             let cf = PhoneticIndexer.fuzzySkeleton(c)
             guard !wf.isEmpty, !cf.isEmpty else { return false }
-            return wf == cf || normalizedSimilarity(wf, cf) >= 0.55
+            if wf == cf || normalizedSimilarity(wf, cf) >= 0.55 {
+                return true
+            }
+            // Same-length 2-3 char CJK terms sharing a character (e.g. `光子 -> 光尘`, `星合 -> 星河`) allow slightly looser phonetic similarity
+            let sharedChar = Set(w).intersection(Set(c)).contains { containsCJK(String($0)) }
+            return w.count == c.count && w.count <= 3 && sharedChar && normalizedSimilarity(wf, cf) >= 0.48
         }
 
         if wrongHasCJK && !correctedHasCJK {
-            // CJK transliteration -> English proper noun / acronym (e.g. `太普零 -> TypeZero`, `克劳德 -> Claude`)
-            guard w.count <= 6, c.contains(where: \.isUppercase) else { return false }
-            return true
+            // CJK transliteration -> English proper noun / acronym / tech term (e.g. `太普零 -> TypeZero`, `反重力 -> antigravity`)
+            guard w.count <= 8 else { return false }
+            if c.contains(where: \.isUppercase) {
+                return true
+            }
+            let cLower = c.lowercased()
+            let validLowerTech = c.count >= 4
+                && !commonEnglishStopwords.contains(cLower)
+                && c.allSatisfy { $0.isASCII && ($0.isLetter || $0 == "." || $0 == "-" || $0 == "_") }
+                && !isLikelyPinyinPreedit(cLower)
+            return validLowerTech
         }
 
         if !wrongHasCJK && !correctedHasCJK {
+            let wLower = w.lowercased()
+            let cLower = c.lowercased()
+            guard !commonEnglishStopwords.contains(cLower) else { return false }
+
             let wn = PhoneticIndexer.normalize(w)
             let cn = PhoneticIndexer.normalize(c)
             guard !wn.isEmpty, !cn.isEmpty else { return false }
             if wn == cn || normalizedSimilarity(wn, cn) >= 0.45 {
                 return true
             }
-            if c.contains(where: \.isUppercase) && (wn.first == cn.first || normalizedSimilarity(wn, cn) >= 0.30) {
-                return true
+            if c.contains(where: \.isUppercase) && !commonEnglishStopwords.contains(wLower) {
+                // Proper-noun / acronym ASR fixes (e.g. `IQOO -> Echo`, `Kate -> Kite`, `code x -> Codex`)
+                if w.count <= 16 && c.count <= 20 && !w.contains(" ") {
+                    return true
+                }
+                if wn.first == cn.first || normalizedSimilarity(wn, cn) >= 0.30 {
+                    return true
+                }
             }
             let ws = asciiConsonantSkeleton(w)
             let cs = asciiConsonantSkeleton(c)
-            return !ws.isEmpty && !cs.isEmpty && normalizedSimilarity(ws, cs) >= 0.60
+            if !ws.isEmpty && !cs.isEmpty && normalizedSimilarity(ws, cs) >= 0.60 {
+                return true
+            }
+            // Lowercase technical/product term fixes (e.g. `Iterative -> antigravity`, `autogressive -> antigravity`)
+            if c.count >= 5 && !commonEnglishStopwords.contains(wLower) && !w.contains(" ") {
+                if sentenceHasCJK || w.contains(where: \.isUppercase) || normalizedSimilarity(wn, cn) >= 0.32 {
+                    return true
+                }
+            }
+            return false
         }
 
         // ASCII -> CJK correction (e.g. garbled English back to Chinese proper noun)
@@ -485,11 +849,11 @@ public final class PersonalLexiconStore: ObservableObject {
     /// guaranteeing the user has stopped typing and committed any active IME composing text.
     public static func stableEditedSnapshot(injectedText: String, samples: [String]) -> String? {
         let orig = injectedText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard orig.count >= 3, samples.count >= 2 else { return nil }
+        guard orig.count >= 2, samples.count >= 2 else { return nil }
         for idx in 1..<samples.count {
             let prev = samples[idx - 1].trimmingCharacters(in: .whitespacesAndNewlines)
             let curr = samples[idx].trimmingCharacters(in: .whitespacesAndNewlines)
-            if curr.count >= 3 && curr == prev && curr != orig {
+            if curr.count >= 2 && curr == prev && curr != orig {
                 return curr
             }
         }
@@ -529,54 +893,217 @@ public final class PersonalLexiconStore: ObservableObject {
            wrong.rangeOfCharacter(from: sentenceStoppers) == nil,
            right.rangeOfCharacter(from: sentenceStoppers) == nil,
            !Self.isLikelyIMEPreeditOrBrokenTerm(right, wrongAlias: wrong) {
-            upsert(term: right, aliases: [wrong], category: .autoLearned, weight: 9)
+            recordAutoLearnedPair(wrong: wrong, corrected: right, weight: 9)
             return (wrong, right)
         }
 
         // Case 2: User highlighted a whole clause and asked to fix one term inside it
         if let pair = learnFromManualEditIfApplicable(injectedText: wrong, editedBoxValue: right) {
-            upsert(term: pair.corrected, aliases: [pair.wrong], category: .autoLearned, weight: 9)
+            recordAutoLearnedPair(wrong: pair.wrong, corrected: pair.corrected, weight: 9)
             return pair
         }
         return nil
     }
 
     private static let cjkGrammarParticles: Set<Character> = Set("的得地了着过是我你他她它们在有和与跟让把被给对向从到去来就都也还又再很太更最不没别这那哪")
+    private static let cjkEntitySuffixes: Set<Character> = Set("路街巷站区市省镇村楼院桥港馆场厂哥姐总师网仪")
     private static let commonCapitalizedStarters: Set<String> = [
         "the", "this", "that", "these", "those", "when", "what", "where", "which", "while",
         "with", "from", "into", "over", "after", "before", "under", "about", "there", "their"
     ]
 
-    private static func extractSingleWordReplacement(origLine: String, editedLine: String) -> (wrong: String, corrected: String)? {
+    private struct DiffUnit {
+        let text: String
+        let startChar: Int
+        let endChar: Int
+        let isASCIIWord: Bool
+    }
+
+    private static func tokenizeForWordDiff(_ chars: [Character]) -> [DiffUnit] {
+        var units: [DiffUnit] = []
+        units.reserveCapacity(chars.count)
+        var i = 0
+        while i < chars.count {
+            let ch = chars[i]
+            if ch.isASCII && (ch.isLetter || ch.isNumber) {
+                let start = i
+                i += 1
+                while i < chars.count {
+                    let c = chars[i]
+                    if c.isASCII && (c.isLetter || c.isNumber) {
+                        i += 1
+                    } else if (c == "." || c == "-" || c == "_" || c == "'" || c == "’")
+                                && i + 1 < chars.count
+                                && chars[i + 1].isASCII
+                                && (chars[i + 1].isLetter || chars[i + 1].isNumber) {
+                        i += 1
+                    } else {
+                        break
+                    }
+                }
+                units.append(DiffUnit(text: String(chars[start..<i]), startChar: start, endChar: i, isASCIIWord: true))
+            } else {
+                units.append(DiffUnit(text: String(ch), startChar: i, endChar: i + 1, isASCIIWord: false))
+                i += 1
+            }
+        }
+        return units
+    }
+
+    private static let edgeTrimSet = CharacterSet.whitespacesAndNewlines.union(
+        CharacterSet(charactersIn: "，。！？；：、“”‘’\"'()（）[]【】.,!?;:")
+    )
+
+    private static func extractWordReplacements(origLine: String, editedLine: String) -> [(wrong: String, corrected: String)] {
+        let forbidden = CharacterSet(charactersIn: "，。！？；：\n")
+
+        // 0. Whole-utterance single-word / short-term correction (e.g. dictated "IQOO" -> "Echo", "星合" -> "星河", "太普零" -> "TypeZero")
+        if origLine.count >= 2, origLine.count <= 12,
+           editedLine.count >= 2, editedLine.count <= 16,
+           origLine.rangeOfCharacter(from: forbidden) == nil,
+           editedLine.rangeOfCharacter(from: forbidden) == nil,
+           origLine != editedLine {
+            let cleanWrong = origLine.trimmingCharacters(in: edgeTrimSet)
+            let cleanRight = editedLine.trimmingCharacters(in: edgeTrimSet)
+            if cleanWrong.count >= 2, cleanRight.count >= 2, cleanWrong != cleanRight,
+               !cleanWrong.contains(" ") || cleanWrong.count <= 10,
+               !cleanRight.contains(" ") || cleanRight.count <= 14 {
+                // Only take whole-line shortcut if they share < 50% prefix+suffix; otherwise let sentence diff extract the exact word!
+                let aChars = Array(cleanWrong)
+                let bChars = Array(cleanRight)
+                var pre = 0
+                while pre < min(aChars.count, bChars.count) && aChars[pre] == bChars[pre] { pre += 1 }
+                var suf = 0
+                while suf < (min(aChars.count, bChars.count) - pre) && aChars[aChars.count - 1 - suf] == bChars[bChars.count - 1 - suf] { suf += 1 }
+                if (pre + suf) < max(2, Int(Double(aChars.count) * 0.58)) {
+                    return [(cleanWrong, cleanRight)]
+                }
+            }
+        }
+
+        // 1. Align `candidate` inside `editedLine` when `editedLine` contains surrounding text before/after `origLine`
         var candidate = editedLine
-        // If `origLine` was appended after existing text on the same line, align using anchor prefix or suffix
         if editedLine.count > origLine.count + 6 {
             let anchorLen = min(4, origLine.count)
             let headAnchor = String(origLine.prefix(anchorLen))
-            if let range = editedLine.range(of: headAnchor, options: .backwards) {
-                candidate = String(editedLine[range.lowerBound...])
+            let tailAnchor = String(origLine.suffix(anchorLen))
+
+            if let headRange = editedLine.range(of: headAnchor, options: .backwards) {
+                var slice = String(editedLine[headRange.lowerBound...])
+                if slice.count > origLine.count + 16,
+                   let tailRange = slice.range(of: tailAnchor, options: .backwards) {
+                    slice = String(slice[..<tailRange.upperBound])
+                }
+                candidate = slice
+            } else if let tailRange = editedLine.range(of: tailAnchor, options: .backwards) {
+                let prefixSlice = editedLine[..<tailRange.upperBound]
+                let takeLen = min(prefixSlice.count, origLine.count + 12)
+                candidate = String(prefixSlice.suffix(takeLen))
             } else {
-                candidate = String(editedLine.suffix(min(editedLine.count, origLine.count + 6)))
+                candidate = String(editedLine.suffix(min(editedLine.count, origLine.count + 10)))
             }
         }
-        guard abs(candidate.count - origLine.count) <= 8 else { return nil }
+        guard abs(candidate.count - origLine.count) <= 18 else { return [] }
 
         let a = Array(origLine)
         let b = Array(candidate)
-        var prefix = 0
-        while prefix < min(a.count, b.count) && a[prefix] == b[prefix] {
-            prefix += 1
+        let aUnits = tokenizeForWordDiff(a)
+        let bUnits = tokenizeForWordDiff(b)
+
+        // Trim identical outer units first for O(1) fast-path on long lines
+        var uPrefix = 0
+        while uPrefix < min(aUnits.count, bUnits.count) && aUnits[uPrefix].text == bUnits[uPrefix].text {
+            uPrefix += 1
         }
-        var suffix = 0
-        while suffix < (min(a.count, b.count) - prefix) &&
-              a[a.count - 1 - suffix] == b[b.count - 1 - suffix] {
-            suffix += 1
+        var uSuffix = 0
+        while uSuffix < (min(aUnits.count, bUnits.count) - uPrefix)
+                && aUnits[aUnits.count - 1 - uSuffix].text == bUnits[bUnits.count - 1 - uSuffix].text {
+            uSuffix += 1
         }
 
-        guard (prefix + suffix) >= max(2, Int(Double(a.count) * 0.58)) else { return nil }
+        let aMidStart = uPrefix
+        let aMidEnd = aUnits.count - uSuffix
+        let bMidStart = uPrefix
+        let bMidEnd = bUnits.count - uSuffix
+        guard aMidStart < aMidEnd || bMidStart < bMidEnd else { return [] }
 
-        // Snap changed character span outward to whole word boundaries in `candidate` using Apple NaturalLanguage tokenizer!
-        // Fixes 1-char CJK homophone edits inside 2-char names (e.g. "星合" -> "星河", where raw char diff is only "合" -> "河").
+        // Token-level LCS inside the changed middle window to separate multiple word edits cleanly
+        let m = aMidEnd - aMidStart
+        let n = bMidEnd - bMidStart
+        var rawHunks: [(aStart: Int, aEnd: Int, bStart: Int, bEnd: Int)] = []
+        var matchedMiddleUnits = 0
+
+        if m > 0 && n > 0 && m * n <= 40_000 {
+            var dp = Array(repeating: Array(repeating: 0, count: n + 1), count: m + 1)
+            for i in stride(from: m - 1, through: 0, by: -1) {
+                for j in stride(from: n - 1, through: 0, by: -1) {
+                    if aUnits[aMidStart + i].text == bUnits[bMidStart + j].text {
+                        dp[i][j] = dp[i + 1][j + 1] + 1
+                    } else {
+                        dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
+                    }
+                }
+            }
+            var anchors: [(ai: Int, bi: Int)] = []
+            var i = 0
+            var j = 0
+            while i < m && j < n {
+                if aUnits[aMidStart + i].text == bUnits[bMidStart + j].text {
+                    anchors.append((aMidStart + i, bMidStart + j))
+                    matchedMiddleUnits += 1
+                    i += 1
+                    j += 1
+                } else if dp[i + 1][j] >= dp[i][j + 1] {
+                    i += 1
+                } else {
+                    j += 1
+                }
+            }
+
+            var curA = aMidStart
+            var curB = bMidStart
+            for anchor in anchors {
+                if curA < anchor.ai || curB < anchor.bi {
+                    let aCharStart = (curA < aUnits.count) ? aUnits[curA].startChar : a.count
+                    let aCharEnd = (anchor.ai > 0) ? aUnits[anchor.ai - 1].endChar : aCharStart
+                    let bCharStart = (curB < bUnits.count) ? bUnits[curB].startChar : b.count
+                    let bCharEnd = (anchor.bi > 0) ? bUnits[anchor.bi - 1].endChar : bCharStart
+                    rawHunks.append((aCharStart, max(aCharStart, aCharEnd), bCharStart, max(bCharStart, bCharEnd)))
+                }
+                curA = anchor.ai + 1
+                curB = anchor.bi + 1
+            }
+            if curA < aMidEnd || curB < bMidEnd {
+                let aCharStart = (curA < aUnits.count) ? aUnits[curA].startChar : a.count
+                let aCharEnd = (aMidEnd > 0) ? aUnits[aMidEnd - 1].endChar : aCharStart
+                let bCharStart = (curB < bUnits.count) ? bUnits[curB].startChar : b.count
+                let bCharEnd = (bMidEnd > 0) ? bUnits[bMidEnd - 1].endChar : bCharStart
+                rawHunks.append((aCharStart, max(aCharStart, aCharEnd), bCharStart, max(bCharStart, bCharEnd)))
+            }
+        } else {
+            let aCharStart = (aMidStart < aUnits.count) ? aUnits[aMidStart].startChar : a.count
+            let aCharEnd = (aMidEnd > 0) ? aUnits[aMidEnd - 1].endChar : aCharStart
+            let bCharStart = (bMidStart < bUnits.count) ? bUnits[bMidStart].startChar : b.count
+            let bCharEnd = (bMidEnd > 0) ? bUnits[bMidEnd - 1].endChar : bCharStart
+            rawHunks.append((aCharStart, max(aCharStart, aCharEnd), bCharStart, max(bCharStart, bCharEnd)))
+        }
+
+        // Merge hunks separated by <= 1 unchanged character (e.g. `杨木路 -> 良睦路` or `光尘` edits with a single shared char)
+        var mergedHunks: [(aStart: Int, aEnd: Int, bStart: Int, bEnd: Int)] = []
+        for hunk in rawHunks {
+            if let last = mergedHunks.last,
+               (hunk.aStart - last.aEnd) <= 1 && (hunk.bStart - last.bEnd) <= 1 {
+                mergedHunks[mergedHunks.count - 1] = (last.aStart, hunk.aEnd, last.bStart, hunk.bEnd)
+            } else {
+                mergedHunks.append(hunk)
+            }
+        }
+
+        let totalUnchangedUnits = uPrefix + uSuffix + matchedMiddleUnits
+        guard totalUnchangedUnits >= max(2, Int(Double(aUnits.count) * 0.50)) else { return [] }
+        guard mergedHunks.count <= 3 else { return [] }
+
+        // Precompute Apple NaturalLanguage word spans on `candidate` once for whole-word boundary snapping
         let tokenizer = NLTokenizer(unit: .word)
         tokenizer.string = candidate
         var tokenSpans: [(start: Int, end: Int)] = []
@@ -587,44 +1114,61 @@ public final class PersonalLexiconStore: ObservableObject {
             return true
         }
 
-        let editEndInB = b.count - suffix
-        if !tokenSpans.isEmpty {
-            if let firstIdx = tokenSpans.firstIndex(where: { $0.end > prefix && $0.start < max(prefix + 1, editEndInB) }),
-               let lastIdx = tokenSpans.lastIndex(where: { $0.end > prefix && $0.start < max(prefix + 1, editEndInB) }) {
-                var snapStart = tokenSpans[firstIdx].start
-                var snapEnd = tokenSpans[lastIdx].end
+        var results: [(wrong: String, corrected: String)] = []
+        for hunk in mergedHunks {
+            var aStart = hunk.aStart
+            var aEnd = hunk.aEnd
+            var bStart = hunk.bStart
+            var bEnd = hunk.bEnd
 
-                // If NLTokenizer split an uncommon 2-char name into two 1-char tokens, merge with the 1-char non-particle neighbor
-                if snapEnd - snapStart == 1 {
-                    let rightNeighbor = (lastIdx + 1 < tokenSpans.count) ? tokenSpans[lastIdx + 1] : nil
-                    let leftNeighbor = (firstIdx > 0) ? tokenSpans[firstIdx - 1] : nil
-                    if let rn = rightNeighbor, rn.end - rn.start == 1, rn.start == snapEnd, !cjkGrammarParticles.contains(b[rn.start]) {
-                        snapEnd = rn.end
-                    } else if let ln = leftNeighbor, ln.end - ln.start == 1, ln.end == snapStart, !cjkGrammarParticles.contains(b[ln.start]) {
-                        snapStart = ln.start
+            if !tokenSpans.isEmpty {
+                let probeEnd = max(bStart + 1, bEnd)
+                if let firstIdx = tokenSpans.firstIndex(where: { $0.end > bStart && $0.start < probeEnd }),
+                   let lastIdx = tokenSpans.lastIndex(where: { $0.end > bStart && $0.start < probeEnd }) {
+                    var snapStart = tokenSpans[firstIdx].start
+                    var snapEnd = tokenSpans[lastIdx].end
+
+                    // If NLTokenizer split an uncommon 2-char name into two 1-char tokens, merge with the 1-char non-particle neighbor
+                    if snapEnd - snapStart == 1 {
+                        let rightNeighbor = (lastIdx + 1 < tokenSpans.count) ? tokenSpans[lastIdx + 1] : nil
+                        let leftNeighbor = (firstIdx > 0) ? tokenSpans[firstIdx - 1] : nil
+                        if let rn = rightNeighbor, rn.end - rn.start == 1, rn.start == snapEnd, !cjkGrammarParticles.contains(b[rn.start]) {
+                            snapEnd = rn.end
+                        } else if let ln = leftNeighbor, ln.end - ln.start == 1, ln.end == snapStart, !cjkGrammarParticles.contains(b[ln.start]) {
+                            snapStart = ln.start
+                        }
+                    } else if snapEnd - snapStart == 2,
+                              lastIdx + 1 < tokenSpans.count {
+                        // Attach 1-char CJK entity/place suffixes (e.g. `良睦` + `路` -> `良睦路`, `孔` + `哥` -> `空哥`)
+                        let rn = tokenSpans[lastIdx + 1]
+                        if rn.end - rn.start == 1, rn.start == snapEnd, cjkEntitySuffixes.contains(b[rn.start]) {
+                            snapEnd = rn.end
+                        }
                     }
+
+                    let expandLeft = max(0, bStart - snapStart)
+                    let expandRight = max(0, snapEnd - bEnd)
+                    bStart = min(bStart, snapStart)
+                    bEnd = max(bEnd, snapEnd)
+                    aStart = max(0, aStart - expandLeft)
+                    aEnd = min(a.count, aEnd + expandRight)
                 }
-
-                let newPrefix = min(prefix, snapStart)
-                let newSuffix = min(suffix, max(0, b.count - snapEnd))
-                prefix = newPrefix
-                suffix = newSuffix
             }
-        }
 
-        let trimSet = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "，。！？；：、“”‘’\"'()（）"))
-        let wrongSlice = String(a[prefix..<(a.count - suffix)]).trimmingCharacters(in: trimSet)
-        let rightSlice = String(b[prefix..<(b.count - suffix)]).trimmingCharacters(in: trimSet)
+            guard aStart <= aEnd, bStart <= bEnd else { continue }
+            let wrongSlice = String(a[aStart..<aEnd]).trimmingCharacters(in: edgeTrimSet)
+            let rightSlice = String(b[bStart..<bEnd]).trimmingCharacters(in: edgeTrimSet)
 
-        let forbidden = CharacterSet(charactersIn: "，。！？；：\n")
-        guard wrongSlice.count >= 1, wrongSlice.count <= 10,
-              rightSlice.count >= 2, rightSlice.count <= 16,
-              wrongSlice != rightSlice,
-              wrongSlice.rangeOfCharacter(from: forbidden) == nil,
-              rightSlice.rangeOfCharacter(from: forbidden) == nil else {
-            return nil
+            guard wrongSlice.count >= 1, wrongSlice.count <= 12,
+                  rightSlice.count >= 2, rightSlice.count <= 18,
+                  wrongSlice != rightSlice,
+                  wrongSlice.rangeOfCharacter(from: forbidden) == nil,
+                  rightSlice.rangeOfCharacter(from: forbidden) == nil else {
+                continue
+            }
+            results.append((wrongSlice, rightSlice))
         }
-        return (wrongSlice, rightSlice)
+        return results
     }
 
     /// Context-Ranked Acoustic Hotwords for Seed-ASR 2.0 (`<= 65` high-signal terms to stay strictly within Volcengine's 200-token hotword window!):
