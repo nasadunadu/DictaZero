@@ -4,6 +4,7 @@ public enum SidebarTab: String, CaseIterable, Identifiable, Sendable {
     case home = "主页"
     case history = "历史"
     case dictionary = "词库"
+    case personalization = "场景增强/习惯学习"
     case style = "整理深度"
     case translation = "双语翻译"
     case engines = "语音/文字引擎"
@@ -18,6 +19,7 @@ public enum SidebarTab: String, CaseIterable, Identifiable, Sendable {
         case .home: return L10n.t("sidebar.home")
         case .history: return L10n.t("sidebar.history")
         case .dictionary: return L10n.t("sidebar.dictionary")
+        case .personalization: return L10n.t("sidebar.personalization")
         case .style: return L10n.t("sidebar.style")
         case .translation: return L10n.t("sidebar.translation")
         case .engines: return L10n.t("sidebar.engines")
@@ -32,6 +34,7 @@ public enum SidebarTab: String, CaseIterable, Identifiable, Sendable {
         case .home: return "house"
         case .history: return "clock"
         case .dictionary: return "book.closed"
+        case .personalization: return "brain.head.profile"
         case .style: return "paintbrush"
         case .translation: return "globe"
         case .engines: return "waveform"
@@ -46,6 +49,7 @@ public enum SidebarTab: String, CaseIterable, Identifiable, Sendable {
         case .home: return "house.fill"
         case .history: return "clock.fill"
         case .dictionary: return "book.closed.fill"
+        case .personalization: return "brain.head.profile"
         case .style: return "paintbrush.fill"
         case .translation: return "globe"
         case .engines: return "waveform"
@@ -555,6 +559,10 @@ public struct LexiconEntry: Identifiable, Codable, Hashable, Sendable {
     public var weight: Int
     public var hitCount: Int
     public var createdAt: Date
+    public var domains: [SceneDomain]
+    public var lastHitAt: Date?
+    public var missRescueCount: Int
+    public var source: LexiconSource
 
     public init(
         id: UUID = UUID(),
@@ -564,7 +572,11 @@ public struct LexiconEntry: Identifiable, Codable, Hashable, Sendable {
         category: LexiconCategory = .project,
         weight: Int = 1,
         hitCount: Int = 0,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        domains: [SceneDomain] = [],
+        lastHitAt: Date? = nil,
+        missRescueCount: Int = 0,
+        source: LexiconSource? = nil
     ) {
         self.id = id
         self.term = term.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -574,6 +586,10 @@ public struct LexiconEntry: Identifiable, Codable, Hashable, Sendable {
         self.weight = weight
         self.hitCount = hitCount
         self.createdAt = createdAt
+        self.domains = domains
+        self.lastHitAt = lastHitAt
+        self.missRescueCount = missRescueCount
+        self.source = source ?? (category == .autoLearned ? .autoLearned : (category == .browser || category == .memo ? .imported : .manual))
     }
 
     public init(from decoder: Decoder) throws {
@@ -583,10 +599,16 @@ public struct LexiconEntry: Identifiable, Codable, Hashable, Sendable {
         self.aliases = (try? c.decode([String].self, forKey: .aliases)) ?? []
         let decodedPhonetic = (try? c.decode(String.self, forKey: .phoneticKey)) ?? ""
         self.phoneticKey = decodedPhonetic.isEmpty ? PhoneticIndexer.normalize(self.term) : decodedPhonetic
-        self.category = (try? c.decode(LexiconCategory.self, forKey: .category)) ?? .project
+        let decodedCat = (try? c.decode(LexiconCategory.self, forKey: .category)) ?? .project
+        self.category = decodedCat
         self.weight = (try? c.decode(Int.self, forKey: .weight)) ?? 5
         self.hitCount = (try? c.decode(Int.self, forKey: .hitCount)) ?? 0
         self.createdAt = (try? c.decode(Date.self, forKey: .createdAt)) ?? Date()
+        self.domains = (try? c.decode([SceneDomain].self, forKey: .domains)) ?? []
+        self.lastHitAt = try? c.decode(Date.self, forKey: .lastHitAt)
+        self.missRescueCount = (try? c.decode(Int.self, forKey: .missRescueCount)) ?? 0
+        self.source = (try? c.decode(LexiconSource.self, forKey: .source))
+            ?? (decodedCat == .autoLearned ? .autoLearned : (decodedCat == .browser || decodedCat == .memo ? .imported : .manual))
     }
 }
 
@@ -602,6 +624,10 @@ public struct DictationRecord: Identifiable, Codable {
     public var matchedTerms: [String]
     public var translationSummary: String?
     public var correctedSource: String?
+    public var targetBundleID: String?
+    public var sceneDomain: SceneDomain?
+    public var inputKind: InputFieldKind?
+    public var siteHint: String?
 
     public var characterCount: Int {
         polishedText.count
@@ -618,7 +644,11 @@ public struct DictationRecord: Identifiable, Codable {
         mode: DictationMode = .dictate,
         matchedTerms: [String] = [],
         translationSummary: String? = nil,
-        correctedSource: String? = nil
+        correctedSource: String? = nil,
+        targetBundleID: String? = nil,
+        sceneDomain: SceneDomain? = nil,
+        inputKind: InputFieldKind? = nil,
+        siteHint: String? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -631,6 +661,10 @@ public struct DictationRecord: Identifiable, Codable {
         self.matchedTerms = matchedTerms
         self.translationSummary = translationSummary
         self.correctedSource = correctedSource
+        self.targetBundleID = targetBundleID
+        self.sceneDomain = sceneDomain
+        self.inputKind = inputKind
+        self.siteHint = siteHint
     }
 
     public init(from decoder: Decoder) throws {
@@ -646,6 +680,10 @@ public struct DictationRecord: Identifiable, Codable {
         self.matchedTerms = (try? c.decode([String].self, forKey: .matchedTerms)) ?? []
         self.translationSummary = try? c.decode(String.self, forKey: .translationSummary)
         self.correctedSource = try? c.decode(String.self, forKey: .correctedSource)
+        self.targetBundleID = try? c.decode(String.self, forKey: .targetBundleID)
+        self.sceneDomain = try? c.decode(SceneDomain.self, forKey: .sceneDomain)
+        self.inputKind = try? c.decode(InputFieldKind.self, forKey: .inputKind)
+        self.siteHint = try? c.decode(String.self, forKey: .siteHint)
     }
 }
 
@@ -681,6 +719,7 @@ public struct LLMConfig: Codable, Equatable {
     public var translationSourceLanguage: String
     public var translationTargetLanguage: TranslationLanguage
     public var appLanguage: AppLanguageOption
+    public var personalization: PersonalizationConfig
 
     public static let maxCustomStylePromptLength = 5000
     public static let customStyleSoftWarningLength = 800
@@ -744,7 +783,8 @@ public struct LLMConfig: Codable, Equatable {
         enableTranslationHotkey: Bool = true,
         translationSourceLanguage: String = "auto",
         translationTargetLanguage: TranslationLanguage = .en,
-        appLanguage: AppLanguageOption = .system
+        appLanguage: AppLanguageOption = .system,
+        personalization: PersonalizationConfig = .default
     ) {
         let resolvedProvider = selectedProvider ?? LLMProviderOption.infer(from: baseURL)
         self.selectedProvider = resolvedProvider
@@ -781,6 +821,7 @@ public struct LLMConfig: Codable, Equatable {
         self.translationSourceLanguage = translationSourceLanguage
         self.translationTargetLanguage = translationTargetLanguage
         self.appLanguage = appLanguage
+        self.personalization = personalization
     }
 
     public mutating func selectASRProvider(_ provider: ASRProviderOption) {
@@ -881,5 +922,6 @@ public struct LLMConfig: Codable, Equatable {
         self.translationSourceLanguage = decodedTransSrc.isEmpty ? "auto" : decodedTransSrc
         self.translationTargetLanguage = (try? c.decode(TranslationLanguage.self, forKey: .translationTargetLanguage)) ?? .en
         self.appLanguage = (try? c.decode(AppLanguageOption.self, forKey: .appLanguage)) ?? .system
+        self.personalization = (try? c.decode(PersonalizationConfig.self, forKey: .personalization)) ?? .default
     }
 }

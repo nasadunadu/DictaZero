@@ -48,36 +48,34 @@ struct HomeView: View {
         .animation(.spring(response: 0.28, dampingFraction: 0.86), value: shouldShowWhatsNewCard)
     }
 
-    // MARK: v0.6.16 What's New Card (Voice Translation Beta + Multi-Mic)
+    // MARK: What's New Card (Scene Enhancement & Local Habit Learning)
 
     private var whatsNewTranslationCard: some View {
-        let keyLabel = appState.activeTranslateTriggerCompactLabel
-        let targetName = appState.llmConfig.translationTargetLanguage.displayName
         return HStack(alignment: .center, spacing: 14) {
             ZStack {
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(TZTheme.cyan.opacity(0.14))
+                    .fill(TZTheme.accentSoft)
                     .frame(width: 40, height: 40)
-                Image(systemName: "globe")
+                Image(systemName: "brain.head.profile")
                     .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(TZTheme.cyan)
+                    .foregroundStyle(TZTheme.accent)
             }
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(L10n.f("home.whatsNew.title", AppUpdater.compiledVersion))
+                    Text(L10n.f("home.whatsNew.personalization.title", AppUpdater.compiledVersion))
                         .font(.system(size: 13.5, weight: .bold))
                         .foregroundStyle(TZTheme.inkPrimary)
-                    Text("Beta")
+                    Text(L10n.t("personalization.badge.localOnly"))
                         .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(TZTheme.cyan)
+                        .foregroundStyle(TZTheme.emerald)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
-                        .background(TZTheme.cyan.opacity(0.14))
+                        .background(TZTheme.emeraldSoft)
                         .clipShape(Capsule())
-                        .overlay(Capsule().strokeBorder(TZTheme.cyan.opacity(0.32), lineWidth: 0.7))
+                        .overlay(Capsule().strokeBorder(TZTheme.emerald.opacity(0.30), lineWidth: 0.7))
                 }
-                Text(L10n.f("home.whatsNew.body", keyLabel, targetName))
+                Text(L10n.t("home.whatsNew.personalization.body"))
                     .font(.system(size: 11.8))
                     .foregroundStyle(TZTheme.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -87,7 +85,7 @@ struct HomeView: View {
 
             HStack(spacing: 7) {
                 Button {
-                    appState.selectedTab = .translation
+                    appState.selectedTab = .personalization
                 } label: {
                     Text(L10n.t("home.action.configure"))
                 }
@@ -109,7 +107,7 @@ struct HomeView: View {
         .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .strokeBorder(TZTheme.cyan.opacity(0.30), lineWidth: 1)
+                .strokeBorder(TZTheme.accent.opacity(0.28), lineWidth: 1)
         )
     }
 

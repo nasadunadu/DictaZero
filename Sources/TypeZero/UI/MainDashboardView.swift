@@ -6,6 +6,7 @@ import AppKit
 public struct MainDashboardView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var lexiconStore: PersonalLexiconStore
+    @ObservedObject var habitStore: HabitProfileStore
     @ObservedObject var petController: PetCompanionController
     @Environment(\.colorScheme) private var systemScheme
     @State private var isHoveringSidebarUpdate: Bool = false
@@ -13,6 +14,7 @@ public struct MainDashboardView: View {
     public init(appState: AppState) {
         self.appState = appState
         self.lexiconStore = appState.lexiconStore
+        self.habitStore = appState.habitStore
         self.petController = appState.petController
     }
 
@@ -129,11 +131,25 @@ public struct MainDashboardView: View {
                     Text("\(lexiconStore.entries.count)")
                         .font(TZFont.mono(10.5, weight: .medium))
                         .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkMuted)
+                } else if tab == .personalization {
+                    if !habitStore.pendingCandidates.isEmpty {
+                        Text("+\(habitStore.pendingCandidates.count)")
+                            .font(TZFont.mono(9.5, weight: .bold))
+                            .foregroundStyle(TZTheme.accent)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 2)
+                            .background(TZTheme.accentSoft)
+                            .clipShape(Capsule())
+                    } else if !appState.llmConfig.personalization.enabledDomainPacks.isEmpty {
+                        Text("\(appState.llmConfig.personalization.enabledDomainPacks.count)")
+                            .font(TZFont.mono(10.5, weight: .medium))
+                            .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkMuted)
+                    }
                 } else if tab == .history && !appState.history.isEmpty {
                     Text("\(appState.history.count)")
                         .font(TZFont.mono(10.5, weight: .medium))
                         .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkMuted)
-                } else if tab == .style && !appState.llmConfig.normalizedCustomStylePrompt.isEmpty {
+                } else if tab == .style && (!appState.llmConfig.normalizedCustomStylePrompt.isEmpty || appState.llmConfig.personalization.activeStyleOverrideCount > 0) {
                     Text(L10n.t("sidebar.badge.custom"))
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkMuted)
@@ -403,6 +419,8 @@ public struct MainDashboardView: View {
                     HistoryView(appState: appState)
                 case .dictionary:
                     DictionaryView(appState: appState, lexiconStore: lexiconStore)
+                case .personalization:
+                    PersonalizationView(appState: appState, habitStore: habitStore, lexiconStore: lexiconStore)
                 case .style:
                     StyleView(appState: appState)
                 case .translation:

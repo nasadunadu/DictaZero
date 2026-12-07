@@ -928,8 +928,9 @@ public enum SelfTestSuite {
         let sigDefault = PolishEngine.cacheWarmSignature(baseURL: "https://api.deepseek.com/v1", model: "deepseek-flash", formattingStyle: .structured, userStyle: "")
         let sigCustom = PolishEngine.cacheWarmSignature(baseURL: "https://api.deepseek.com/v1", model: "deepseek-flash", formattingStyle: .structured, userStyle: styleCfg.normalizedCustomStylePrompt)
         expect(
-            SidebarTab.allCases == [.home, .history, .dictionary, .style, .translation, .engines, .pet, .language, .settings]
+            SidebarTab.allCases == [.home, .history, .dictionary, .personalization, .style, .translation, .engines, .pet, .language, .settings]
                 && SettingsSectionTab.allCases == [.general, .account]
+                && SidebarTab.personalization.rawValue == "场景增强/习惯学习"
                 && SidebarTab.language.rawValue == "语言"
                 && SidebarTab.style.rawValue == "整理深度"
                 && SidebarTab.translation.rawValue == "双语翻译"

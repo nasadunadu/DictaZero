@@ -19,6 +19,7 @@ struct DictionaryView: View {
     @State private var editAliases: String = ""
     @State private var editCategory: LexiconCategory = .person
     @State private var editPinnedCore: Bool = false
+    @State private var editDomainSelection: SceneDomain? = nil
 
     @State private var isBatchMode: Bool = false
     @State private var selectedIDs: Set<UUID> = []
@@ -356,6 +357,26 @@ struct DictionaryView: View {
 
             Spacer()
 
+            if item.missRescueCount > 0 {
+                Text(L10n.f("dict.badge.rescued", item.missRescueCount))
+                    .font(TZFont.mono(9.5, weight: .semibold))
+                    .foregroundStyle(TZTheme.emerald)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(TZTheme.emeraldSoft)
+                    .clipShape(Capsule())
+            }
+
+            if let primaryDomain = item.domains.first {
+                Text(primaryDomain.shortLabel)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(TZTheme.accent)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2)
+                    .background(TZTheme.accentSoft)
+                    .clipShape(Capsule())
+            }
+
             Text(shortCategoryName(item.category))
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(TZTheme.inkSecondary)
@@ -448,6 +469,18 @@ struct DictionaryView: View {
                     .labelsHidden()
                     .frame(width: 112)
                 }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L10n.t("dict.field.scene")).font(.system(size: 11)).foregroundStyle(TZTheme.inkSecondary)
+                    Picker("", selection: $editDomainSelection) {
+                        Text(L10n.t("dict.scene.global")).tag(Optional<SceneDomain>.none)
+                        ForEach(SceneDomain.styleOverridableDomains) { dom in
+                            Text(dom.shortLabel).tag(Optional(dom))
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 96)
+                }
             }
 
             HStack(spacing: 8) {
@@ -480,6 +513,7 @@ struct DictionaryView: View {
         editAliases = item.aliases.joined(separator: "，")
         editCategory = item.category
         editPinnedCore = item.weight >= 9
+        editDomainSelection = item.domains.first
     }
 
     private func commitInlineEdit(_ id: UUID) {
@@ -494,6 +528,8 @@ struct DictionaryView: View {
             newCategory: editCategory,
             newWeight: editPinnedCore ? 10 : 7
         )
+        let targetDomains: [SceneDomain] = editDomainSelection.map { [$0] } ?? []
+        lexiconStore.updateEntryDomains(id: id, domains: targetDomains)
         appState.statusBanner = L10n.f("dict.status.updated", editTerm)
         editingID = nil
     }

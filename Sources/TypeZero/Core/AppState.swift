@@ -242,6 +242,8 @@ public final class AppState: ObservableObject {
     }
 
     public let lexiconStore: PersonalLexiconStore
+    public let habitStore: HabitProfileStore
+    public let liveContextHarvester = LiveContextHarvester()
     public let petController = PetCompanionController.shared
     public let micDeviceManager = AudioInputDeviceManager()
     let asrEngine = StreamingASREngine()
@@ -290,6 +292,8 @@ public final class AppState: ObservableObject {
     var lifecycleMicObservers: [NSObjectProtocol] = []
     var llmKeepAliveTask: Task<Void, Never>? = nil
     var activeAutoLearnSession: AutoLearnObservationSession? = nil
+    var habitIncrementalTask: Task<Void, Never>? = nil
+    var habitDailyTimer: Timer? = nil
     private var terminationSignalSources: [DispatchSourceSignal] = []
 
     private let historyURL: URL
@@ -303,12 +307,14 @@ public final class AppState: ObservableObject {
             dir = isolatedStorageDirectory
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             self.lexiconStore = PersonalLexiconStore(customStorageURL: dir.appendingPathComponent("lexicon.json"))
+            self.habitStore = HabitProfileStore(customStorageURL: dir.appendingPathComponent("habit_profile.json"))
         } else {
             let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
                 ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
             dir = appSupport.appendingPathComponent("TypeZero", isDirectory: true)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             self.lexiconStore = PersonalLexiconStore()
+            self.habitStore = HabitProfileStore()
         }
         self.historyURL = dir.appendingPathComponent("history.json")
         self.configURL = dir.appendingPathComponent("config.json")
@@ -421,15 +427,18 @@ public final class AppState: ObservableObject {
                 await self?.checkForUpdates(manual: false)
             }
             self.startPeriodicUpdateChecker()
+            self.bootstrapPersonalizationOnLaunch()
             self.workspaceActivateObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didActivateApplicationNotification,
                 object: nil,
                 queue: .main
             ) { [weak self] note in
-                let activatedBundle = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier ?? ""
+                let activatedApp = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                let activatedBundle = activatedApp?.bundleIdentifier ?? ""
                 Task { @MainActor in
                     guard let self else { return }
                     self.handleAutoLearnAppDidSwitch(toBundleID: activatedBundle)
+                    self.handlePersonalizationAppDidSwitch(to: activatedApp)
                     guard !self.isSessionActive else { return }
                     self.asrEngine.prewarmCloudSocketIfReady()
                 }
@@ -2226,21 +2235,6 @@ public final class AppState: ObservableObject {
             self.liveTranslationSourceDraft = ""
             self.liveTranslationSourceCorrected = false
             self.phase = .idle
-        }
-    }
-
-    public func distillPastedCorpus(_ rawCorpus: String) async {
-        let key = KeychainHelper.loadAPIKey(for: llmConfig.selectedProvider)
-        do {
-            let extracted = try await polishEngine.distillTermsFromRawCorpus(
-                corpusText: rawCorpus,
-                config: llmConfig,
-                apiKey: key
-            )
-            let count = lexiconStore.bulkUpsert(extracted)
-            statusBanner = "智能蒸馏完成：新增 \(count) 个专属词条（总词库 \(lexiconStore.entries.count) 词）"
-        } catch {
-            statusBanner = "蒸馏失败：\(error.localizedDescription)"
         }
     }
 

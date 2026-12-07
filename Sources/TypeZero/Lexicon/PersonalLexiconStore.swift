@@ -143,7 +143,7 @@ public struct AutoLearnFeedback: Equatable, Identifiable, Sendable {
 
 public final class PersonalLexiconStore: ObservableObject {
     public private(set) var revision: UInt64 = 1
-    @Published public private(set) var entries: [LexiconEntry] = [] {
+    @Published public internal(set) var entries: [LexiconEntry] = [] {
         didSet {
             revision &+= 1
         }

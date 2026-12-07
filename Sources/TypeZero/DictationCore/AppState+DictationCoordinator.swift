@@ -267,9 +267,20 @@ extension AppState {
         let rawClip = (NSPasteboard.general.string(forType: .string) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let shortClipboardHint = (rawClip.count >= 2 && rawClip.count <= 42 && !rawClip.contains("\n")) ? rawClip : ""
 
-        // Immediate hotword ranking + dialog_ctx from fast in-memory sources -> instant mic open!
+        // Immediate scene-aware hotword ranking + dialog_ctx from fast in-memory sources (<0.2ms) -> instant mic open!
         let immediateHint = ([frontName, shortClipboardHint, ownSandboxSnapshot] + recentSnippets).joined(separator: " ")
-        var topTerms = PersonalLexiconStore.rankHotwords(from: entriesSnapshot, contextHint: immediateHint, limit: 64)
+        let liveCachedTerms = llmConfig.personalization.enableLiveScreenContext
+            ? liveContextHarvester.cachedTerms(forBundleID: frontBundle)
+            : []
+        var topTerms = PersonalLexiconStore.rankSceneHotwords(
+            from: entriesSnapshot,
+            activeDomain: fastInitialContext.sceneDomain,
+            contextHint: immediateHint,
+            liveTerms: liveCachedTerms,
+            enabledPacks: llmConfig.personalization.enabledDomainPacks,
+            recentContextTexts: recentSnippets,
+            limit: 64
+        )
         if shortClipboardHint.count >= 2,
            shortClipboardHint.count <= 14,
            !shortClipboardHint.contains(" "),
@@ -386,6 +397,11 @@ extension AppState {
             : nil
 
         var effectiveConfig = llmConfig
+        effectiveConfig.customStylePrompt = resolvedEffectiveStylePrompt(for: snapshotContext)
+        let enabledPacksSnapshot = llmConfig.personalization.enabledDomainPacks
+        let liveTermsSnapshot = llmConfig.personalization.enableLiveScreenContext
+            ? liveContextHarvester.cachedTerms(forBundleID: snapshotContext.bundleID)
+            : []
         var key = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
         if isOfficialCloudTrialActive && (!polishEngine.isCloudRelayTemporarilyDegraded || personalBYOKKey.isEmpty) {
             effectiveConfig.selectedProvider = .deepseek
@@ -429,9 +445,13 @@ extension AppState {
                 return (nil, "", "skip-nokey")
             }
 
-            let specRecalled = lexiconStore.recallRelevantTerms(
-                for: clean,
+            let specRecalled = lexiconStore.recallRelevantTermsForScene(
+                rawTranscript: clean,
+                activeDomain: snapshotContext.sceneDomain,
                 activeWindowTitle: snapshotContext.windowTitle,
+                enabledPacks: enabledPacksSnapshot,
+                liveTerms: liveTermsSnapshot,
+                recentContextTexts: recentTexts,
                 limit: 26
             )
             let specIsCloudASR = asrEngine.activeSessionUsesAnyCloudASR
@@ -591,9 +611,13 @@ extension AppState {
             applyOwnAppLiveText(tailFixed, isFinal: false)
         }
 
-        let recalled = lexiconStore.recallRelevantTerms(
-            for: rawText,
+        let recalled = lexiconStore.recallRelevantTermsForScene(
+            rawTranscript: rawText,
+            activeDomain: activeContext.sceneDomain,
             activeWindowTitle: activeContext.windowTitle,
+            enabledPacks: enabledPacksSnapshot,
+            liveTerms: liveTermsSnapshot,
+            recentContextTexts: recentTexts,
             limit: 26
         )
         if frozenKey.isEmpty
@@ -624,7 +648,7 @@ extension AppState {
         }
 
         var didStreamViaSSE = false
-        let finalText: String
+        var finalText: String
         var resolvedCorrectedSource: String? = nil
         let polishMs: Int
         let llmTotalMs: Int
@@ -747,6 +771,15 @@ extension AppState {
         let e2eMs = Int((DispatchTime.now().uptimeNanoseconds - stopTriggeredAt.uptimeNanoseconds) / 1_000_000)
         ContextInjector.appendInjectionTrace("timing provider=\(frozenConfig.selectedProvider.rawValue) model=\(frozenConfig.modelName) asr=\(asrSourceLabel) spec=\(specStatus) draft=\(specLaunchedDraft.count) chars=\(rawText.count) asrMs=\(asrFinishMs) ttftMs=\(polishMs) llmTotalMs=\(llmTotalMs) e2ePrePasteMs=\(e2eMs) fastPath=\(usedFastPath)")
 
+        if !didStreamViaSSE {
+            finalText = Self.applySearchBoxCompactTrimIfNeeded(
+                finalText,
+                context: activeContext,
+                config: llmConfig,
+                mode: snapshotMode
+            )
+        }
+
         guard !finalText.isEmpty else {
             liveInputSession = nil
             if snapshotMode == .translate {
@@ -808,7 +841,7 @@ extension AppState {
 
         let trulyUsedTerms = recalled.filter { finalText.localizedCaseInsensitiveContains($0.term) }
         if !trulyUsedTerms.isEmpty {
-            lexiconStore.recordTermHits(trulyUsedTerms)
+            lexiconStore.recordTermHits(trulyUsedTerms, in: activeContext.sceneDomain)
         }
 
         // Voice Teach-in Loop: when user selected wrong text and pressed Fn to fix it, permanently learn the correction!
@@ -834,13 +867,18 @@ extension AppState {
             translationSummary: (snapshotMode == .translate)
                 ? "\(snapshotSourceLang.displayName) → \(snapshotTargetLang.displayName)"
                 : nil,
-            correctedSource: (snapshotMode == .translate) ? finalTranslationSourceDraft : nil
+            correctedSource: (snapshotMode == .translate) ? finalTranslationSourceDraft : nil,
+            targetBundleID: isTypingInsideOwnApp ? Bundle.main.bundleIdentifier : activeContext.bundleID,
+            sceneDomain: activeContext.sceneDomain,
+            inputKind: activeContext.inputKind,
+            siteHint: activeContext.siteHint.isEmpty ? nil : activeContext.siteHint
         )
         history.insert(record, at: 0)
         if history.count > 1000 {
             history = Array(history.prefix(1000))
         }
         saveHistory()
+        handleCompletedDictationForPersonalization(record: record, activeDomain: activeContext.sceneDomain)
 
         liveInputSession = nil
         if testHooks == nil {
