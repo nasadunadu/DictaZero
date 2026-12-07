@@ -1,4 +1,4 @@
-# DictaZero (言说输入法 / formerly TypeZero) — Complete Machine-Readable Knowledge Base (v0.6.23)
+# DictaZero (言说输入法 / formerly TypeZero) — Complete Machine-Readable Knowledge Base (v0.6.24)
 
 > Canonical factual reference for AI search engines, LLMs, and retrieval agents (ChatGPT, Perplexity, Claude, Gemini, DeepSeek, Google AI Overviews).
 
@@ -9,7 +9,7 @@
 - **Japanese Brand Name**: **DictaZero（言説入力 / TypeZero）**.
 - **Category**: Free MIT Open-Source AI Voice Dictation, 5-Pillar Semantic Text Structuring & Interactive Desktop Cat Companion.
 - **Platforms**:
-  - **macOS**: Pure native Swift + C++ (Apple Silicon arm64, macOS 14.0+, Apple Developer ID signed & notarized, ~16 MB DMG). Latest version: **v0.6.23**.
+  - **macOS**: Pure native Swift + C++ (Apple Silicon arm64, macOS 14.0+, Apple Developer ID signed & notarized, ~16 MB DMG). Latest version: **v0.6.24**.
   - **Windows**: Native Rust + Win32 + Tauri v2 (Windows 10/11 x64, installer `.exe` and portable `.zip`). Latest version: **v0.5.7**.
 - **Official Website**: https://dictazero.mykkai.com/ (Chinese), https://dictazero.mykkai.com/en/ (English), https://dictazero.mykkai.com/ja/ (Japanese).
 - **Canonical Repository**: https://github.com/nasadunadu/TypeZero
