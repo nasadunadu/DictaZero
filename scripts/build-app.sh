@@ -100,16 +100,34 @@ cat > "$RESOURCES_DIR/ja.lproj/InfoPlist.strings" <<'EOF'
 "NSSpeechRecognitionUsageDescription" = "言説入力の予備システム音声認識権限です。";
 EOF
 
-ICONSET_TMP="$(mktemp -d -t typezero_iconset).iconset"
-mkdir -p "$ICONSET_TMP"
-if [ -f "$ROOT_DIR/Resources/UIKitAssets/brand-logo.png" ]; then
-    swift "$ROOT_DIR/scripts/generate-icon.swift" "$ICONSET_TMP" --source "$ROOT_DIR/Resources/UIKitAssets/brand-logo.png"
-    echo "Generated unified brand AppIcon.icns from Resources/UIKitAssets/brand-logo.png"
+ICON_CACHE_DIR="$BUILD_DIR/.icon-cache"
+ICON_CACHE_ICNS="$ICON_CACHE_DIR/AppIcon.icns"
+ICON_CACHE_HASH="$ICON_CACHE_DIR/AppIcon.sha256"
+ICON_SRC_PNG="$ROOT_DIR/Resources/UIKitAssets/brand-logo.png"
+ICON_GEN_SCRIPT="$ROOT_DIR/scripts/generate-icon.swift"
+if [ -f "$ICON_SRC_PNG" ]; then
+    ICON_FINGERPRINT="$(cat "$ICON_SRC_PNG" "$ICON_GEN_SCRIPT" | shasum -a 256 | awk '{print $1}')"
 else
-    swift "$ROOT_DIR/scripts/generate-icon.swift" "$ICONSET_TMP"
+    ICON_FINGERPRINT="$(shasum -a 256 "$ICON_GEN_SCRIPT" | awk '{print $1}')"
 fi
-iconutil -c icns "$ICONSET_TMP" -o "$RESOURCES_DIR/AppIcon.icns"
-/usr/bin/trash "$ICONSET_TMP" 2>/dev/null || mv "$ICONSET_TMP" ~/.Trash/ 2>/dev/null || true
+
+if [ -s "$ICON_CACHE_ICNS" ] && [ -f "$ICON_CACHE_HASH" ] && [ "$(cat "$ICON_CACHE_HASH")" = "$ICON_FINGERPRINT" ]; then
+    cp -f "$ICON_CACHE_ICNS" "$RESOURCES_DIR/AppIcon.icns"
+    echo "Reused cached AppIcon.icns (hash ${ICON_FINGERPRINT:0:12})"
+else
+    ICONSET_TMP="$(mktemp -d -t typezero_iconset).iconset"
+    mkdir -p "$ICONSET_TMP" "$ICON_CACHE_DIR"
+    if [ -f "$ICON_SRC_PNG" ]; then
+        swift "$ICON_GEN_SCRIPT" "$ICONSET_TMP" --source "$ICON_SRC_PNG"
+        echo "Generated unified brand AppIcon.icns from Resources/UIKitAssets/brand-logo.png"
+    else
+        swift "$ICON_GEN_SCRIPT" "$ICONSET_TMP"
+    fi
+    iconutil -c icns "$ICONSET_TMP" -o "$RESOURCES_DIR/AppIcon.icns"
+    cp -f "$RESOURCES_DIR/AppIcon.icns" "$ICON_CACHE_ICNS"
+    echo "$ICON_FINGERPRINT" > "$ICON_CACHE_HASH"
+    /usr/bin/trash "$ICONSET_TMP" 2>/dev/null || mv "$ICONSET_TMP" ~/.Trash/ 2>/dev/null || true
+fi
 
 cat > "$CONTENTS_DIR/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

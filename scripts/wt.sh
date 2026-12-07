@@ -307,6 +307,7 @@ cmd_close() {
     echo "==> Closing worktree lane '$slug'..."
     unlink_shared_symlinks "$wt_dir"
     move_to_trash "$wt_dir/.build"
+    move_to_trash "$wt_dir/.build-test"
     move_to_trash "$wt_dir/build.noindex"
     git -C "$TRUNK_DIR" worktree remove "$wt_dir" --force
     if [ "$force" = true ]; then

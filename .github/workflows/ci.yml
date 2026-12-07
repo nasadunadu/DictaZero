@@ -73,7 +73,9 @@ jobs:
       - name: Cache SwiftPM build artifacts
         uses: actions/cache@v6
         with:
-          path: .build
+          path: |
+            .build
+            .build-test
           key: macos-15-spm-${{ hashFiles('Package.swift', 'Package.resolved', 'Sources/**/*.swift', 'Tests/**/*.swift') }}
           restore-keys: |
             macos-15-spm-${{ hashFiles('Package.swift', 'Package.resolved') }}
@@ -85,7 +87,7 @@ jobs:
         run: ./scripts/qa-lint.sh
 
       - name: Run Release (-O) Swift Testing, Chaos & RSS Leak Suite
-        run: swift test -c release
+        run: swift test -c release --scratch-path .build-test
 
       - name: Build & Verify Signed Production .app Bundle Purity
         env:

@@ -31,21 +31,25 @@ qa-t3:
 
 # Re-record visual regression reference PNGs in Tests/TypeZeroTests/__Snapshots__/
 snapshots:
-    TZ_RECORD_SNAPSHOTS=1 swift test --filter VisualSnapshotTests
+    TZ_RECORD_SNAPSHOTS=1 swift test --scratch-path .build-test --filter VisualSnapshotTests
 
 # Atomically bump SemVer + Build across VERSION, Swift, Cask, and all 5 website HTML pages
 bump version build="":
     if [ -n "{{build}}" ]; then ./scripts/bump-version.sh "{{version}}" "{{build}}"; else ./scripts/bump-version.sh "{{version}}"; fi
 
-# Package, sign, Apple-notarize, staple, auto-sync Cask SHA-256 & mount-verify DMG
+# Package, sign, Apple-notarize, staple, auto-sync Cask SHA-256 & mount-verify DMG (single-compile T3 + ULFO)
 package-dmg:
-    ./scripts/qa.sh --tier t3
+    ./scripts/qa.sh --tier t3 --skip-bundle
     ./scripts/package-dmg.sh
 
-# Probe live production website, /api/version, macOS DMG & Windows fallback links
+# Probe live production website, /api/version, macOS DMG & Windows fallback links (online-only)
 probe-live:
-    ./scripts/qa.sh --tier t0 --online-probe
+    ./scripts/qa.sh --probe-only
 
 # Deploy lightweight static website (+ optional stapled DMG) to ECS and probe live HTTP 200
 deploy-site dmg="":
     if [ -n "{{dmg}}" ]; then ./scripts/deploy-site.sh --dmg "{{dmg}}"; else ./scripts/deploy-site.sh; fi
+
+# Push main/tag, upload GitHub Release & ECS DMG concurrently, restart cloud cache, and probe HTTP 200
+publish notes="":
+    if [ -n "{{notes}}" ]; then ./scripts/publish-release.sh --notes "{{notes}}"; else ./scripts/publish-release.sh; fi
