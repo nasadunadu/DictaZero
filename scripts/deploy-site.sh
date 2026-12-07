@@ -2,7 +2,7 @@
 # Deploy lightweight static website (excluding heavy downloads/hero assets) and optional notarized DMG to ECS,
 # then verify live HTTP/2 200 endpoints via qa.sh --online-probe.
 # Usage:
-#   ./scripts/deploy-site.sh [--dmg <path/to/TypeZero-vX.Y.Z-macOS-arm64.dmg>] [--dry-run]
+#   ./scripts/deploy-site.sh [--dmg <path/to/TypeZero-vX.Y.Z-macOS-arm64.dmg>] [--skip-probe] [--dry-run]
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -11,11 +11,13 @@ cd "$ROOT_DIR"
 REMOTE_HOST="${TYPEZERO_SITE_HOST:-deploy@k.mykkai.com}"
 REMOTE_DIR="${TYPEZERO_SITE_DIR:-/srv/typezero-site}"
 DMG_PATH=""
+SKIP_PROBE=0
 DRY_RUN=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --dmg) DMG_PATH="${2:-}"; shift 2 ;;
+        --skip-probe) SKIP_PROBE=1; shift ;;
         --dry-run) DRY_RUN=1; shift ;;
         *) echo "Unknown argument: $1" >&2; exit 1 ;;
     esac
@@ -62,9 +64,13 @@ else
     echo "==> [Deploy-Site 2/3] No --dmg provided; skipping DMG upload."
 fi
 
-echo "==> [Deploy-Site 3/3] Probing live https://dictazero.mykkai.com/ ..."
-if [ "$DRY_RUN" -eq 1 ]; then
-    echo "  [dry-run] ./scripts/qa.sh --tier t0 --online-probe"
+if [ "$SKIP_PROBE" -eq 1 ]; then
+    echo "==> [Deploy-Site 3/3] Skipping live probe (--skip-probe; delegated to caller)."
 else
-    "$ROOT_DIR/scripts/qa.sh" --tier t0 --online-probe
+    echo "==> [Deploy-Site 3/3] Probing live https://dictazero.mykkai.com/ ..."
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "  [dry-run] ./scripts/qa.sh --probe-only"
+    else
+        "$ROOT_DIR/scripts/qa.sh" --probe-only
+    fi
 fi

@@ -73,12 +73,12 @@ if [[ -d "$RUST_TARGET" ]]; then
   fi
 fi
 
-# 2. Stale SwiftPM .build caches inside inactive worktrees (older than KEEP_DAYS)
+# 2. Stale SwiftPM .build & .build-test caches inside inactive worktrees (older than KEEP_DAYS)
 if [[ -d "$REPO_ROOT/.worktrees" ]]; then
-  for wt_build in "$REPO_ROOT"/.worktrees/*/.build; do
+  for wt_build in "$REPO_ROOT"/.worktrees/*/.build "$REPO_ROOT"/.worktrees/*/.build-test; do
     [[ -d "$wt_build" ]] || continue
     if is_older_than_days "$wt_build" "$KEEP_DAYS"; then
-      trash_path "$wt_build" "worktree Swift .build older than ${KEEP_DAYS}d"
+      trash_path "$wt_build" "worktree Swift build cache older than ${KEEP_DAYS}d"
     fi
   done
 fi

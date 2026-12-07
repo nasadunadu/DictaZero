@@ -50,12 +50,13 @@ if [ -f "$DMG_PATH" ]; then
     /usr/bin/trash "$DMG_PATH" 2>/dev/null || true
 fi
 
-echo "==> 2. Packaging compressed UDZO installer DMG..."
+DMG_FORMAT="${DMG_FORMAT:-ULFO}"
+echo "==> 2. Packaging compressed ${DMG_FORMAT} installer DMG..."
 hdiutil create \
     -volname "${APP_NAME} v${VERSION}" \
     -srcfolder "$STAGE_DIR" \
     -ov \
-    -format UDZO \
+    -format "$DMG_FORMAT" \
     "$DMG_PATH" >/dev/null
 
 SIGN_HASH="$(security find-identity -v -p codesigning 2>/dev/null | awk '/Developer ID Application:/ {print $2; exit}')"

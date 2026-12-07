@@ -2,16 +2,23 @@
 # Unified 4-Tier Path-Aware Automated Regression Orchestrator (Reusable across projects)
 # Usage:
 #   ./scripts/qa.sh [--auto] [--min-tier t0|t1|t2]
-#   ./scripts/qa.sh --tier <t0|t1|t2|t3> [--online-probe]
+#   ./scripts/qa.sh --tier <t0|t1|t2|t3> [--skip-bundle] [--online-probe]
+#   ./scripts/qa.sh --probe-only
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
+# Isolate SwiftPM test scratch cache from production `.build/` to eliminate
+# `--enable-testability` release cache thrashing between `swift test` and `swift build`.
+SWIFT_TEST_SCRATCH="${SWIFT_TEST_SCRATCH:-$ROOT_DIR/.build-test}"
+
 MODE="auto"
 TIER="t1"
 MIN_TIER="t0"
 ONLINE_PROBE=0
+SKIP_BUNDLE=0
+PROBE_ONLY=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -19,6 +26,8 @@ while [ $# -gt 0 ]; do
         --tier) MODE="explicit"; TIER="${2:-t1}"; shift 2 ;;
         --min-tier) MIN_TIER="${2:-t1}"; shift 2 ;;
         --online-probe) ONLINE_PROBE=1; shift ;;
+        --skip-bundle) SKIP_BUNDLE=1; shift ;;
+        --probe-only) PROBE_ONLY=1; ONLINE_PROBE=1; MODE="explicit"; TIER="probe"; shift ;;
         *) echo "Unknown argument: $1" >&2; exit 1 ;;
     esac
 done
@@ -87,7 +96,9 @@ echo "  Trigger Reason: $REASON"
 echo "=================================================================="
 
 # ---------------- T0: Static AST, Secrets, Links & Version SSOT ----------------
-"$ROOT_DIR/scripts/qa-lint.sh"
+if [ "$PROBE_ONLY" -eq 0 ]; then
+    "$ROOT_DIR/scripts/qa-lint.sh"
+fi
 
 CLOUD_TOUCHED=0
 if [ -z "$CHANGED_PATHS" ] || grep -q '^cloud/' <<< "$CHANGED_PATHS"; then
@@ -104,7 +115,7 @@ fi
 # ---------------- T1: Fast Hermetic Swift Testing + Snapshot + Cloud ----------------
 if [ "$TIER" = "t1" ]; then
     echo "==> [T1-Swift] Running hermetic Swift Testing + Golden Corpus + Visual Snapshots..."
-    swift test --filter "GoldenCorpusTests|storageEmojiAndSemVerBoundaries|LegacyCoreParityTests/runAllHistoricalInvariants|VisualSnapshotTests"
+    swift test --scratch-path "$SWIFT_TEST_SCRATCH" --filter "GoldenCorpusTests|storageEmojiAndSemVerBoundaries|LegacyCoreParityTests/runAllHistoricalInvariants|VisualSnapshotTests"
     if [ "$CLOUD_TOUCHED" -eq 1 ]; then
         echo "==> [T1-Cloud] Running Cloud Gateway REST + WS test suite..."
         (cd "$ROOT_DIR/cloud" && npm test)
@@ -113,21 +124,24 @@ fi
 
 # ---------------- T2 & T3: Release -O Compiler, Coordinator Races, 200x Chaos, RSS, Cloud Coverage & .app Verify ----------------
 if [ "$TIER" = "t2" ] || [ "$TIER" = "t3" ]; then
-    echo "==> [T2-Swift-Release] Running ALL 22 Swift Testing suites under Release (-O) + Live Mic AUHAL check..."
-    TZ_RUN_HARDWARE_AUDIO_TEST=1 swift test -c release
+    if [ "$TIER" = "t3" ]; then
+        echo "==> [T3-Swift-Release] Running ALL 22 Swift Testing suites + Live Dual-ASR SLA Smoke in single Release (-O) pass..."
+        TZ_RUN_HARDWARE_AUDIO_TEST=1 TZ_RUN_LIVE_ASR_SMOKE=1 swift test -c release --scratch-path "$SWIFT_TEST_SCRATCH"
+    else
+        echo "==> [T2-Swift-Release] Running ALL 22 Swift Testing suites under Release (-O) + Live Mic AUHAL check..."
+        TZ_RUN_HARDWARE_AUDIO_TEST=1 swift test -c release --scratch-path "$SWIFT_TEST_SCRATCH"
+    fi
 
     echo "==> [T2-Cloud-Coverage] Running Cloud Gateway full REST + Binary WS + SSE + Coverage suite..."
     (cd "$ROOT_DIR/cloud" && npm test && npm run test:coverage)
 
-    echo "==> [T2-Bundle] Building signed production TypeZero.app & verifying binary/rpath/codesign purity..."
-    "$ROOT_DIR/scripts/build-app.sh"
-    "$ROOT_DIR/scripts/verify-app-bundle.sh" "$ROOT_DIR/build.noindex/TypeZero.app"
-fi
-
-# ---------------- T3: Release Gate (Live Dual-ASR SLA + Optional Post-Deploy Online Probe) ----------------
-if [ "$TIER" = "t3" ]; then
-    echo "==> [T3-Live-SLA] Running live Dual-ASR (886MB SenseVoice FP32 + Seed-ASR 2.0) benchmark..."
-    TZ_RUN_LIVE_ASR_SMOKE=1 swift test -c release --filter "liveDualASRSmoke"
+    if [ "$SKIP_BUNDLE" -eq 0 ]; then
+        echo "==> [T2-Bundle] Building signed production TypeZero.app & verifying binary/rpath/codesign purity..."
+        "$ROOT_DIR/scripts/build-app.sh"
+        "$ROOT_DIR/scripts/verify-app-bundle.sh" "$ROOT_DIR/build.noindex/TypeZero.app"
+    else
+        echo "==> [T2-Bundle] Skipping duplicate .app build (--skip-bundle; delegated to package-dmg.sh)."
+    fi
 fi
 
 if [ "$ONLINE_PROBE" -eq 1 ]; then
@@ -144,7 +158,7 @@ if [ "$ONLINE_PROBE" -eq 1 ]; then
     done
     manifest_json="$(curl -fsSL --max-time 10 "https://dictazero.mykkai.com/api/version?refresh=1")"
     python3 - "$manifest_json" "$VERSION" <<'PY'
-import json, sys, urllib.request
+import json, subprocess, sys
 m = json.loads(sys.argv[1])
 expected_ver = sys.argv[2]
 assert m.get("ok") is True, "api/version ok != true"
@@ -154,9 +168,12 @@ win_url = (m.get("windows") or {}).get("setupUrl", "")
 assert mac_url, "Missing macos.dmgUrl in live /api/version"
 assert win_url, "Missing windows.setupUrl fallback in live /api/version"
 for label, u in [("macOS DMG", mac_url), ("Windows Setup", win_url)]:
-    req = urllib.request.Request(u, method="HEAD", headers={"User-Agent": "TypeZero-QA-Probe/1.0"})
-    with urllib.request.urlopen(req, timeout=12) as resp:
-        assert 200 <= resp.status < 400, f"{label} URL {u} returned {resp.status}"
+    res = subprocess.run(
+        ["curl", "-sIL", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "12", "-A", "TypeZero-QA-Probe/1.0", u],
+        capture_output=True, text=True, check=False
+    )
+    code = int(res.stdout.strip() or "0")
+    assert 200 <= code < 400, f"{label} URL {u} returned HTTP {code} (rc={res.returncode})"
 print(f"  ✓ Live /api/version (v{m['version']}) + macOS & Windows download assets verified HTTP 200.")
 PY
 fi

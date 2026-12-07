@@ -1,5 +1,6 @@
 # Swift / Xcode / Build Artifacts
 .build/
+.build-test/
 .swiftpm/
 build/
 build.noindex/

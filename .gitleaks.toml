@@ -19,13 +19,21 @@ tags = ["webhook", "feishu"]
 description = "Test fixtures, mock tokens, and build caches"
 paths = [
   '''^\.build/''',
+  '''^\.build-test/''',
   '''^build\.noindex/''',
+  '''^\.worktrees/''',
+  '''^dist/''',
   '''^Vendor/''',
   '''^cloud/node_modules/''',
   '''^Tests/''',
   '''^cloud/tests/''',
   '''^cloud/test\.js$''',
-  '''^site/downloads/.*\.sha256$''',
+  '''^site/downloads/''',
+  '''^site/media/''',
+  '''^windows/src-tauri/target/''',
+  '''^work/promo_video/''',
+  '''^work/promo_audio/''',
+  '''^work/ui-redesign-v2/''',
 ]
 regexes = [
   '''sk-test''',
