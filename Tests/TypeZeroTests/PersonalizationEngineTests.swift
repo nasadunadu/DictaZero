@@ -225,6 +225,15 @@ struct PersonalizationEngineTests {
         let untouched = AppState.applySearchBoxCompactTrimIfNeeded("SwiftUI 性能优化。", context: codingCtx, config: state.llmConfig, mode: .dictate)
         #expect(untouched == "SwiftUI 性能优化。")
 
+        // Master switch OFF cleanly disables scene style override & search-box compact trim
+        state.setPersonalizationEnabled(false)
+        #expect(state.llmConfig.personalization.isEnabled == false)
+        #expect(state.resolvedEffectiveStylePrompt(for: codingCtx) == "全局风格A")
+        let disabledTrim = AppState.applySearchBoxCompactTrimIfNeeded("SwiftUI 性能优化。", context: searchCtx, config: state.llmConfig, mode: .dictate)
+        #expect(disabledTrim == "SwiftUI 性能优化。")
+        state.setPersonalizationEnabled(true)
+        #expect(state.resolvedEffectiveStylePrompt(for: codingCtx) == "编程专属风格B")
+
         // Legacy JSON decoding without new fields
         let legacyEntryJSON = #"{"term":"DeepSeek","aliases":["迪普西克"],"category":"项目/技术","weight":8,"hitCount":3}"#
         let decodedEntry = try JSONDecoder().decode(LexiconEntry.self, from: Data(legacyEntryJSON.utf8))
@@ -234,6 +243,7 @@ struct PersonalizationEngineTests {
 
         let legacyConfigJSON = #"{"baseURL":"https://api.deepseek.com/v1","modelName":"deepseek-flash"}"#
         let decodedConfig = try JSONDecoder().decode(LLMConfig.self, from: Data(legacyConfigJSON.utf8))
+        #expect(decodedConfig.personalization.isEnabled == true)
         #expect(decodedConfig.personalization.enableHabitLearning == true)
         #expect(decodedConfig.personalization.enableLiveScreenContext == true)
     }
@@ -253,6 +263,11 @@ struct PersonalizationEngineTests {
             texts += [
                 L10n.t("personalization.badge.localOnly"),
                 L10n.t("personalization.subtitle"),
+                L10n.t("personalization.master.title"),
+                L10n.t("personalization.master.onBadge"),
+                L10n.t("personalization.master.offBadge"),
+                L10n.t("personalization.master.onDesc"),
+                L10n.t("personalization.master.offDesc"),
                 L10n.f("personalization.profile.analyzedMeta", 1000, 63816),
                 L10n.f("personalization.analysis.bannerDone", 100, 5, 3),
                 L10n.f("dict.badge.rescued", 4),

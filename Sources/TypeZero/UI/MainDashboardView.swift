@@ -132,24 +132,26 @@ public struct MainDashboardView: View {
                         .font(TZFont.mono(10.5, weight: .medium))
                         .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkMuted)
                 } else if tab == .personalization {
-                    if !habitStore.pendingCandidates.isEmpty {
-                        Text("+\(habitStore.pendingCandidates.count)")
-                            .font(TZFont.mono(9.5, weight: .bold))
-                            .foregroundStyle(TZTheme.accent)
-                            .padding(.horizontal, 5.5)
-                            .padding(.vertical, 2)
-                            .background(TZTheme.accentSoft)
-                            .clipShape(Capsule())
-                    } else if !appState.llmConfig.personalization.enabledDomainPacks.isEmpty {
-                        Text("\(appState.llmConfig.personalization.enabledDomainPacks.count)")
-                            .font(TZFont.mono(10.5, weight: .medium))
-                            .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkMuted)
+                    if appState.llmConfig.personalization.isEnabled {
+                        if !habitStore.pendingCandidates.isEmpty {
+                            Text("+\(habitStore.pendingCandidates.count)")
+                                .font(TZFont.mono(9.5, weight: .bold))
+                                .foregroundStyle(TZTheme.accent)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 2)
+                                .background(TZTheme.accentSoft)
+                                .clipShape(Capsule())
+                        } else if !appState.llmConfig.personalization.enabledDomainPacks.isEmpty {
+                            Text("\(appState.llmConfig.personalization.enabledDomainPacks.count)")
+                                .font(TZFont.mono(10.5, weight: .medium))
+                                .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkMuted)
+                        }
                     }
                 } else if tab == .history && !appState.history.isEmpty {
                     Text("\(appState.history.count)")
                         .font(TZFont.mono(10.5, weight: .medium))
                         .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkMuted)
-                } else if tab == .style && (!appState.llmConfig.normalizedCustomStylePrompt.isEmpty || appState.llmConfig.personalization.activeStyleOverrideCount > 0) {
+                } else if tab == .style && (!appState.llmConfig.normalizedCustomStylePrompt.isEmpty || (appState.llmConfig.personalization.isEnabled && appState.llmConfig.personalization.activeStyleOverrideCount > 0)) {
                     Text(L10n.t("sidebar.badge.custom"))
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkMuted)

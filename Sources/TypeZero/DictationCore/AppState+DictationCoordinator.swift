@@ -269,18 +269,24 @@ extension AppState {
 
         // Immediate scene-aware hotword ranking + dialog_ctx from fast in-memory sources (<0.2ms) -> instant mic open!
         let immediateHint = ([frontName, shortClipboardHint, ownSandboxSnapshot] + recentSnippets).joined(separator: " ")
-        let liveCachedTerms = llmConfig.personalization.enableLiveScreenContext
-            ? liveContextHarvester.cachedTerms(forBundleID: frontBundle)
-            : []
-        var topTerms = PersonalLexiconStore.rankSceneHotwords(
-            from: entriesSnapshot,
-            activeDomain: fastInitialContext.sceneDomain,
-            contextHint: immediateHint,
-            liveTerms: liveCachedTerms,
-            enabledPacks: llmConfig.personalization.enabledDomainPacks,
-            recentContextTexts: recentSnippets,
-            limit: 64
-        )
+        let personalizationEnabled = llmConfig.personalization.isEnabled
+        var topTerms: [String]
+        if personalizationEnabled {
+            let liveCachedTerms = llmConfig.personalization.enableLiveScreenContext
+                ? liveContextHarvester.cachedTerms(forBundleID: frontBundle)
+                : []
+            topTerms = PersonalLexiconStore.rankSceneHotwords(
+                from: entriesSnapshot,
+                activeDomain: fastInitialContext.sceneDomain,
+                contextHint: immediateHint,
+                liveTerms: liveCachedTerms,
+                enabledPacks: llmConfig.personalization.enabledDomainPacks,
+                recentContextTexts: recentSnippets,
+                limit: 64
+            )
+        } else {
+            topTerms = PersonalLexiconStore.rankHotwords(from: entriesSnapshot, contextHint: immediateHint, limit: 64)
+        }
         if shortClipboardHint.count >= 2,
            shortClipboardHint.count <= 14,
            !shortClipboardHint.contains(" "),
@@ -398,8 +404,9 @@ extension AppState {
 
         var effectiveConfig = llmConfig
         effectiveConfig.customStylePrompt = resolvedEffectiveStylePrompt(for: snapshotContext)
-        let enabledPacksSnapshot = llmConfig.personalization.enabledDomainPacks
-        let liveTermsSnapshot = llmConfig.personalization.enableLiveScreenContext
+        let personalizationEnabledSnapshot = llmConfig.personalization.isEnabled
+        let enabledPacksSnapshot = personalizationEnabledSnapshot ? llmConfig.personalization.enabledDomainPacks : []
+        let liveTermsSnapshot = (personalizationEnabledSnapshot && llmConfig.personalization.enableLiveScreenContext)
             ? liveContextHarvester.cachedTerms(forBundleID: snapshotContext.bundleID)
             : []
         var key = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -445,15 +452,21 @@ extension AppState {
                 return (nil, "", "skip-nokey")
             }
 
-            let specRecalled = lexiconStore.recallRelevantTermsForScene(
-                rawTranscript: clean,
-                activeDomain: snapshotContext.sceneDomain,
-                activeWindowTitle: snapshotContext.windowTitle,
-                enabledPacks: enabledPacksSnapshot,
-                liveTerms: liveTermsSnapshot,
-                recentContextTexts: recentTexts,
-                limit: 26
-            )
+            let specRecalled: [LexiconEntry] = personalizationEnabledSnapshot
+                ? lexiconStore.recallRelevantTermsForScene(
+                    rawTranscript: clean,
+                    activeDomain: snapshotContext.sceneDomain,
+                    activeWindowTitle: snapshotContext.windowTitle,
+                    enabledPacks: enabledPacksSnapshot,
+                    liveTerms: liveTermsSnapshot,
+                    recentContextTexts: recentTexts,
+                    limit: 26
+                )
+                : lexiconStore.recallRelevantTerms(
+                    for: clean,
+                    activeWindowTitle: snapshotContext.windowTitle,
+                    limit: 26
+                )
             let specIsCloudASR = asrEngine.activeSessionUsesAnyCloudASR
 
             // Skip network speculative task ONLY when 0ms local fast-bypass will already handle this clean short phrase.
@@ -611,15 +624,21 @@ extension AppState {
             applyOwnAppLiveText(tailFixed, isFinal: false)
         }
 
-        let recalled = lexiconStore.recallRelevantTermsForScene(
-            rawTranscript: rawText,
-            activeDomain: activeContext.sceneDomain,
-            activeWindowTitle: activeContext.windowTitle,
-            enabledPacks: enabledPacksSnapshot,
-            liveTerms: liveTermsSnapshot,
-            recentContextTexts: recentTexts,
-            limit: 26
-        )
+        let recalled: [LexiconEntry] = personalizationEnabledSnapshot
+            ? lexiconStore.recallRelevantTermsForScene(
+                rawTranscript: rawText,
+                activeDomain: activeContext.sceneDomain,
+                activeWindowTitle: activeContext.windowTitle,
+                enabledPacks: enabledPacksSnapshot,
+                liveTerms: liveTermsSnapshot,
+                recentContextTexts: recentTexts,
+                limit: 26
+            )
+            : lexiconStore.recallRelevantTerms(
+                for: rawText,
+                activeWindowTitle: activeContext.windowTitle,
+                limit: 26
+            )
         if frozenKey.isEmpty
             && !PolishEngine.isKeylessLocalEndpoint(frozenConfig.baseURL)
             && frozenConfig.formattingStyle != .verbatimLocal {

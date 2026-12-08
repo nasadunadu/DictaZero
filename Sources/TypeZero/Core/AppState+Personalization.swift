@@ -9,9 +9,35 @@ import AppKit
 /// - Aggressive zero-latency background live screen/workspace harvesting
 /// - Per-scene style override resolution & search-box compact post-trimming
 extension AppState {
+    /// Master switch toggle for Scene Enhancement & Habit Learning.
+    public func setPersonalizationEnabled(_ enabled: Bool) {
+        var updated = llmConfig
+        guard updated.personalization.isEnabled != enabled else { return }
+        updated.personalization.isEnabled = enabled
+        llmConfig = updated
+
+        if enabled {
+            startDailyHabitAnalysisTimer()
+            if updated.personalization.enableHabitLearning && habitStore.shouldTriggerFullAnalysis() && !history.isEmpty && !isSessionActive {
+                Task { @MainActor [weak self] in
+                    await self?.runHabitAnalysis(isFullAnalysis: true, showBanner: false)
+                }
+            }
+        } else {
+            habitIncrementalTask?.cancel()
+            habitIncrementalTask = nil
+            habitDailyTimer?.invalidate()
+            habitDailyTimer = nil
+            liveContextHarvester.clearAllCaches()
+        }
+    }
+
     /// Resolves the effective custom style prompt for a given `ActiveScreenContext`:
     /// Scene override (Coding / Product / Chat) -> Global `customStylePrompt` fallback.
     public func resolvedEffectiveStylePrompt(for context: ActiveScreenContext) -> String {
+        guard llmConfig.personalization.isEnabled else {
+            return llmConfig.normalizedCustomStylePrompt
+        }
         let domain = context.sceneDomain
         let override = llmConfig.personalization.styleOverride(for: domain)
         if !override.isEmpty {
@@ -28,6 +54,7 @@ extension AppState {
         mode: DictationMode
     ) -> String {
         guard mode == .dictate,
+              config.personalization.isEnabled,
               config.personalization.enableSearchBoxCompactMode,
               context.inputKind == .searchOrSingleLine else {
             return text
@@ -44,11 +71,15 @@ extension AppState {
 
     /// Schedules startup L3 profiling (3s after launch, if never run or >24h stale) and daily refresh.
     func bootstrapPersonalizationOnLaunch() {
-        guard llmConfig.personalization.enableHabitLearning else { return }
+        guard llmConfig.personalization.isEnabled,
+              llmConfig.personalization.enableHabitLearning else { return }
         if habitStore.shouldTriggerFullAnalysis() && !history.isEmpty {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
-                guard let self, !self.isSessionActive else { return }
+                guard let self,
+                      self.llmConfig.personalization.isEnabled,
+                      self.llmConfig.personalization.enableHabitLearning,
+                      !self.isSessionActive else { return }
                 await self.runHabitAnalysis(isFullAnalysis: true, showBanner: false)
             }
         }
@@ -60,6 +91,7 @@ extension AppState {
         habitDailyTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self,
+                      self.llmConfig.personalization.isEnabled,
                       self.llmConfig.personalization.enableHabitLearning,
                       !self.isSessionActive,
                       !self.history.isEmpty,
@@ -74,7 +106,8 @@ extension AppState {
     /// Handles foreground app switch: triggers debounced background live identifier harvesting
     /// when `enableLiveScreenContext` is enabled and the app is not privacy-excluded.
     func handlePersonalizationAppDidSwitch(to runningApp: NSRunningApplication?) {
-        guard llmConfig.personalization.enableLiveScreenContext,
+        guard llmConfig.personalization.isEnabled,
+              llmConfig.personalization.enableLiveScreenContext,
               let app = runningApp,
               !isSessionActive else {
             return
@@ -100,7 +133,8 @@ extension AppState {
         record: DictationRecord,
         activeDomain: SceneDomain
     ) {
-        guard llmConfig.personalization.enableHabitLearning else { return }
+        guard llmConfig.personalization.isEnabled,
+              llmConfig.personalization.enableHabitLearning else { return }
 
         // L1 Real-time (<1ms): capture high-confidence ASR-miss/LLM-rescue pairs immediately!
         if record.mode == .dictate && !record.rawTranscript.isEmpty && record.rawTranscript != record.polishedText {

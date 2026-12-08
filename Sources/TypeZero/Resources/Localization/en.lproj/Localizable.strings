@@ -726,6 +726,11 @@
 "personalization.badge.localOnly" = "100% On-Device";
 "personalization.badge.recommended" = "Recommended";
 "personalization.subtitle" = "Mines local history for high-frequency & misheard terms, switching lexicon and style per active app";
+"personalization.master.title" = "Enable Scene Enhancement & Habit Learning";
+"personalization.master.onBadge" = "On";
+"personalization.master.offBadge" = "Off";
+"personalization.master.onDesc" = "Active: automatically routes scene hotwords, domain packs, live workspace terms & per-scene styles";
+"personalization.master.offDesc" = "Paused: disables habit mining, live screen context & scene routing; uses base dictionary and global style only";
 "personalization.action.analyzeNow" = "Analyze History";
 "personalization.action.analyzing" = "Analyzing…";
 "personalization.action.acceptAll" = "Add All";

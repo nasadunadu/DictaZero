@@ -726,6 +726,11 @@
 "personalization.badge.localOnly" = "100% ローカル処理";
 "personalization.badge.recommended" = "おすすめ";
 "personalization.subtitle" = "履歴から頻出語・誤認識語をローカル抽出し、入力先アプリに応じて辞書とスタイルを自動切替";
+"personalization.master.title" = "シーン強化・習慣学習を有効にする";
+"personalization.master.onBadge" = "オン";
+"personalization.master.offBadge" = "オフ";
+"personalization.master.onDesc" = "有効：入力先に応じてシーン別ホットワード、ドメインパック、リアルタイム語彙、個別スタイルを自動適用";
+"personalization.master.offDesc" = "停止中：習慣学習・リアルタイム認識・シーン別切替を一時停止し、基本辞書とグローバル設定のみ使用します";
 "personalization.action.analyzeNow" = "履歴を今すぐ分析";
 "personalization.action.analyzing" = "分析中…";
 "personalization.action.acceptAll" = "すべて追加";

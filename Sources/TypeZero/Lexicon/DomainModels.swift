@@ -440,6 +440,7 @@ public struct PersonalHabitProfile: Codable, Equatable, Sendable {
 
 /// User-facing controls for "场景增强/习惯学习" (5 clean human-level controls, embedded in `LLMConfig`).
 public struct PersonalizationConfig: Codable, Equatable, Sendable {
+    public var isEnabled: Bool
     public var enableHabitLearning: Bool
     public var enabledDomainPacks: [DomainPackID]
     public var hasAutoSeededPacks: Bool
@@ -451,6 +452,7 @@ public struct PersonalizationConfig: Codable, Equatable, Sendable {
     public static let `default` = PersonalizationConfig()
 
     public init(
+        isEnabled: Bool = true,
         enableHabitLearning: Bool = true,
         enabledDomainPacks: [DomainPackID] = [],
         hasAutoSeededPacks: Bool = false,
@@ -459,6 +461,7 @@ public struct PersonalizationConfig: Codable, Equatable, Sendable {
         sceneStyleOverrides: [String: String] = [:],
         enableSearchBoxCompactMode: Bool = true
     ) {
+        self.isEnabled = isEnabled
         self.enableHabitLearning = enableHabitLearning
         self.enabledDomainPacks = enabledDomainPacks
         self.hasAutoSeededPacks = hasAutoSeededPacks
@@ -470,6 +473,7 @@ public struct PersonalizationConfig: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.isEnabled = (try? c.decode(Bool.self, forKey: .isEnabled)) ?? true
         self.enableHabitLearning = (try? c.decode(Bool.self, forKey: .enableHabitLearning)) ?? true
         self.enabledDomainPacks = (try? c.decode([DomainPackID].self, forKey: .enabledDomainPacks)) ?? []
         self.hasAutoSeededPacks = (try? c.decode(Bool.self, forKey: .hasAutoSeededPacks)) ?? false

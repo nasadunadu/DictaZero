@@ -726,6 +726,11 @@
 "personalization.badge.localOnly" = "100% 本地分析";
 "personalization.badge.recommended" = "推荐";
 "personalization.subtitle" = "从本地历史自动挖掘高频与易错词，按当前输入框场景动态切换词库与整理风格";
+"personalization.master.title" = "启用场景增强与习惯学习";
+"personalization.master.onBadge" = "已开启";
+"personalization.master.offBadge" = "已关闭";
+"personalization.master.onDesc" = "当前已激活：自动按输入框场景路由热词、领域包、实时屏幕项目词与专属整理风格";
+"personalization.master.offDesc" = "当前已关闭：暂停习惯挖掘、实时屏幕感知与场景路由，仅使用基础个人词库与全局整理风格";
 "personalization.action.analyzeNow" = "立即分析历史";
 "personalization.action.analyzing" = "分析中…";
 "personalization.action.acceptAll" = "全部加入";

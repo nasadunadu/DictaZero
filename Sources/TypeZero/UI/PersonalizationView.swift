@@ -17,16 +17,29 @@ struct PersonalizationView: View {
         appState.llmConfig.personalization
     }
 
+    private var isMasterEnabled: Bool {
+        config.isEnabled
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             headerBar
-            habitProfileCard
-            if !habitStore.pendingCandidates.isEmpty {
-                pendingCandidatesCard
+            masterSwitchCard
+
+            VStack(alignment: .leading, spacing: 16) {
+                habitProfileCard
+                if !habitStore.pendingCandidates.isEmpty {
+                    pendingCandidatesCard
+                }
+                domainPacksSection
+                liveContextAndPrivacySection
+                sceneStyleOverridesSection
             }
-            domainPacksSection
-            liveContextAndPrivacySection
-            sceneStyleOverridesSection
+            .opacity(isMasterEnabled ? 1.0 : 0.42)
+            .saturation(isMasterEnabled ? 1.0 : 0.14)
+            .allowsHitTesting(isMasterEnabled)
+            .disabled(!isMasterEnabled)
+            .animation(.easeInOut(duration: 0.22), value: isMasterEnabled)
         }
     }
 
@@ -78,8 +91,89 @@ struct PersonalizationView: View {
                 }
             }
             .buttonStyle(TZPrimaryButtonStyle(compact: true, capsule: true))
-            .disabled(habitStore.isAnalyzing || appState.history.isEmpty)
+            .opacity(isMasterEnabled ? 1.0 : 0.42)
+            .saturation(isMasterEnabled ? 1.0 : 0.14)
+            .disabled(!isMasterEnabled || habitStore.isAnalyzing || appState.history.isEmpty)
+            .animation(.easeInOut(duration: 0.22), value: isMasterEnabled)
         }
+    }
+
+    // MARK: - Master Toggle Card
+
+    private var masterSwitchCard: some View {
+        HStack(alignment: .center, spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(isMasterEnabled ? TZTheme.accent : TZTheme.recessedWell)
+                    .frame(width: 40, height: 40)
+                Image(systemName: isMasterEnabled ? "sparkles" : "moon.zzz.fill")
+                    .font(.system(size: 16.5, weight: .semibold))
+                    .foregroundStyle(isMasterEnabled ? Color.white : TZTheme.inkMuted)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text(L10n.t("personalization.master.title"))
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(TZTheme.inkPrimary)
+
+                    HStack(spacing: 4.5) {
+                        Circle()
+                            .fill(isMasterEnabled ? TZTheme.emerald : TZTheme.inkMuted.opacity(0.65))
+                            .frame(width: 6.5, height: 6.5)
+                        Text(isMasterEnabled ? L10n.t("personalization.master.onBadge") : L10n.t("personalization.master.offBadge"))
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(isMasterEnabled ? TZTheme.emerald : TZTheme.inkMuted)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2.5)
+                    .background(isMasterEnabled ? TZTheme.emeraldSoft : TZTheme.recessedWell)
+                    .clipShape(Capsule())
+                }
+
+                Text(isMasterEnabled ? L10n.t("personalization.master.onDesc") : L10n.t("personalization.master.offDesc"))
+                    .font(.system(size: 11.8))
+                    .foregroundStyle(isMasterEnabled ? TZTheme.inkSecondary : TZTheme.inkMuted)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 10)
+
+            Toggle("", isOn: Binding(
+                get: { isMasterEnabled },
+                set: { newValue in
+                    withAnimation(.easeInOut(duration: 0.22)) {
+                        if !newValue {
+                            editingStyleDomain = nil
+                        }
+                        appState.setPersonalizationEnabled(newValue)
+                    }
+                }
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.regular)
+            .scaleEffect(1.12)
+            .tint(TZTheme.accent)
+            .padding(.trailing, 4)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+        .background(
+            isMasterEnabled
+                ? TZTheme.accentSoft.opacity(scheme == .dark ? 0.24 : 0.45)
+                : TZTheme.cardElevated
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .strokeBorder(
+                    isMasterEnabled ? TZTheme.accent.opacity(0.45) : TZTheme.cardBorder,
+                    lineWidth: isMasterEnabled ? 1.2 : 1
+                )
+        )
+        .animation(.easeInOut(duration: 0.22), value: isMasterEnabled)
     }
 
     // MARK: - Block 1: Personal Habit Profile

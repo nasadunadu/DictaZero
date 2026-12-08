@@ -64,7 +64,7 @@ struct StyleView: View {
     }
 
     private var hasCustomStyle: Bool {
-        !activeStyleText.isEmpty || appState.llmConfig.personalization.activeStyleOverrideCount > 0
+        !activeStyleText.isEmpty || (appState.llmConfig.personalization.isEnabled && appState.llmConfig.personalization.activeStyleOverrideCount > 0)
     }
 
     private var hasUnsavedDraftChanges: Bool {
