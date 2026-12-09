@@ -6,7 +6,7 @@ import Foundation
 /// - Receives incremental `conversation.item.input_audio_transcription.delta` and `.completed` events live
 /// - Pads short buffers to >=120ms before `input_audio_buffer.commit` so short taps never fail with `input_audio_buffer_commit_empty`
 /// - Generation-scoped callbacks so rapid back-to-back dictation sessions can never cross-contaminate.
-public final class OpenAIRealtimeASRClient: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
+public final class OpenAIRealtimeASRClient: NSObject, @unchecked Sendable {
     public var onTranscriptUpdate: ((String, Bool) -> Void)?
     public var onConnectionError: ((String) -> Void)?
 
@@ -46,7 +46,11 @@ public final class OpenAIRealtimeASRClient: NSObject, URLSessionWebSocketDelegat
         cfg.timeoutIntervalForRequest = 10.0
         cfg.timeoutIntervalForResource = 180.0
         cfg.waitsForConnectivity = false
-        self.urlSession = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+        self.urlSession = URLSession(configuration: cfg)
+    }
+
+    deinit {
+        urlSession?.invalidateAndCancel()
     }
 
     public var currentServerTranscript: String {

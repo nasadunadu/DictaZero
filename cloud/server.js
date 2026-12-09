@@ -730,28 +730,36 @@ function isDisposableEmail(email) {
 }
 
 function getClientIp(req) {
-  const xff = req.headers["x-forwarded-for"];
-  if (typeof xff === "string" && xff.length > 0) {
-    return xff.split(",")[0].trim();
-  }
-  return req.socket?.remoteAddress || "unknown";
+  // Rely on Express `trust proxy` (set to 1) instead of trusting raw client-spoofable X-Forwarded-For headers.
+  return String(req.ip || req.socket?.remoteAddress || "unknown").trim();
 }
 
 // In-memory rate limiters & Google desktop polling sessions
-const rateWindows = new Map();
-function checkRateLimit(key, maxCount, windowMs) {
-  const now = Date.now();
-  let bucket = rateWindows.get(key);
-  if (!bucket) {
-    bucket = [];
-    rateWindows.set(key, bucket);
+const rateWindows = new Map(); // key -> { timestamps: number[], windowMs: number }
+function checkRateLimit(key, maxCount, windowMs, now = Date.now()) {
+  let entry = rateWindows.get(key);
+  if (!entry) {
+    entry = { timestamps: [], windowMs };
+    rateWindows.set(key, entry);
+  } else if (windowMs > entry.windowMs) {
+    entry.windowMs = windowMs;
   }
+  const bucket = entry.timestamps;
   while (bucket.length > 0 && now - bucket[0] > windowMs) {
     bucket.shift();
   }
   if (bucket.length >= maxCount) return false;
   bucket.push(now);
   return true;
+}
+
+function pruneRateWindows(now = Date.now()) {
+  for (const [k, entry] of rateWindows.entries()) {
+    const win = Math.max(1_000, Number(entry.windowMs || 120_000));
+    const bucket = entry.timestamps;
+    while (bucket.length > 0 && now - bucket[0] > win) bucket.shift();
+    if (bucket.length === 0) rateWindows.delete(k);
+  }
 }
 
 const activeLlmConcurrency = new Map();
@@ -767,10 +775,7 @@ setInterval(() => {
   for (const [k, exp] of recentAsrFinishGrace.entries()) {
     if (exp < now) recentAsrFinishGrace.delete(k);
   }
-  for (const [k, bucket] of rateWindows.entries()) {
-    while (bucket.length > 0 && now - bucket[0] > 120_000) bucket.shift();
-    if (bucket.length === 0) rateWindows.delete(k);
-  }
+  pruneRateWindows(now);
 }, 60_000).unref();
 
 function buildMailer() {
@@ -1009,7 +1014,7 @@ async function createApp(customDbPath, options = {}) {
     if (!isValidEmail(email) || !/^\d{6}$/.test(code)) {
       return res.status(400).json({ error: "请输入有效的邮箱与 6 位数字验证码" });
     }
-    if (!checkRateLimit(`verify_ip:${ip}`, 20, 600_000)) {
+    if (!checkRateLimit(`verify_ip:${ip}`, 20, 600_000) || !checkRateLimit(`verify_email:${email}`, 10, 600_000)) {
       return res.status(429).json({ error: "尝试次数过多，请稍后再试" });
     }
 
@@ -1017,8 +1022,17 @@ async function createApp(customDbPath, options = {}) {
       "SELECT * FROM email_otps WHERE email = ? AND used = 0 ORDER BY id DESC LIMIT 1",
       [email],
     );
-    if (!row || row.expires_at < Date.now() || row.code_hash !== hashOtp(email, code)) {
+    if (!row || row.expires_at < Date.now()) {
       return res.status(401).json({ error: "验证码无效或已过期，请重新获取" });
+    }
+    if (row.code_hash !== hashOtp(email, code)) {
+      const nextAttempts = Number(row.attempts || 0) + 1;
+      const exhausted = nextAttempts >= 5 ? 1 : 0;
+      db.exec("UPDATE email_otps SET attempts = ?, used = ? WHERE id = ?", [nextAttempts, exhausted, row.id]);
+      db.flushSync();
+      return res.status(401).json({
+        error: exhausted ? "验证码连续错误次数过多已失效，请重新获取" : "验证码无效或已过期，请重新获取",
+      });
     }
 
     db.exec("UPDATE email_otps SET used = 1 WHERE id = ?", [row.id]);
@@ -1199,10 +1213,9 @@ async function createApp(customDbPath, options = {}) {
       return res.status(503).json({ error: "ADMIN_TOKEN 未配置" });
     }
     const headerTok = String(req.headers["x-admin-token"] || "").trim();
-    if (
-      headerTok.length !== ADMIN_TOKEN.length ||
-      !crypto.timingSafeEqual(Buffer.from(headerTok), Buffer.from(ADMIN_TOKEN))
-    ) {
+    const headerBuf = Buffer.from(headerTok, "utf8");
+    const adminBuf = Buffer.from(ADMIN_TOKEN, "utf8");
+    if (headerBuf.length !== adminBuf.length || !crypto.timingSafeEqual(headerBuf, adminBuf)) {
       return res.status(401).json({ error: "管理员密钥无效" });
     }
     next();
@@ -1276,7 +1289,7 @@ async function createApp(customDbPath, options = {}) {
   // ---------- 4b. Apply for Official VIP Redeem Code (User Survey -> DB + Feishu) ----------
   app.post("/api/vip/apply", async (req, res) => {
     const ip = getClientIp(req);
-    if (!checkRateLimit(`vip_apply:${ip}`, 5, 3600_000)) {
+    if (!checkRateLimit(`vip_apply:${ip}`, 8, 3600_000)) {
       return res.status(429).json({ error: "申请提交过于频繁，请稍后再试" });
     }
 
@@ -1321,12 +1334,20 @@ async function createApp(customDbPath, options = {}) {
     const effectiveContact = contact || userEmail;
     const applicantTrial = applicantUser ? evaluateUserTrial(applicantUser) : null;
     const hasUsableQuota = Boolean(applicantTrial && (applicantTrial.canUseAsr || applicantTrial.canUseLlm));
-    const isExhaustedTopup = Boolean(applicantTrial && (applicantTrial.status === "exhausted" || applicantTrial.status === "expired"));
+    const isNearLimitTopup = Boolean(
+      hasUsableQuota &&
+      Number.isFinite(applicantTrial.remainingPercent) &&
+      applicantTrial.remainingPercent <= 10
+    );
+    const isExhaustedTopup = Boolean(
+      applicantTrial &&
+      (applicantTrial.status === "exhausted" || applicantTrial.status === "expired" || isNearLimitTopup)
+    );
 
-    // 1) If user STILL has remaining quota -> naturally carries over, do NOT allow re-applying until exhausted
-    if (hasUsableQuota) {
+    // 1) If user STILL has > 10% remaining quota (used < 90%) -> naturally carries over; allow early top-up once used >= 90%
+    if (hasUsableQuota && !isNearLimitTopup) {
       return res.status(429).json({
-        error: "您当前份额尚有剩余（长期有效、自然延续，无需重复申请），等全部用完后再来申请补充分额即可。",
+        error: "您当前份额尚有剩余（长期有效、自然延续，无需重复申请），等已用超过 90% 或用完后再来申请补充份额即可。",
       });
     }
 
@@ -1388,7 +1409,7 @@ async function createApp(customDbPath, options = {}) {
       ? `累计语音 ${applicantTrial.asrUsedMinutes} 分钟 · 润色 ${applicantTrial.llmUsedCount} 次 · 累计成本 ¥${(Number(applicantUser.total_used_micro_cny || 0) / MICRO_PER_CNY).toFixed(2)}`
       : "";
     const markdown = [
-      `**类型**：${isExhaustedTopup ? `🔥 份额已用完 · 申请补充分额${speedTag}（需手动重发）` : "首次兑换码申请（¥5.00 总额高值保护 · 没用完自然延续）"}`,
+      `**类型**：${isExhaustedTopup ? (isNearLimitTopup ? `🔥 份额已用超 90% · 提前申请补充份额${speedTag}（需手动重发）` : `🔥 份额已用完 · 申请补充份额${speedTag}（需手动重发）`) : "首次兑换码申请（¥5.00 总额高值保护 · 没用完自然延续）"}`,
       ...(usageNote ? [`**当前用量**：${usageNote}`] : []),
       `**职业**：${occupation}`,
       `**使用场景**：${useCase}`,
@@ -1398,7 +1419,7 @@ async function createApp(customDbPath, options = {}) {
     ].join("\n");
 
     const feishuTitle = isExhaustedTopup
-      ? `🔥 份额已用完·申请补充分额${speedTag}`
+      ? (isNearLimitTopup ? `🔥 份额已用超 90%·提前申请补充份额${speedTag}` : `🔥 份额已用完·申请补充份额${speedTag}`)
       : "📩 收到新的官方兑换码申请";
     if (typeof options.onFeishuNotify === "function") {
       Promise.resolve(options.onFeishuNotify({ title: feishuTitle, markdown, application: row })).catch(() => {});
@@ -1806,13 +1827,16 @@ async function createApp(customDbPath, options = {}) {
     });
   });
 
-  app.post("/api/admin/feishu/config", requireAdmin, (req, res) => {
+  const handleSaveFeishuConfig = (req, res) => {
     const patch = {};
     if (typeof req.body?.webhookUrl === "string") {
       patch.feishuWebhookUrl = req.body.webhookUrl.trim();
     }
-    if (typeof req.body?.secret === "string") {
-      patch.feishuWebhookSecret = req.body.secret.trim();
+    const rawSecret = typeof req.body?.secret === "string"
+      ? req.body.secret
+      : (typeof req.body?.webhookSecret === "string" ? req.body.webhookSecret : null);
+    if (rawSecret !== null) {
+      patch.feishuWebhookSecret = rawSecret.trim();
     }
     db.updateSettings(patch);
     const cfg = resolveFeishuConfig();
@@ -1821,7 +1845,9 @@ async function createApp(customDbPath, options = {}) {
       feishuWebhookConfigured: Boolean(cfg.webhookUrl),
       feishuWebhookMasked: maskWebhookUrl(cfg.webhookUrl),
     });
-  });
+  };
+  app.post("/api/admin/feishu/config", requireAdmin, handleSaveFeishuConfig);
+  app.post("/api/admin/feishu", requireAdmin, handleSaveFeishuConfig);
 
   app.post("/api/admin/feishu/test", requireAdmin, async (_req, res) => {
     const cfg = resolveFeishuConfig();
@@ -1899,6 +1925,21 @@ async function createApp(customDbPath, options = {}) {
     const appRow = db.findVipCodeApplicationById(req.params.id);
     if (!appRow) {
       return res.status(404).json({ error: "申请记录不存在" });
+    }
+    // Idempotency guard: if this application was already approved/issued, return existing code without issuing a duplicate!
+    if ((appRow.status === "approved" || appRow.status === "issued") && appRow.issued_code) {
+      const existingCodeRow = db.findVipRedeemCode(appRow.issued_code);
+      const alreadyAutoRedeemed = appRow.status === "approved";
+      return res.json({
+        ok: true,
+        idempotent: true,
+        autoRedeemed: alreadyAutoRedeemed,
+        creditedAccount: existingCodeRow?.redeemed_by_email || "",
+        vipCode: existingCodeRow ? formatVipRedeemPublic(existingCodeRow) : { code: appRow.issued_code },
+        application: appRow,
+        shareText: `你的言说输入法（TypeZero）VIP 兑换码：${appRow.issued_code}`,
+        message: `该申请已处理（编号 ${appRow.issued_code}），未重复发码。`,
+      });
     }
     const amountCny = Number(req.body?.amountCny ?? 5);
     if (!Number.isFinite(amountCny) || amountCny < 0.5 || amountCny > 10_000) {
@@ -2011,7 +2052,8 @@ async function createApp(customDbPath, options = {}) {
   app.post("/api/admin/users/:id/ban", requireAdmin, (req, res) => {
     const user = db.findUserById(req.params.id);
     if (!user) return res.status(404).json({ error: "用户不存在" });
-    const banned = req.body?.banned ? 1 : 0;
+    const rawBanned = req.body?.banned !== undefined ? req.body.banned : req.body?.ban;
+    const banned = rawBanned ? 1 : 0;
     db.exec("UPDATE users SET is_banned = ? WHERE id = ?", [banned, user.id]);
     db.flushSync();
     res.json({ ok: true, user: formatUserPublic(db.findUserById(user.id)) });
@@ -2233,4 +2275,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { createApp, MICRO_PER_CNY, resolveLocalWindowsFallback };
+module.exports = { createApp, MICRO_PER_CNY, resolveLocalWindowsFallback, checkRateLimit, pruneRateWindows };

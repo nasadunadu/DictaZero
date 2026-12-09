@@ -790,14 +790,12 @@ extension AppState {
         let e2eMs = Int((DispatchTime.now().uptimeNanoseconds - stopTriggeredAt.uptimeNanoseconds) / 1_000_000)
         ContextInjector.appendInjectionTrace("timing provider=\(frozenConfig.selectedProvider.rawValue) model=\(frozenConfig.modelName) asr=\(asrSourceLabel) spec=\(specStatus) draft=\(specLaunchedDraft.count) chars=\(rawText.count) asrMs=\(asrFinishMs) ttftMs=\(polishMs) llmTotalMs=\(llmTotalMs) e2ePrePasteMs=\(e2eMs) fastPath=\(usedFastPath)")
 
-        if !didStreamViaSSE {
-            finalText = Self.applySearchBoxCompactTrimIfNeeded(
-                finalText,
-                context: activeContext,
-                config: llmConfig,
-                mode: snapshotMode
-            )
-        }
+        finalText = Self.applySearchBoxCompactTrimIfNeeded(
+            finalText,
+            context: activeContext,
+            config: llmConfig,
+            mode: snapshotMode
+        )
 
         guard !finalText.isEmpty else {
             liveInputSession = nil
@@ -858,9 +856,11 @@ extension AppState {
             }
         }
 
-        let trulyUsedTerms = recalled.filter { finalText.localizedCaseInsensitiveContains($0.term) }
-        if !trulyUsedTerms.isEmpty {
-            lexiconStore.recordTermHits(trulyUsedTerms, in: activeContext.sceneDomain)
+        if llmConfig.personalization.isEnabled {
+            let trulyUsedTerms = recalled.filter { finalText.localizedCaseInsensitiveContains($0.term) }
+            if !trulyUsedTerms.isEmpty {
+                lexiconStore.recordTermHits(trulyUsedTerms, in: activeContext.sceneDomain)
+            }
         }
 
         // Voice Teach-in Loop: when user selected wrong text and pressed Fn to fix it, permanently learn the correction!

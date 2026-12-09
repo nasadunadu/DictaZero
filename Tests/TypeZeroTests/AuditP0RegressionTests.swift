@@ -1,0 +1,119 @@
+import Foundation
+import Testing
+@testable import TypeZeroKit
+
+@Suite("Audit P0 Regression Tests", .serialized)
+struct AuditP0RegressionTests {
+
+    @Test("CloudTrialSummary near-limit warning respects monthlyUnlimited and exact 10% boundary")
+    func cloudTrialNearLimitBoundaries() {
+        let nearLimit = CloudTrialSummary(
+            status: "low",
+            monthlyUnlimited: false,
+            canUseAsr: true,
+            canUseLlm: true,
+            remainingPercent: 9,
+            daysRemaining: nil,
+            expiresAt: nil,
+            asrUsedMinutes: 100,
+            asrQuotaMinutes: 500,
+            asrRemainingMinutes: 400,
+            llmUsedCount: 200,
+            llmQuotaCount: 2500,
+            llmRemainingCount: 2300
+        )
+        #expect(nearLimit.usedPercent == 91)
+        #expect(nearLimit.isNearLimit == true)
+
+        let unlimitedNearLow = CloudTrialSummary(
+            status: "active",
+            monthlyUnlimited: true,
+            canUseAsr: true,
+            canUseLlm: true,
+            remainingPercent: 8,
+            daysRemaining: nil,
+            expiresAt: nil,
+            asrUsedMinutes: 100,
+            asrQuotaMinutes: 0,
+            asrRemainingMinutes: 0,
+            llmUsedCount: 200,
+            llmQuotaCount: 0,
+            llmRemainingCount: 0
+        )
+        #expect(unlimitedNearLow.isMonthlyUnlimited == true)
+        #expect(unlimitedNearLow.isNearLimit == false)
+    }
+
+    @Test("P0-6: recordTermHits promotes 3-domain term to global without oscillating back to single domain")
+    @MainActor
+    func lexiconMultiDomainPromotionDoesNotOscillate() {
+        let tmpURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tz-p0-lexicon-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tmpURL) }
+        let store = PersonalLexiconStore(customStorageURL: tmpURL)
+        let seeded = LexiconEntry(term: "Kubernetes", category: .project, weight: 6, hitCount: 0, domains: [], source: .autoLearned)
+        store.entries = [seeded]
+
+        // First 3 hits in .coding -> auto-tag [.coding]
+        for _ in 0..<3 {
+            store.recordTermHits([seeded], in: .coding)
+        }
+        #expect(store.entries[0].domains == [SceneDomain.coding])
+
+        // 4th hit in .chat -> [.coding, .chat]
+        store.recordTermHits([store.entries[0]], in: .chat)
+        #expect(store.entries[0].domains == [SceneDomain.coding, SceneDomain.chat])
+
+        // 5th hit in .product -> 3rd distinct domain promotes to global ([])
+        store.recordTermHits([store.entries[0]], in: .product)
+        #expect(store.entries[0].domains.isEmpty)
+
+        // 6th hit in .coding -> must STAY global ([]) and never oscillate back!
+        store.recordTermHits([store.entries[0]], in: .coding)
+        #expect(store.entries[0].domains.isEmpty)
+    }
+
+    @Test("P0-10: OpenAIRealtimeASRClient deallocates cleanly with no URLSession delegate retain cycle")
+    func openAIRealtimeClientHasNoRetainCycle() {
+        weak var weakClient: OpenAIRealtimeASRClient?
+        do {
+            let client = OpenAIRealtimeASRClient()
+            weakClient = client
+            #expect(weakClient != nil)
+        }
+        #expect(weakClient == nil)
+    }
+
+    @Test("P0-11: Newly added trilingual L10n keys resolve cleanly and English brand is unified as TypeZero")
+    func trilingualNewKeysAndUnifiedEnglishBrand() {
+        let original = L10n.currentLanguage
+        defer { L10n.setLanguage(original) }
+
+        let keys = [
+            "engines.action.onboarding",
+            "engines.default.hint",
+            "engines.vip.unlimitedActive",
+            "engines.vip.applyQuotaBtn",
+            "engines.vip.registerTitle",
+            "home.action.switchEngine",
+            "home.recent.title",
+            "style.custom.enableNow",
+            "settings.perm.resetConfirmTitle",
+            "trial.action.reapplyOrRedeem",
+        ]
+        for lang in ResolvedAppLanguage.allCases {
+            L10n.setLanguage(lang)
+            for key in keys {
+                let resolved = L10n.t(key)
+                #expect(!resolved.isEmpty)
+                #expect(resolved != key)
+            }
+        }
+
+        L10n.setLanguage(.en)
+        #expect(L10n.t("brand.name") == "TypeZero")
+        #expect(L10n.t("brand.shortName") == "TypeZero")
+        #expect(!L10n.t("engines.vip.cardTitle").contains("DictaZero"))
+        #expect(!L10n.t("menubar.openMainWindow").contains("DictaZero"))
+    }
+}

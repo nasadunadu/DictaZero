@@ -30,6 +30,16 @@ public struct CloudTrialSummary: Codable, Equatable, Sendable {
         status == "low"
     }
 
+    public var usedPercent: Int {
+        max(0, min(100, 100 - remainingPercent))
+    }
+
+    /// Used >= 90% (remaining <= 10%) while still usable — triggers red warning & early re-application recommendation.
+    /// Monthly unlimited accounts never trigger the near-limit percentage warning.
+    public var isNearLimit: Bool {
+        !isMonthlyUnlimited && isUsable && remainingPercent <= 10
+    }
+
     public var isEnded: Bool {
         status == "exhausted" || status == "expired"
     }

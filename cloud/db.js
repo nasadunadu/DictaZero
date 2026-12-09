@@ -150,6 +150,7 @@ class CloudDB {
       "ALTER TABLE vip_redeem_codes ADD COLUMN duration_days INTEGER NOT NULL DEFAULT 30",
       "ALTER TABLE vip_code_applications ADD COLUMN kind TEXT NOT NULL DEFAULT 'monthly'",
       "ALTER TABLE vip_code_applications ADD COLUMN issued_code TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE email_otps ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",
     ];
     for (const sql of migrations) {
       try {
@@ -453,19 +454,32 @@ class CloudDB {
     if (!user) return null;
 
     const addMicro = Math.round(Number(amountCny || 0) * MICRO_PER_CNY);
-    const nextBalance = Math.max(0, Number(user.balance_micro_cny || 0) + addMicro);
+    const prevBalance = Math.max(0, Number(user.balance_micro_cny || 0));
+    const nextBalance = Math.max(0, prevBalance + addMicro);
     const prevInitial = Math.max(
       Number(user.trial_initial_micro_cny || 0),
-      Number(user.balance_micro_cny || 0) + Number(user.total_used_micro_cny || 0),
+      prevBalance + Number(user.total_used_micro_cny || 0),
     );
-    const nextInitial = addMicro > 0 ? prevInitial + addMicro : prevInitial;
+    const isNearLimitOrEmpty = prevBalance <= 0 || (prevInitial > 0 && prevBalance <= prevInitial * 0.10);
+    const nextInitial = addMicro > 0
+      ? (isNearLimitOrEmpty ? nextBalance : prevInitial + addMicro)
+      : prevInitial;
 
-    const derivedAsrMin = addAsrMinutes || (addMicro > 0 ? Math.round((addMicro / MICRO_PER_CNY) * 100) : 0);
-    const derivedLlm = addLlmCount || (addMicro > 0 ? Math.round((addMicro / MICRO_PER_CNY) * 500) : 0);
-    const derivedDays = addDays || (addMicro > 0 ? 30 : 0);
+    const wasMonthlyUnlimited =
+      Number(user.trial_asr_quota_sec || 0) === 0 &&
+      Number(user.trial_llm_quota_count || 0) === 0 &&
+      Number(user.trial_granted || 0) === 1;
 
-    const nextAsrQuotaSec = Math.max(0, Number(user.trial_asr_quota_sec || 0) + derivedAsrMin * 60);
-    const nextLlmQuotaCount = Math.max(0, Number(user.trial_llm_quota_count || 0) + derivedLlm);
+    const derivedAsrMin = addAsrMinutes || (!wasMonthlyUnlimited && addMicro > 0 ? Math.round((addMicro / MICRO_PER_CNY) * 100) : 0);
+    const derivedLlm = addLlmCount || (!wasMonthlyUnlimited && addMicro > 0 ? Math.round((addMicro / MICRO_PER_CNY) * 500) : 0);
+    const derivedDays = addDays || (!wasMonthlyUnlimited && addMicro > 0 ? 30 : 0);
+
+    const nextAsrQuotaSec = wasMonthlyUnlimited && !addAsrMinutes
+      ? 0
+      : Math.max(0, Number(user.trial_asr_quota_sec || 0) + derivedAsrMin * 60);
+    const nextLlmQuotaCount = wasMonthlyUnlimited && !addLlmCount
+      ? 0
+      : Math.max(0, Number(user.trial_llm_quota_count || 0) + derivedLlm);
 
     let nextExpiresAt = user.trial_expires_at || null;
     if (derivedDays > 0) {
@@ -814,19 +828,22 @@ class CloudDB {
     const addLlm = Math.max(0, Number(row.llm_quota_count || 0));
 
     const prevBalance = Math.max(0, Number(user.balance_micro_cny || 0));
+    const prevInitial = Math.max(Number(user.trial_initial_micro_cny || 0), prevBalance);
     const nextBalance = prevBalance + addMicro;
-    // When topping up after exhaustion (prevBalance === 0), reset denominator to fresh cap so progress bar shows 100%
-    const nextInitial = prevBalance > 0
-      ? Math.max(Number(user.trial_initial_micro_cny || 0), prevBalance) + addMicro
-      : addMicro;
+    // Reset denominator on exhaustion OR early top-up (<=10% remaining / >=90% used) so the progress bar
+    // resets cleanly instead of permanently inflating the denominator and re-triggering early top-up loops.
+    const shouldResetDenominator = prevBalance <= 0 || (prevInitial > 0 && prevBalance <= prevInitial * 0.10);
+    const nextInitial = shouldResetDenominator
+      ? nextBalance
+      : prevInitial + addMicro;
     const prevAsr = Math.max(0, Number(user.trial_asr_quota_sec || 0));
     const prevLlm = Math.max(0, Number(user.trial_llm_quota_count || 0));
-    const nextAsrQuotaSec = prevBalance > 0
-      ? (prevAsr === 0 || addAsrSec === 0 ? 0 : prevAsr + addAsrSec)
-      : addAsrSec;
-    const nextLlmQuotaCount = prevBalance > 0
-      ? (prevLlm === 0 || addLlm === 0 ? 0 : prevLlm + addLlm)
-      : addLlm;
+    const nextAsrQuotaSec = shouldResetDenominator
+      ? addAsrSec
+      : (prevAsr === 0 || addAsrSec === 0 ? 0 : prevAsr + addAsrSec);
+    const nextLlmQuotaCount = shouldResetDenominator
+      ? addLlm
+      : (prevLlm === 0 || addLlm === 0 ? 0 : prevLlm + addLlm);
 
     this.exec(
       `UPDATE vip_redeem_codes

@@ -73,7 +73,7 @@ if [ "$MODE" = "auto" ]; then
     if [ -z "$CHANGED_PATHS" ]; then
         detected_rank=1
         REASON="clean tree default baseline"
-    elif grep -Eq '^(Sources/TypeZero/(DictationCore|Audio|System)/|Sources/CSherpaOnnx/|Sources/TypeZero/Core/(AppState|AppUpdater|CloudAuthClient)\.swift$|Package\.swift$|cloud/(server|db)\.js$)' <<< "$CHANGED_PATHS"; then
+    elif grep -Eq '^(Sources/TypeZero/(DictationCore|Audio|System|Lexicon)/|Sources/CSherpaOnnx/|Sources/TypeZero/Core/(AppState(\+[^/]+)?|AppUpdater|CloudAuthClient)\.swift$|Package\.swift$|cloud/(server|db)\.js$)' <<< "$CHANGED_PATHS"; then
         detected_rank=2
         REASON="core audio/dictation/system/updater/cloud-gateway paths touched"
     elif grep -Eq '^(Sources/|Tests/|Resources/|scripts/|cloud/)' <<< "$CHANGED_PATHS"; then
@@ -115,7 +115,7 @@ fi
 # ---------------- T1: Fast Hermetic Swift Testing + Snapshot + Cloud ----------------
 if [ "$TIER" = "t1" ]; then
     echo "==> [T1-Swift] Running hermetic Swift Testing + Golden Corpus + Visual Snapshots..."
-    swift test --scratch-path "$SWIFT_TEST_SCRATCH" --filter "GoldenCorpusTests|storageEmojiAndSemVerBoundaries|LegacyCoreParityTests/runAllHistoricalInvariants|VisualSnapshotTests"
+    swift test --scratch-path "$SWIFT_TEST_SCRATCH" --filter "GoldenCorpusTests|storageEmojiAndSemVerBoundaries|LegacyCoreParityTests/runAllHistoricalInvariants|VisualSnapshotTests|PersonalizationEngineTests|LocalizationTests|AuditP0RegressionTests"
     if [ "$CLOUD_TOUCHED" -eq 1 ]; then
         echo "==> [T1-Cloud] Running Cloud Gateway REST + WS test suite..."
         (cd "$ROOT_DIR/cloud" && npm test)

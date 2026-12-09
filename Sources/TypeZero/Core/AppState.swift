@@ -244,7 +244,6 @@ public final class AppState: ObservableObject {
     public let lexiconStore: PersonalLexiconStore
     public let habitStore: HabitProfileStore
     public let liveContextHarvester = LiveContextHarvester()
-    public let petController = PetCompanionController.shared
     public let micDeviceManager = AudioInputDeviceManager()
     let asrEngine = StreamingASREngine()
     let polishEngine = PolishEngine()
@@ -411,11 +410,9 @@ public final class AppState: ObservableObject {
             AppLaunchGuard.ejectStaleInstallerDMGsInBackground()
             self.applyDockVisibilityPolicy()
             self.pillController.attach(appState: self)
-            self.petController.onOpenPetSettingsTab = { [weak self] in
-                self?.selectedTab = .pet
-                TypeZeroAppDelegate.openMainWindowAction?()
+            if UserDefaults.standard.bool(forKey: "TypeZero.Pet.Enabled") {
+                self.petController.bootstrapOnLaunchIfNeeded()
             }
-            self.petController.bootstrapOnLaunchIfNeeded()
             self.asrEngine.warmUp(localeIdentifier: self.llmConfig.speechLocale)
             self.polishEngine.prewarmConnection(baseURL: self.llmConfig.baseURL, apiKey: self.apiKeyInput)
             self.hotkeyMonitor.start()
@@ -452,7 +449,7 @@ public final class AppState: ObservableObject {
                 self?.asrEngine.shutdownHardwareImmediately()
                 self?.audioDucker.restoreIfNeeded(scheduleBluetoothRecheck: false, resumeMedia: false)
                 Task { @MainActor in
-                    self?.petController.shutdown()
+                    self?.petControllerIfLoaded?.shutdown()
                 }
             }
             self.installSignalRestoreGuards()
@@ -655,7 +652,7 @@ public final class AppState: ObservableObject {
             self.isSessionActive = false
             self.audioDucker.restoreIfNeeded()
             self.hotkeyMonitor.syncRecordingState(false)
-            self.petController.notifyDictationFinished()
+            self.petControllerIfLoaded?.notifyDictationFinished()
             self.phase = .error(message: errMsg)
             self.scheduleIdleReset(after: 2.5)
         }

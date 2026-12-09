@@ -142,13 +142,14 @@ struct DictionaryView: View {
     // MARK: Category Filter Pills & Batch Action
 
     private var filterToolbar: some View {
-        HStack(spacing: 7) {
+        let categoryCounts = Dictionary(grouping: lexiconStore.entries, by: \.category).mapValues(\.count)
+        return HStack(spacing: 7) {
             categoryPill(title: L10n.t("dict.filter.all"), count: lexiconStore.entries.count, active: selectedCategoryFilter == nil) {
                 selectedCategoryFilter = nil
             }
 
             ForEach(LexiconCategory.allCases) { cat in
-                let cnt = lexiconStore.entries.filter { $0.category == cat }.count
+                let cnt = categoryCounts[cat] ?? 0
                 if cnt > 0 || selectedCategoryFilter == cat {
                     categoryPill(title: shortCategoryName(cat), count: cnt, active: selectedCategoryFilter == cat) {
                         selectedCategoryFilter = (selectedCategoryFilter == cat) ? nil : cat
@@ -265,7 +266,8 @@ struct DictionaryView: View {
                 .font(TZFont.mono(10.5))
                 .foregroundStyle(TZTheme.inkMuted)
         } content: {
-            if filteredEntries.isEmpty {
+            let entries = filteredEntries
+            if entries.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "book.closed")
                         .font(.system(size: 20))
@@ -280,14 +282,15 @@ struct DictionaryView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 38)
             } else {
+                let lastIdx = entries.count - 1
                 LazyVStack(spacing: 0) {
-                    ForEach(Array(filteredEntries.enumerated()), id: \.element.id) { idx, item in
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { idx, item in
                         if editingID == item.id {
                             inlineEditorRow(item)
                         } else {
                             displayRow(item)
                         }
-                        if idx < filteredEntries.count - 1 {
+                        if idx < lastIdx {
                             TZHairline(leadingInset: 16)
                         }
                     }

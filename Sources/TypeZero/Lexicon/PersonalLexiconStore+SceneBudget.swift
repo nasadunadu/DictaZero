@@ -310,8 +310,9 @@ extension PersonalLexiconStore {
         for idx in entries.indices where ids.contains(entries[idx].id) {
             entries[idx].hitCount += 1
             entries[idx].lastHitAt = now
-            if entries[idx].domains.isEmpty && domain != .general && entries[idx].hitCount >= 3 {
-                // Keep manual global entries global; only tag auto-learned / mined entries if unspecified
+            if entries[idx].domains.isEmpty && domain != .general && entries[idx].hitCount == 3 {
+                // Keep manual global entries global; only tag auto-learned / mined entries once on first 3rd hit
+                // so entries later promoted back to global across 3+ domains never oscillate back to a single domain.
                 if entries[idx].source == .autoLearned || entries[idx].source == .historyMined {
                     entries[idx].domains = [domain]
                 }

@@ -658,7 +658,8 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     public static var isSpeechAuthorized: Bool {
         if senseVoiceModelPaths() != nil
             || KeychainHelper.hasAnyDoubaoCredential
-            || !KeychainHelper.loadEffectiveOpenAIASRAPIKey().isEmpty {
+            || !KeychainHelper.loadEffectiveOpenAIASRAPIKey().isEmpty
+            || !KeychainHelper.loadCloudJWT().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return true
         }
         return SFSpeechRecognizer.authorizationStatus() == .authorized
@@ -731,7 +732,8 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         AVCaptureDevice.requestAccess(for: .audio) { micGranted in
             if senseVoiceModelPaths() != nil
                 || KeychainHelper.hasAnyDoubaoCredential
-                || !KeychainHelper.loadEffectiveOpenAIASRAPIKey().isEmpty {
+                || !KeychainHelper.loadEffectiveOpenAIASRAPIKey().isEmpty
+                || !KeychainHelper.loadCloudJWT().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 DispatchQueue.main.async {
                     completion(micGranted, true)
                 }
@@ -2433,10 +2435,9 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     }
 
     public func cancel() {
-        liveTimer?.cancel()
-        liveTimer = nil
-        cloudWatchdogTimer?.cancel()
-        cloudWatchdogTimer = nil
+        sampleLock.lock()
+        activeSessionToken = 0
+        sampleLock.unlock()
         seedASRClient.stopAndReset()
         openAIRealtimeClient.stopAndReset()
         AudioLevelBus.shared.reset()

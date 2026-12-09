@@ -5,6 +5,12 @@ import AppKit
 final class TypeZeroAppDelegate: NSObject, NSApplicationDelegate {
     static var openMainWindowAction: (() -> Void)?
     private var activateWindowObserver: NSObjectProtocol?
+    private var statusBarController: TZMenuBarPopoverController?
+
+    func installStatusBarIfNeeded(appState: AppState) {
+        guard statusBarController == nil else { return }
+        statusBarController = TZMenuBarPopoverController(appState: appState)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         activateWindowObserver = DistributedNotificationCenter.default().addObserver(
@@ -19,6 +25,8 @@ final class TypeZeroAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        statusBarController?.teardown()
+        statusBarController = nil
         if let obs = activateWindowObserver {
             DistributedNotificationCenter.default().removeObserver(obs)
             activateWindowObserver = nil
@@ -43,22 +51,18 @@ public struct TypeZeroApp: App {
 
     public var body: some Scene {
         Window(L10n.t("brand.name"), id: "main") {
-            MainWindowHost(appState: appState)
+            MainWindowHost(appState: appState, appDelegate: appDelegate)
                 .navigationTitle(L10n.t("brand.name"))
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1120, height: 760)
         .defaultPosition(.center)
-
-        MenuBarExtra(L10n.t("brand.name"), systemImage: "infinity") {
-            TypeZeroMenuBarPopover(appState: appState)
-        }
-        .menuBarExtraStyle(.window)
     }
 }
 
 private struct MainWindowHost: View {
     @ObservedObject var appState: AppState
+    let appDelegate: TypeZeroAppDelegate
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -70,16 +74,291 @@ private struct MainWindowHost: View {
                         openWindow(id: "main")
                     }
                 }
+                appDelegate.installStatusBarIfNeeded(appState: appState)
             }
     }
 }
 
-// MARK: - Clean Frosted Glass Menu Bar Popover (No Test-Mic Button — Focused on Status, Open Main Window & Core Settings)
+// MARK: - Native NSStatusItem + Borderless Transparent NSPanel Controller
+// Completely bypasses macOS MenuBarExtra(.window) NSMenu chrome white bars & square-corner fallback.
 
-private struct TypeZeroMenuBarPopover: View {
+private final class MenuBarKeyablePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+@MainActor
+final class TZMenuBarPopoverController: NSObject {
+    private let appState: AppState
+    private let statusItem: NSStatusItem
+    private var panel: MenuBarKeyablePanel?
+    private var hostingView: NSHostingView<TypeZeroMenuBarPopover>?
+    nonisolated(unsafe) private var globalMouseMonitor: Any?
+    nonisolated(unsafe) private var localMouseMonitor: Any?
+    nonisolated(unsafe) private var localKeyMonitor: Any?
+    nonisolated(unsafe) private var spaceObserver: NSObjectProtocol?
+    private var isOpen = false
+
+    init(appState: AppState) {
+        self.appState = appState
+        self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        super.init()
+        configureStatusButton()
+    }
+
+    deinit {
+        if let mon = globalMouseMonitor { NSEvent.removeMonitor(mon) }
+        if let mon = localMouseMonitor { NSEvent.removeMonitor(mon) }
+        if let mon = localKeyMonitor { NSEvent.removeMonitor(mon) }
+        if let obs = spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(obs) }
+    }
+
+    private func configureStatusButton() {
+        guard let button = statusItem.button else { return }
+        let config = NSImage.SymbolConfiguration(pointSize: 13.5, weight: .medium)
+        if let symbol = NSImage(systemSymbolName: "infinity", accessibilityDescription: L10n.t("brand.name"))?
+            .withSymbolConfiguration(config) {
+            symbol.isTemplate = true
+            button.image = symbol
+            button.imagePosition = .imageOnly
+        } else {
+            button.title = "∞"
+        }
+        button.toolTip = L10n.t("brand.name")
+        button.target = self
+        button.action = #selector(handleStatusButtonClick(_:))
+        button.sendAction(on: [.leftMouseDown, .rightMouseDown])
+    }
+
+    @objc private func handleStatusButtonClick(_ sender: AnyObject?) {
+        if isOpen {
+            closePopover()
+        } else {
+            openPopover()
+        }
+    }
+
+    func openPopover() {
+        guard !isOpen else { return }
+        let panel = ensurePanel()
+        applyAppearance(to: panel)
+        updatePanelFrame(panel)
+
+        isOpen = true
+        statusItem.button?.highlight(true)
+
+        panel.alphaValue = 0
+        panel.orderFrontRegardless()
+        panel.makeKey()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.12
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().alphaValue = 1
+        }
+
+        installDismissMonitors()
+    }
+
+    func closePopover() {
+        guard isOpen else { return }
+        isOpen = false
+        removeDismissMonitors()
+        statusItem.button?.highlight(false)
+        panel?.orderOut(nil)
+    }
+
+    func teardown() {
+        closePopover()
+        panel?.close()
+        panel = nil
+        hostingView = nil
+        NSStatusBar.system.removeStatusItem(statusItem)
+    }
+
+    private func ensurePanel() -> MenuBarKeyablePanel {
+        if let existing = panel {
+            return existing
+        }
+        let created = MenuBarKeyablePanel(
+            contentRect: NSRect(x: 0, y: 0, width: TypeZeroMenuBarPopover.panelWidth, height: 460),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        created.isOpaque = false
+        created.backgroundColor = .clear
+        created.hasShadow = false
+        created.level = .statusBar
+        created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        created.hidesOnDeactivate = false
+        created.isMovable = false
+        created.isReleasedWhenClosed = false
+
+        let rootView = TypeZeroMenuBarPopover(
+            appState: appState,
+            onDismiss: { [weak self] in
+                self?.closePopover()
+            },
+            onOpenMainWindow: {
+                TypeZeroAppDelegate.openMainWindowAction?()
+            },
+            onContentSizeChange: { [weak self] in
+                guard let self, self.isOpen, let activePanel = self.panel else { return }
+                self.updatePanelFrame(activePanel)
+            }
+        )
+        let host = NSHostingView(rootView: rootView)
+        host.wantsLayer = true
+        host.layer?.backgroundColor = NSColor.clear.cgColor
+        created.contentView = host
+
+        self.hostingView = host
+        self.panel = created
+        return created
+    }
+
+    private func applyAppearance(to panel: NSPanel) {
+        switch appState.llmConfig.appearance {
+        case .system:
+            panel.appearance = nil
+        case .light:
+            panel.appearance = NSAppearance(named: .aqua)
+        case .dark:
+            panel.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+
+    private func updatePanelFrame(_ panel: NSPanel) {
+        guard let host = hostingView else { return }
+        host.layoutSubtreeIfNeeded()
+        let fitted = host.fittingSize
+        let panelSize = NSSize(
+            width: max(fitted.width, TypeZeroMenuBarPopover.panelWidth),
+            height: max(fitted.height, 260)
+        )
+
+        guard let button = statusItem.button, let buttonWindow = button.window else {
+            panel.setContentSize(panelSize)
+            return
+        }
+        let buttonRectInWindow = button.convert(button.bounds, to: nil)
+        let buttonScreenRect = buttonWindow.convertToScreen(buttonRectInWindow)
+
+        let screen = buttonWindow.screen
+            ?? NSScreen.screens.first(where: { $0.frame.intersects(buttonScreenRect) })
+            ?? NSScreen.main
+        let visibleFrame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+        let cardTopGap: CGFloat = 6
+        let desiredOriginX = round(buttonScreenRect.midX - panelSize.width / 2)
+        let minX = visibleFrame.minX + 8 - TypeZeroMenuBarPopover.shadowPadH
+        let maxX = visibleFrame.maxX - 8 + TypeZeroMenuBarPopover.shadowPadH - panelSize.width
+        let clampedX = min(max(desiredOriginX, minX), max(minX, maxX))
+
+        let desiredTopY = round(buttonScreenRect.minY - cardTopGap + TypeZeroMenuBarPopover.shadowPadTop)
+        let desiredOriginY = max(visibleFrame.minY + 4, desiredTopY - panelSize.height)
+
+        panel.setFrame(
+            NSRect(x: clampedX, y: desiredOriginY, width: panelSize.width, height: panelSize.height),
+            display: true
+        )
+    }
+
+    private func installDismissMonitors() {
+        removeDismissMonitors()
+
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.closePopover()
+            }
+        }
+
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, self.isOpen else { return event }
+            let targetWindow = event.window
+            if targetWindow === self.panel, let activePanel = self.panel {
+                let cardRect = NSRect(
+                    x: TypeZeroMenuBarPopover.shadowPadH,
+                    y: TypeZeroMenuBarPopover.shadowPadBottom,
+                    width: TypeZeroMenuBarPopover.cardWidth,
+                    height: max(0, activePanel.frame.height - TypeZeroMenuBarPopover.shadowPadTop - TypeZeroMenuBarPopover.shadowPadBottom)
+                )
+                if !cardRect.contains(event.locationInWindow) {
+                    self.closePopover()
+                    return nil
+                }
+                return event
+            }
+            if targetWindow === self.statusItem.button?.window {
+                return event
+            }
+            // Keep popover open while interacting with SwiftUI Menu dropdowns hosted at popup-menu level
+            if let win = targetWindow, win.level.rawValue >= NSWindow.Level.popUpMenu.rawValue {
+                return event
+            }
+            self.closePopover()
+            return event
+        }
+
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.isOpen else { return event }
+            if event.keyCode == 53 { // Escape
+                self.closePopover()
+                return nil
+            }
+            if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+               event.charactersIgnoringModifiers?.lowercased() == "q" {
+                NSApplication.shared.terminate(nil)
+                return nil
+            }
+            return event
+        }
+
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.closePopover()
+            }
+        }
+    }
+
+    private func removeDismissMonitors() {
+        if let mon = globalMouseMonitor {
+            NSEvent.removeMonitor(mon)
+            globalMouseMonitor = nil
+        }
+        if let mon = localMouseMonitor {
+            NSEvent.removeMonitor(mon)
+            localMouseMonitor = nil
+        }
+        if let mon = localKeyMonitor {
+            NSEvent.removeMonitor(mon)
+            localKeyMonitor = nil
+        }
+        if let obs = spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+            spaceObserver = nil
+        }
+    }
+}
+
+// MARK: - Studio Glass Menu Bar Popover Card (100% Custom Rounded NSPanel Surface)
+
+struct TypeZeroMenuBarPopover: View {
+    static let cardWidth: CGFloat = 312
+    static let cardCornerRadius: CGFloat = 16
+    static let shadowPadH: CGFloat = 20
+    static let shadowPadTop: CGFloat = 10
+    static let shadowPadBottom: CGFloat = 24
+    static var panelWidth: CGFloat { cardWidth + shadowPadH * 2 }
+
     @ObservedObject var appState: AppState
-    @Environment(\.openWindow) private var openWindow
-    @Environment(\.dismiss) private var dismiss
+    var onDismiss: () -> Void = {}
+    var onOpenMainWindow: () -> Void = {}
+    var onContentSizeChange: () -> Void = {}
     @Environment(\.colorScheme) private var scheme
     @State private var hoveredAction: String? = nil
 
@@ -96,6 +375,7 @@ private struct TypeZeroMenuBarPopover: View {
                         Text(L10n.t("brand.name"))
                             .font(TZFont.brand(15.5))
                             .foregroundStyle(TZTheme.inkPrimary)
+                            .lineLimit(1)
                         HStack(spacing: 4) {
                             Circle()
                                 .fill(ready ? TZTheme.emerald : TZTheme.amber)
@@ -103,7 +383,9 @@ private struct TypeZeroMenuBarPopover: View {
                             Text(ready ? L10n.t("status.ready") : L10n.t("status.needsPermission"))
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(ready ? TZTheme.emerald : TZTheme.amber)
+                                .lineLimit(1)
                         }
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 6.5)
                         .padding(.vertical, 2)
                         .background(ready ? TZTheme.emeraldSoft : TZTheme.amberSoft)
@@ -113,9 +395,13 @@ private struct TypeZeroMenuBarPopover: View {
                         Text(L10n.t("menubar.pressPrefix"))
                             .font(.system(size: 10.5))
                             .foregroundStyle(TZTheme.inkMuted)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                         Text(appState.activeTriggerCompactLabel)
                             .font(TZFont.mono(10, weight: .semibold))
                             .foregroundStyle(TZTheme.inkPrimary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
                             .background(TZTheme.cardBg)
@@ -128,6 +414,7 @@ private struct TypeZeroMenuBarPopover: View {
                             .font(.system(size: 10.5))
                             .foregroundStyle(TZTheme.inkMuted)
                             .lineLimit(1)
+                            .truncationMode(.tail)
                     }
                 }
                 Spacer(minLength: 0)
@@ -175,13 +462,6 @@ private struct TypeZeroMenuBarPopover: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
                     Spacer()
-                    Text("⌘,")
-                        .font(TZFont.mono(10.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.white.opacity(0.18))
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(.white.opacity(0.82))
@@ -263,7 +543,7 @@ private struct TypeZeroMenuBarPopover: View {
                     tint: TZTheme.cyan,
                     tintSoft: TZTheme.cyanSoft,
                     title: L10n.t("menubar.quick.settings"),
-                    subtitle: L10n.t("menubar.quick.settingsSubtitle")
+                    subtitle: "⌘,"
                 ) {
                     presentMainWindow(tab: .settings)
                 }
@@ -273,25 +553,22 @@ private struct TypeZeroMenuBarPopover: View {
             if appState.llmConfig.enableTranslationHotkey || appState.shouldShowMicDevicePicker {
                 VStack(spacing: 0) {
                     if appState.llmConfig.enableTranslationHotkey {
-                        HStack(spacing: 7) {
+                        HStack(spacing: 6) {
                             Image(systemName: "globe")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(TZTheme.cyan)
-                                .frame(width: 18)
+                                .frame(width: 16)
                             Text(L10n.t("menubar.translate"))
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(TZTheme.inkPrimary)
-                            Text("Beta")
-                                .font(.system(size: 8.5, weight: .bold))
-                                .foregroundStyle(TZTheme.cyan)
-                                .padding(.horizontal, 4.5)
-                                .padding(.vertical, 1)
-                                .background(TZTheme.cyan.opacity(0.14))
-                                .clipShape(Capsule())
-                            Text(appState.activeTranslateTriggerCompactLabel)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                            Text(compactTranslateHotkeyLabel)
                                 .font(TZFont.mono(9.5, weight: .semibold))
                                 .foregroundStyle(TZTheme.inkSecondary)
-                                .padding(.horizontal, 4.5)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 5)
                                 .padding(.vertical, 1.5)
                                 .background(TZTheme.recessedWell)
                                 .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
@@ -306,7 +583,7 @@ private struct TypeZeroMenuBarPopover: View {
                             .menuStyle(.borderlessButton)
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(TZTheme.inkPrimary)
-                            .padding(.horizontal, 7)
+                            .padding(.horizontal, 6.5)
                             .padding(.vertical, 3)
                             .background(TZTheme.cardElevated)
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -330,7 +607,7 @@ private struct TypeZeroMenuBarPopover: View {
                             .menuStyle(.borderlessButton)
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(TZTheme.inkPrimary)
-                            .padding(.horizontal, 7)
+                            .padding(.horizontal, 6.5)
                             .padding(.vertical, 3)
                             .background(TZTheme.cardElevated)
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -354,6 +631,8 @@ private struct TypeZeroMenuBarPopover: View {
                             Text(L10n.t("menubar.microphone"))
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(TZTheme.inkPrimary)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                             Circle()
                                 .fill(appState.resolvedMicRoute.isPreferredDisconnected ? TZTheme.amber : Color(red: 0.07, green: 0.80, blue: 0.44))
                                 .frame(width: 6.5, height: 6.5)
@@ -504,15 +783,51 @@ private struct TypeZeroMenuBarPopover: View {
             }
         }
         .padding(14)
-        .frame(width: 288)
-        .background(TZCanvasBackdrop())
+        .frame(width: Self.cardWidth)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(
+            TZCanvasBackdrop()
+                .clipShape(RoundedRectangle(cornerRadius: Self.cardCornerRadius, style: .continuous))
+        )
+        .clipShape(RoundedRectangle(cornerRadius: Self.cardCornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Self.cardCornerRadius, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: isDark
+                            ? [Color.white.opacity(0.20), Color.white.opacity(0.08)]
+                            : [Color.white.opacity(0.88), Color(red: 0.28, green: 0.27, blue: 0.48).opacity(0.16)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.85
+                )
+        )
+        .shadow(
+            color: Color.black.opacity(isDark ? 0.50 : 0.16),
+            radius: 14,
+            x: 0,
+            y: 7
+        )
+        .shadow(
+            color: Color.black.opacity(isDark ? 0.24 : 0.06),
+            radius: 2.5,
+            x: 0,
+            y: 1
+        )
+        .padding(.top, Self.shadowPadTop)
+        .padding(.bottom, Self.shadowPadBottom)
+        .padding(.horizontal, Self.shadowPadH)
+        .background(Color.clear)
         .preferredColorScheme(appState.llmConfig.appearance.colorScheme)
-        .onAppear {
-            let stateRef = appState
-            TypeZeroAppDelegate.openMainWindowAction = { [weak stateRef] in
-                guard stateRef != nil else { return }
-                presentMainWindow(tab: nil)
-            }
+        .onChange(of: appState.availableUpdate?.tag) { _, _ in
+            DispatchQueue.main.async { onContentSizeChange() }
+        }
+        .onChange(of: appState.llmConfig.enableTranslationHotkey) { _, _ in
+            DispatchQueue.main.async { onContentSizeChange() }
+        }
+        .onChange(of: appState.shouldShowMicDevicePicker) { _, _ in
+            DispatchQueue.main.async { onContentSizeChange() }
         }
     }
 
@@ -572,6 +887,22 @@ private struct TypeZeroMenuBarPopover: View {
         }
     }
 
+    private var compactTranslateHotkeyLabel: String {
+        switch appState.translateTriggerKey {
+        case .fnKey: return "Fn"
+        case .leftOption: return L10n.t("hotkey.compact.leftOption")
+        case .rightOption: return L10n.t("hotkey.compact.rightOption")
+        case .leftCommand: return L10n.t("hotkey.compact.leftCommand")
+        case .rightCommand: return L10n.t("hotkey.compact.rightCommand")
+        case .leftControl: return L10n.t("hotkey.compact.leftControl")
+        case .rightControl: return L10n.t("hotkey.compact.rightControl")
+        case .leftShift: return L10n.t("hotkey.compact.leftShift")
+        case .rightShift: return L10n.t("hotkey.compact.rightShift")
+        case .optionSpace: return "⌥Space"
+        case .custom: return appState.translateCustomHotkey.label
+        }
+    }
+
     private var activeEngineShortText: String {
         if appState.isOfficialCloudTrialActive { return L10n.t("menubar.engine.official") }
         switch appState.llmConfig.asrProvider {
@@ -613,9 +944,7 @@ private struct TypeZeroMenuBarPopover: View {
     private func presentMainWindow(tab: SidebarTab?, settingsTab: SettingsSectionTab? = nil) {
         if let tab { appState.selectedTab = tab }
         if let settingsTab { appState.selectedSettingsTab = settingsTab }
-        dismiss()
-        TZWindowPlacement.bringMainWindowToFront {
-            openWindow(id: "main")
-        }
+        onDismiss()
+        onOpenMainWindow()
     }
 }

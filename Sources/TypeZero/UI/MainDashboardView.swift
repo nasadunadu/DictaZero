@@ -5,17 +5,13 @@ import AppKit
 
 public struct MainDashboardView: View {
     @ObservedObject var appState: AppState
-    @ObservedObject var lexiconStore: PersonalLexiconStore
     @ObservedObject var habitStore: HabitProfileStore
-    @ObservedObject var petController: PetCompanionController
     @Environment(\.colorScheme) private var systemScheme
     @State private var isHoveringSidebarUpdate: Bool = false
 
     public init(appState: AppState) {
         self.appState = appState
-        self.lexiconStore = appState.lexiconStore
         self.habitStore = appState.habitStore
-        self.petController = appState.petController
     }
 
     public var body: some View {
@@ -68,12 +64,21 @@ public struct MainDashboardView: View {
             .padding(.top, 44)
             .padding(.bottom, 20)
 
-            // 4 Minimalist Navigation Tabs
-            ForEach(SidebarTab.allCases) { tab in
+            // Primary Core Navigation Tabs (Top Group)
+            let primaryTabs: [SidebarTab] = [.home, .history, .dictionary, .personalization, .style, .translation, .engines]
+            let utilityTabs: [SidebarTab] = [.pet, .language, .settings]
+
+            ForEach(primaryTabs) { tab in
                 sidebarNavButton(for: tab, isDark: isDark)
             }
 
             Spacer()
+
+            // Utility & System Navigation Tabs (Bottom Group)
+            ForEach(utilityTabs) { tab in
+                sidebarNavButton(for: tab, isDark: isDark)
+            }
+            .padding(.bottom, 2)
 
             // Sleek Single-Row Frosted Glass Status Capsule
             sidebarStatusCapsule
@@ -109,205 +114,170 @@ public struct MainDashboardView: View {
     private func sidebarNavButton(for tab: SidebarTab, isDark: Bool) -> some View {
         let isSelected = (appState.selectedTab == tab)
 
-        return Button {
+        return HStack(spacing: 8) {
+            Image(systemName: isSelected ? tab.activeIcon : tab.icon)
+                .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkSecondary)
+                .frame(width: 19)
+
+            Text(tab.title)
+                .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
+                .foregroundStyle(isSelected ? TZTheme.inkPrimary : TZTheme.inkSecondary)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            // Actionable-only indicators (no decorative counters or permanent Beta/BYOK tags)
+            if tab == .personalization,
+               appState.llmConfig.personalization.isEnabled,
+               !habitStore.pendingCandidates.isEmpty {
+                Text("+\(habitStore.pendingCandidates.count)")
+                    .font(TZFont.mono(9.5, weight: .bold))
+                    .foregroundStyle(TZTheme.accent)
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 2)
+                    .background(TZTheme.accentSoft)
+                    .clipShape(Capsule())
+            } else if tab == .engines {
+                if appState.isOfficialCloudTrialActive && appState.activeCloudTrial?.isNearLimit == true {
+                    Circle()
+                        .fill(TZTheme.crimson)
+                        .frame(width: 7, height: 7)
+                } else if !appState.hasAnyEngineReady {
+                    Circle()
+                        .fill(TZTheme.amber)
+                        .frame(width: 7, height: 7)
+                }
+            } else if tab == .language {
+                sidebarLanguageTriBadges(isSelected: isSelected)
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 9)
+        .padding(.vertical, 9.5)
+        .background(
+            ZStack {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(
+                            isDark
+                                ? LinearGradient(colors: [Color(red: 0.21, green: 0.22, blue: 0.35).opacity(0.88), Color(red: 0.13, green: 0.14, blue: 0.23).opacity(0.92)], startPoint: .top, endPoint: .bottom)
+                                : LinearGradient(colors: [Color.white.opacity(0.95), Color(red: 0.96, green: 0.965, blue: 1.0).opacity(0.86)], startPoint: .top, endPoint: .bottom)
+                        )
+                    // Soft purple light spill radiating rightward from the left indicator bar (Matches v2-01!)
+                    RadialGradient(
+                        colors: [TZTheme.accent.opacity(isDark ? 0.34 : 0.20), Color.clear],
+                        center: UnitPoint(x: 0.02, y: 0.5),
+                        startRadius: 2,
+                        endRadius: 68
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                }
+            }
+            .shadow(
+                color: isSelected
+                    ? (isDark ? Color.black.opacity(0.45) : Color(red: 0.38, green: 0.32, blue: 0.96).opacity(0.16))
+                    : .clear,
+                radius: 10,
+                x: 0,
+                y: 3.5
+            )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(
+                    isSelected
+                        ? LinearGradient(
+                            colors: isDark
+                                ? [Color.white.opacity(0.24), Color.white.opacity(0.06)]
+                                : [Color.white, Color(red: 0.42, green: 0.36, blue: 0.96).opacity(0.14), Color.white.opacity(0.82)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        : LinearGradient(colors: [.clear, .clear], startPoint: .top, endPoint: .bottom),
+                    lineWidth: 1.05
+                )
+        )
+        .overlay(alignment: .leading) {
+            if isSelected {
+                Capsule()
+                    .fill(TZTheme.accent)
+                    .frame(width: 3.2, height: 18)
+                    .shadow(color: TZTheme.accent.opacity(isDark ? 0.85 : 0.55), radius: 5)
+                    .padding(.leading, 4.5)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
             withAnimation(.easeOut(duration: 0.14)) {
                 appState.selectedTab = tab
             }
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: isSelected ? tab.activeIcon : tab.icon)
-                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkSecondary)
-                    .frame(width: 19)
-
-                Text(tab.title)
-                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? TZTheme.inkPrimary : TZTheme.inkSecondary)
-                    .lineLimit(1)
-
-                Spacer(minLength: 4)
-
-                if tab == .dictionary && !lexiconStore.entries.isEmpty {
-                    Text("\(lexiconStore.entries.count)")
-                        .font(TZFont.mono(10.5, weight: .medium))
-                        .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkMuted)
-                } else if tab == .personalization {
-                    if appState.llmConfig.personalization.isEnabled {
-                        if !habitStore.pendingCandidates.isEmpty {
-                            Text("+\(habitStore.pendingCandidates.count)")
-                                .font(TZFont.mono(9.5, weight: .bold))
-                                .foregroundStyle(TZTheme.accent)
-                                .padding(.horizontal, 5.5)
-                                .padding(.vertical, 2)
-                                .background(TZTheme.accentSoft)
-                                .clipShape(Capsule())
-                        } else if !appState.llmConfig.personalization.enabledDomainPacks.isEmpty {
-                            Text("\(appState.llmConfig.personalization.enabledDomainPacks.count)")
-                                .font(TZFont.mono(10.5, weight: .medium))
-                                .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkMuted)
-                        }
-                    }
-                } else if tab == .history && !appState.history.isEmpty {
-                    Text("\(appState.history.count)")
-                        .font(TZFont.mono(10.5, weight: .medium))
-                        .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkMuted)
-                } else if tab == .style && (!appState.llmConfig.normalizedCustomStylePrompt.isEmpty || (appState.llmConfig.personalization.isEnabled && appState.llmConfig.personalization.activeStyleOverrideCount > 0)) {
-                    Text(L10n.t("sidebar.badge.custom"))
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(isSelected ? TZTheme.accent : TZTheme.inkMuted)
-                        .padding(.horizontal, 5.5)
-                        .padding(.vertical, 2)
-                        .background(isSelected ? TZTheme.accentSoft : TZTheme.recessedWell.opacity(0.8))
-                        .clipShape(Capsule())
-                } else if tab == .translation {
-                    Text("Beta")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(TZTheme.cyan)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(TZTheme.cyan.opacity(isSelected ? 0.20 : 0.13))
-                        .clipShape(Capsule())
-                } else if tab == .engines {
-                    sidebarEnginesTabPill(isSelected: isSelected)
-                } else if tab == .pet && petController.isEnabled {
-                    Text(L10n.t("sidebar.badge.petActive"))
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(isSelected ? TZTheme.emerald : TZTheme.emerald)
-                        .padding(.horizontal, 5.5)
-                        .padding(.vertical, 2)
-                        .background(TZTheme.emeraldSoft)
-                        .clipShape(Capsule())
-                } else if tab == .language {
-                    sidebarLanguageTriBadges(isSelected: isSelected)
-                }
-            }
-            .padding(.leading, 12)
-            .padding(.trailing, 9)
-            .padding(.vertical, 9.5)
-            .background(
-                ZStack {
-                    if isSelected {
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .fill(.ultraThinMaterial)
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .fill(
-                                isDark
-                                    ? LinearGradient(colors: [Color(red: 0.21, green: 0.22, blue: 0.35).opacity(0.88), Color(red: 0.13, green: 0.14, blue: 0.23).opacity(0.92)], startPoint: .top, endPoint: .bottom)
-                                    : LinearGradient(colors: [Color.white.opacity(0.95), Color(red: 0.96, green: 0.965, blue: 1.0).opacity(0.86)], startPoint: .top, endPoint: .bottom)
-                            )
-                        // Soft purple light spill radiating rightward from the left indicator bar (Matches v2-01!)
-                        RadialGradient(
-                            colors: [TZTheme.accent.opacity(isDark ? 0.34 : 0.20), Color.clear],
-                            center: UnitPoint(x: 0.02, y: 0.5),
-                            startRadius: 2,
-                            endRadius: 68
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    }
-                }
-                .shadow(
-                    color: isSelected
-                        ? (isDark ? Color.black.opacity(0.45) : Color(red: 0.38, green: 0.32, blue: 0.96).opacity(0.16))
-                        : .clear,
-                    radius: 10,
-                    x: 0,
-                    y: 3.5
-                )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(
-                        isSelected
-                            ? LinearGradient(
-                                colors: isDark
-                                    ? [Color.white.opacity(0.24), Color.white.opacity(0.06)]
-                                    : [Color.white, Color(red: 0.42, green: 0.36, blue: 0.96).opacity(0.14), Color.white.opacity(0.82)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                            : LinearGradient(colors: [.clear, .clear], startPoint: .top, endPoint: .bottom),
-                        lineWidth: 1.05
-                    )
-            )
-            .overlay(alignment: .leading) {
-                if isSelected {
-                    Capsule()
-                        .fill(TZTheme.accent)
-                        .frame(width: 3.2, height: 18)
-                        .shadow(color: TZTheme.accent.opacity(isDark ? 0.85 : 0.55), radius: 5)
-                        .padding(.leading, 4.5)
-                }
-            }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
     }
 
     private var sidebarStatusCapsule: some View {
-        let ready = appState.accessibilityGranted && appState.micAuthorized
+        let ready = appState.accessibilityGranted && appState.micAuthorized && appState.hasAnyEngineReady
+        let isNearLimit = appState.isOfficialCloudTrialActive && (appState.activeCloudTrial?.isNearLimit == true)
+        let dotColor: Color = isNearLimit ? TZTheme.crimson : (ready ? TZTheme.emerald : TZTheme.amber)
         let isDark = (effectiveScheme == .dark)
 
         return VStack(spacing: 7) {
-            sidebarVersionUpdateRow(isDark: isDark)
+            if appState.availableUpdate != nil || appState.isInstallingUpdate {
+                sidebarVersionUpdateRow(isDark: isDark)
+            }
 
-            HStack(spacing: 6) {
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(ready ? TZTheme.emerald : TZTheme.amber)
-                        .frame(width: 7.5, height: 7.5)
-                        .shadow(color: (ready ? TZTheme.emerald : TZTheme.amber).opacity(0.80), radius: 4.5)
-                    Text(ready ? L10n.t("status.ready") : L10n.t("status.needsPermission"))
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(TZTheme.inkPrimary)
-                }
-
-                Spacer(minLength: 2)
-
-                TZKeycapView(label: compactSidebarKeyLabel, size: .small)
-
-                Button {
-                    if appState.cloudUser == nil && !appState.hasPersonalBYOKASRReady && !(appState.llmConfig.asrProvider == .localSenseVoice && appState.senseVoiceLoaded) {
-                        appState.showOnboardingSheet = true
-                    } else {
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            appState.selectedTab = .engines
-                        }
+            Button {
+                if appState.cloudUser == nil && !appState.hasPersonalBYOKASRReady && !(appState.llmConfig.asrProvider == .localSenseVoice && appState.senseVoiceLoaded) {
+                    appState.selectedTab = .engines
+                } else {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        appState.selectedTab = .engines
                     }
-                } label: {
-                    Text(sidebarEngineBadge.text)
-                        .font(TZFont.mono(10, weight: .semibold))
-                        .foregroundStyle(sidebarEngineBadge.fg)
-                        .padding(.horizontal, 6.5)
-                        .padding(.vertical, 3.5)
-                        .background(sidebarEngineBadge.bg)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+            } label: {
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 7.5, height: 7.5)
+                        .shadow(color: dotColor.opacity(0.75), radius: 4)
+
+                    TZKeycapView(label: compactSidebarKeyLabel, size: .small)
+
+                    Spacer(minLength: 2)
+
+                    Text(sidebarActiveEngineShortName)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(isNearLimit ? TZTheme.crimson : TZTheme.inkSecondary)
                         .lineLimit(1)
                 }
-                .buttonStyle(.plain)
-                .help(sidebarEngineBadge.tooltip)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8.5)
+                .background(
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.ultraThinMaterial)
+                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(isDark ? Color.white.opacity(0.06) : Color.white.opacity(0.76))
+                    }
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: isDark
+                                    ? [Color.white.opacity(0.20), Color.white.opacity(0.06)]
+                                    : [Color.white, Color.white.opacity(0.45), Color.white.opacity(0.88)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1.05
+                        )
+                )
+                .shadow(color: Color(red: 0.26, green: 0.24, blue: 0.54).opacity(isDark ? 0.34 : 0.10), radius: 9, x: 0, y: 3.5)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8.5)
-            .background(
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.ultraThinMaterial)
-                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(isDark ? Color.white.opacity(0.06) : Color.white.opacity(0.76))
-                }
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: isDark
-                                ? [Color.white.opacity(0.20), Color.white.opacity(0.06)]
-                                : [Color.white, Color.white.opacity(0.45), Color.white.opacity(0.88)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1.05
-                    )
-            )
-            .shadow(color: Color(red: 0.26, green: 0.24, blue: 0.54).opacity(isDark ? 0.34 : 0.10), radius: 9, x: 0, y: 3.5)
+            .buttonStyle(.plain)
+            .help(sidebarEngineBadge.tooltip)
 
             if !appState.accessibilityGranted {
                 Button {
@@ -319,6 +289,32 @@ public struct MainDashboardView: View {
                 .buttonStyle(TZAccentButtonStyle(compact: true, capsule: false))
             }
         }
+    }
+
+    private var sidebarActiveEngineShortName: String {
+        if appState.isOfficialCloudTrialActive {
+            if let trial = appState.activeCloudTrial, trial.isNearLimit {
+                return "已用 \(trial.usedPercent)%"
+            }
+            return L10n.t("sidebar.badge.superVIP")
+        }
+        if appState.llmConfig.asrProvider == .localSenseVoice && appState.senseVoiceLoaded {
+            return L10n.t("sidebar.badge.offline")
+        }
+        if appState.hasPersonalBYOKASRReady {
+            let asr: String = {
+                switch appState.llmConfig.asrProvider {
+                case .volcSeedASR: return "豆包"
+                case .openAIWhisper: return appState.isGroqASRSelected ? "Groq" : "OpenAI"
+                case .localSenseVoice: return L10n.t("sidebar.badge.offline")
+                }
+            }()
+            if appState.llmConfig.formattingStyle == .verbatimLocal {
+                return asr
+            }
+            return "\(asr) · \(appState.llmConfig.selectedProvider.shortName)"
+        }
+        return L10n.t("sidebar.enginePill.setup")
     }
 
     @ViewBuilder
@@ -420,9 +416,9 @@ public struct MainDashboardView: View {
                 case .history:
                     HistoryView(appState: appState)
                 case .dictionary:
-                    DictionaryView(appState: appState, lexiconStore: lexiconStore)
+                    DictionaryView(appState: appState, lexiconStore: appState.lexiconStore)
                 case .personalization:
-                    PersonalizationView(appState: appState, habitStore: habitStore, lexiconStore: lexiconStore)
+                    PersonalizationView(appState: appState, habitStore: habitStore, lexiconStore: appState.lexiconStore)
                 case .style:
                     StyleView(appState: appState)
                 case .translation:
@@ -430,7 +426,7 @@ public struct MainDashboardView: View {
                 case .engines:
                     EnginesView(appState: appState)
                 case .pet:
-                    PetCompanionView(appState: appState, pet: petController)
+                    PetCompanionView(appState: appState, pet: appState.petController)
                 case .language:
                     LanguageView(appState: appState)
                 case .settings:
@@ -511,65 +507,53 @@ public struct MainDashboardView: View {
 
     private func sidebarLanguageTriBadges(isSelected: Bool) -> some View {
         let activeLang = appState.resolvedAppLanguage
-        let badges: [(lang: ResolvedAppLanguage, glyph: String)] = [
-            (.en, "E"),
-            (.zhHans, "中"),
-            (.ja, "あ")
+        let badges: [(lang: ResolvedAppLanguage, option: AppLanguageOption, glyph: String, tip: String)] = [
+            (.en, .en, "E", "English"),
+            (.zhHans, .zhHans, "中", "简体中文"),
+            (.ja, .ja, "あ", "日本語")
         ]
 
         return HStack(spacing: 2) {
             ForEach(badges, id: \.lang.id) { item in
                 let active = (activeLang == item.lang)
-                Text(item.glyph)
-                    .font(.system(size: 8.8, weight: active ? .bold : .medium, design: .rounded))
-                    .foregroundStyle(active ? Color.white : TZTheme.inkMuted.opacity(0.85))
-                    .frame(width: 15.5, height: 14.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(active ? TZTheme.accent : Color.clear)
-                    )
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        appState.setAppLanguage(item.option)
+                    }
+                } label: {
+                    Text(item.glyph)
+                        .font(.system(size: 9.2, weight: active ? .bold : .medium, design: .rounded))
+                        .foregroundStyle(active ? Color.white : TZTheme.inkMuted.opacity(0.90))
+                        .frame(width: 16.5, height: 15.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                .fill(active ? TZTheme.accent : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(item.tip)
             }
         }
         .padding(2)
         .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
                 .fill(isSelected ? TZTheme.accentSoft.opacity(0.75) : TZTheme.recessedWell.opacity(0.85))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(isSelected ? TZTheme.accent.opacity(0.26) : TZTheme.cardBorder.opacity(0.7), lineWidth: 0.7)
+            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                .strokeBorder(isSelected ? TZTheme.accent.opacity(0.28) : TZTheme.cardBorder.opacity(0.75), lineWidth: 0.75)
         )
         .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private func sidebarEnginesTabPill(isSelected: Bool) -> some View {
-        let info: (text: String, fg: Color, bg: Color) = {
-            if appState.isOfficialCloudTrialActive {
-                return (L10n.t("sidebar.enginePill.cloud"), TZTheme.accent, TZTheme.accentSoft)
-            }
-            if appState.llmConfig.asrProvider == .localSenseVoice && appState.senseVoiceLoaded {
-                return (L10n.t("sidebar.enginePill.offline"), TZTheme.emerald, TZTheme.emeraldSoft)
-            }
-            if appState.hasPersonalBYOKASRReady {
-                return (L10n.t("sidebar.enginePill.byok"), isSelected ? TZTheme.accent : TZTheme.inkSecondary, isSelected ? TZTheme.accentSoft : TZTheme.recessedWell.opacity(0.8))
-            }
-            return (L10n.t("sidebar.enginePill.setup"), TZTheme.amber, TZTheme.amberSoft)
-        }()
-
-        return Text(info.text)
-            .font(.system(size: 9.5, weight: .semibold))
-            .foregroundStyle(info.fg)
-            .padding(.horizontal, 5.5)
-            .padding(.vertical, 2)
-            .background(info.bg)
-            .clipShape(Capsule())
-            .fixedSize(horizontal: true, vertical: false)
     }
 
     private var sidebarEngineBadge: (text: String, fg: Color, bg: Color, tooltip: String) {
         if appState.isOfficialCloudTrialActive, let trial = appState.activeCloudTrial {
             let daysNote = trial.daysRemaining.map { L10n.f("sidebar.vip.daysLeft", $0) } ?? L10n.t("sidebar.vip.active")
             let tip = L10n.f("sidebar.vip.tooltip", daysNote)
+            if trial.isNearLimit {
+                return ("已用 \(trial.usedPercent)%", TZTheme.crimson, TZTheme.crimson.opacity(0.14), tip)
+            }
             if trial.isLow {
                 return ("VIP \(trial.remainingPercent)%", TZTheme.amber, TZTheme.amber.opacity(0.14), tip)
             }

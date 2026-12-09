@@ -10,6 +10,7 @@ struct StyleView: View {
     @State private var isEditingCustomStyle: Bool
     @State private var draftStylePrompt: String
     @State private var selectedStyleScope: SceneDomain? = nil
+    @State private var pendingScopeDrafts: [String: String] = [:]
     @State private var showBuiltInRules: Bool = false
     @State private var copiedPreview: Bool = false
     @State private var isTestBoxFocused: Bool = false
@@ -52,11 +53,19 @@ struct StyleView: View {
         ]
     }
 
+    private var selectedScopeKey: String {
+        selectedStyleScope?.rawValue ?? "__global__"
+    }
+
     private var savedPromptForSelectedScope: String {
         if let dom = selectedStyleScope {
             return appState.llmConfig.personalization.styleOverride(for: dom)
         }
         return appState.llmConfig.customStylePrompt
+    }
+
+    private var hasSavedPromptForSelectedScope: Bool {
+        !savedPromptForSelectedScope.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var activeStyleText: String {
@@ -243,7 +252,14 @@ struct StyleView: View {
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(TZTheme.inkPrimary)
 
-                    Text(L10n.f("style.custom.activeChars", activeStyleText.count))
+                    let activeBadgeText: String = {
+                        if !activeStyleText.isEmpty {
+                            return L10n.f("style.custom.activeChars", activeStyleText.count)
+                        }
+                        let sceneCount = appState.llmConfig.personalization.activeStyleOverrideCount
+                        return L10n.f("style.custom.sceneCountBadge", sceneCount)
+                    }()
+                    Text(activeBadgeText)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(TZTheme.accent)
                         .padding(.horizontal, 8)
@@ -387,6 +403,28 @@ struct StyleView: View {
                     Spacer(minLength: 0)
                 }
 
+                if let scopeDomain = selectedStyleScope, !appState.llmConfig.personalization.isEnabled {
+                    HStack(spacing: 8) {
+                        Image(systemName: "info.circle.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(TZTheme.amber)
+                        Text(L10n.f("style.custom.personalizationOffBanner", scopeDomain.shortLabel))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(TZTheme.inkSecondary)
+                        Spacer()
+                        Button(L10n.t("style.custom.enableNow")) {
+                            var updated = appState.llmConfig
+                            updated.personalization.isEnabled = true
+                            appState.llmConfig = updated
+                        }
+                        .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(TZTheme.amberSoft.opacity(0.65))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+
                 TZMultilineTextEditor(
                     text: $draftStylePrompt,
                     placeholder: L10n.t("style.custom.placeholder"),
@@ -416,7 +454,7 @@ struct StyleView: View {
                         Text(L10n.t("style.custom.unsaved"))
                             .font(.system(size: 11.5))
                             .foregroundStyle(TZTheme.amber)
-                    } else if hasCustomStyle {
+                    } else if hasSavedPromptForSelectedScope {
                         Text(L10n.t("engines.apply.active"))
                             .font(.system(size: 11.5))
                             .foregroundStyle(TZTheme.inkMuted)
@@ -425,6 +463,7 @@ struct StyleView: View {
                     Spacer()
 
                     Button(L10n.t("common.cancel")) {
+                        pendingScopeDrafts.removeValue(forKey: selectedScopeKey)
                         draftStylePrompt = savedPromptForSelectedScope
                         if !hasCustomStyle {
                             withAnimation(.easeOut(duration: 0.16)) {
@@ -439,6 +478,7 @@ struct StyleView: View {
                         let normalizedEmpty = draftStylePrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         let valueToSave = normalizedEmpty ? "" : draftStylePrompt
                         draftStylePrompt = valueToSave
+                        pendingScopeDrafts.removeValue(forKey: selectedScopeKey)
                         if let dom = selectedStyleScope {
                             var updated = appState.llmConfig
                             updated.personalization.setStyleOverride(valueToSave, for: dom)
@@ -466,11 +506,22 @@ struct StyleView: View {
         }
     }
 
+    private func stashCurrentDraftBeforeScopeSwitch() {
+        if hasUnsavedDraftChanges {
+            pendingScopeDrafts[selectedScopeKey] = draftStylePrompt
+        } else {
+            pendingScopeDrafts.removeValue(forKey: selectedScopeKey)
+        }
+    }
+
     private func styleScopePill(title: String, scope: SceneDomain?, hasOverride: Bool) -> some View {
         let active = (selectedStyleScope == scope)
         return Button {
+            guard selectedStyleScope != scope else { return }
+            stashCurrentDraftBeforeScopeSwitch()
             selectedStyleScope = scope
-            draftStylePrompt = savedPromptForSelectedScope
+            let nextKey = scope?.rawValue ?? "__global__"
+            draftStylePrompt = pendingScopeDrafts[nextKey] ?? savedPromptForSelectedScope
         } label: {
             HStack(spacing: 4) {
                 Text(title)

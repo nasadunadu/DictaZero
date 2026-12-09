@@ -67,7 +67,7 @@ enum SnapshotVerifier {
         #expect(similarity >= minSimilarity, "Visual regression in '\(name)': similarity \(String(format: "%.4f", similarity)) < \(minSimilarity)")
     }
 
-    private static func rasterizeRGBA(_ img: CGImage, targetWidth: Int? = nil, targetHeight: Int? = nil) throws -> [UInt8] {
+    static func rasterizeRGBA(_ img: CGImage, targetWidth: Int? = nil, targetHeight: Int? = nil) throws -> [UInt8] {
         let w = targetWidth ?? img.width
         let h = targetHeight ?? img.height
         var buf = [UInt8](repeating: 0, count: w * h * 4)
@@ -114,14 +114,23 @@ struct VisualSnapshotTests {
     }
 
     @MainActor
-    private static func renderSwiftUICG(_ view: some View, width: CGFloat, height: CGFloat, isDark: Bool) -> CGImage? {
+    private static func renderSwiftUICG(_ view: some View, width: CGFloat, height: CGFloat, isDark: Bool, transparentBackground: Bool = false) -> CGImage? {
         _ = NSApplication.shared
         let appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
         let hosting = NSHostingView(rootView: view.frame(width: width, height: height).environment(\.colorScheme, isDark ? .dark : .light))
         hosting.frame = NSRect(x: 0, y: 0, width: width, height: height)
         hosting.appearance = appearance
+        if transparentBackground {
+            hosting.wantsLayer = true
+            hosting.layer?.backgroundColor = NSColor.clear.cgColor
+        }
         let win = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: width, height: height), styleMask: [.borderless], backing: .buffered, defer: false)
         win.appearance = appearance
+        if transparentBackground {
+            win.isOpaque = false
+            win.backgroundColor = .clear
+            win.hasShadow = false
+        }
         win.contentView = hosting
         defer { win.orderOut(nil) }
 
@@ -155,24 +164,27 @@ struct VisualSnapshotTests {
         return ctx.makeImage() ?? rawCG
     }
 
-    @Test("KuroCat Calico & FishRig Puffer offscreen visual baselines")
+    @Test("Built-in 4 cats offscreen visual render integrity")
     func desktopPetSnapshots() throws {
-        let calico = try CatCoatCompiler.compileSkinSpec(from: CatPhotoDNA(
-            name: "小花", breedBadge: "三花小猫", patternFamily: .calico, faceBlaze: .invertedV,
-            blazeWidth: 0.58, chestBib: .fullBib, primaryFurHex: "#F6F2E9", secondaryFurHex: "#DC8E43", tertiaryFurHex: "#232227"
-        ))
-        let catCG = try #require(Self.renderPetCG { ctx in
-            CatRenderer.draw(in: ctx, physics: CatPhysics(), showPermissionPill: false, isPreview: true, customSkinOverride: calico)
-        })
-        try SnapshotVerifier.verify(catCG, named: "kurocat_calico_preview")
-
-        let fish = try FishCoatCompiler.compileSkinSpec(from: FishPhotoDNA.crossRiverPufferPreset)
-        let fishCG = try #require(Self.renderPetCG(width: 380, height: 340) { ctx in
-            let p = CatPhysics(); p.forceFishSimulation = true
-            p.fishSwim.setTurnAngleSnapshot(bodyYawDeg: 18, tailYawDeg: 60, center: CGPoint(x: 186, y: 155))
-            CatRenderer.draw(in: ctx, physics: p, showPermissionPill: false, isPreview: true, customSkinOverride: fish)
-        })
-        try SnapshotVerifier.verify(fishCG, named: "fishrig_puffer_3q_turn")
+        // Verify all 4 streamlined built-in cats render rich non-empty offscreen artwork deterministically.
+        for coat in CatCoatTheme.allCases {
+            let skin = SkinSpec.builtIn(coat)
+            let catCG = try #require(Self.renderPetCG { ctx in
+                CatRenderer.draw(in: ctx, physics: CatPhysics(), showPermissionPill: false, isPreview: true, customSkinOverride: skin)
+            })
+            #expect(catCG.width == 420)
+            #expect(catCG.height == 360)
+            let rgba = try SnapshotVerifier.rasterizeRGBA(catCG)
+            var painted = 0
+            for idx in stride(from: 0, to: rgba.count, by: 4) {
+                let dr = abs(Int(rgba[idx]) - 242)
+                let dg = abs(Int(rgba[idx + 1]) - 245)
+                let db = abs(Int(rgba[idx + 2]) - 250)
+                if max(dr, max(dg, db)) > 12 { painted += 1 }
+            }
+            let ratio = Double(painted) / Double(catCG.width * catCG.height)
+            #expect(ratio > 0.08, "Built-in cat '\(coat.rawValue)' rendered mostly blank (\(ratio))")
+        }
     }
 
     @Test("MainDashboard 1120x760 Light & Dark visual baselines")
@@ -212,6 +224,53 @@ struct VisualSnapshotTests {
         } else {
             try SnapshotVerifier.verify(enginesCG, named: "dashboard_engines_1120x760_light", minSimilarity: 0.96)
             try SnapshotVerifier.verify(styleCG, named: "dashboard_style_1120x760_dark", minSimilarity: 0.96)
+        }
+    }
+
+    @Test("MenuBar Popover Light & Dark transparent borderless NSPanel visual baselines")
+    @MainActor
+    func menuBarPopoverSnapshots() throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("tz_mb_snap_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.trashItem(at: tmpDir, resultingItemURL: nil) }
+        let state = AppState(forQAPreview: true, isolatedStorageDirectory: tmpDir)
+        state.availableUpdate = nil
+        state.triggerKey = .rightOption
+        state.translateTriggerKey = .rightCommand
+        state.llmConfig.enableTranslationHotkey = true
+
+        let isCI = ProcessInfo.processInfo.environment["CI"] == "true"
+
+        state.llmConfig.appearance = .light
+        let lightHost = NSHostingView(rootView: TypeZeroMenuBarPopover(appState: state).environment(\.colorScheme, .light))
+        lightHost.layoutSubtreeIfNeeded()
+        let lightSize = lightHost.fittingSize
+        #expect(lightSize.width == TypeZeroMenuBarPopover.panelWidth)
+        let lightCG = try #require(Self.renderSwiftUICG(
+            TypeZeroMenuBarPopover(appState: state),
+            width: lightSize.width,
+            height: lightSize.height,
+            isDark: false,
+            transparentBackground: true
+        ))
+
+        state.llmConfig.appearance = .dark
+        let darkHost = NSHostingView(rootView: TypeZeroMenuBarPopover(appState: state).environment(\.colorScheme, .dark))
+        darkHost.layoutSubtreeIfNeeded()
+        let darkSize = darkHost.fittingSize
+        let darkCG = try #require(Self.renderSwiftUICG(
+            TypeZeroMenuBarPopover(appState: state),
+            width: darkSize.width,
+            height: darkSize.height,
+            isDark: true,
+            transparentBackground: true
+        ))
+
+        if isCI {
+            #expect(lightCG.width == Int(TypeZeroMenuBarPopover.panelWidth))
+            #expect(darkCG.width == Int(TypeZeroMenuBarPopover.panelWidth))
+        } else {
+            try SnapshotVerifier.verify(lightCG, named: "menubar_popover_light", minSimilarity: 0.96)
+            try SnapshotVerifier.verify(darkCG, named: "menubar_popover_dark", minSimilarity: 0.96)
         }
     }
 }

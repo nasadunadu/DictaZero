@@ -39,9 +39,9 @@ struct HomeView: View {
 
             metricsStrip
 
-            activityRhythmCard
+            recentDictationsCard
 
-            quickAccessFooter
+            activityRhythmCard
         }
         .animation(.spring(response: 0.32, dampingFraction: 0.84), value: showSandbox)
         .animation(.spring(response: 0.28, dampingFraction: 0.84), value: isRecordingNow)
@@ -111,7 +111,7 @@ struct HomeView: View {
         )
     }
 
-    // MARK: Top Header Bar
+    // MARK: Top Header Bar (Single Unified Try-Speak CTA)
 
     private var headerBar: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -122,24 +122,12 @@ struct HomeView: View {
             Spacer()
 
             Button {
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
-                    showSandbox.toggle()
-                }
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: showSandbox ? "text.cursor" : "rectangle.and.pencil.and.ellipsis")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(showSandbox ? TZTheme.accent : TZTheme.inkMuted)
-                    Text(L10n.t("home.sandbox.toggle"))
-                }
-            }
-            .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
-
-            Button {
                 if isRecordingNow {
                     Task { await appState.finishDictationSession() }
                 } else {
-                    showSandbox = true
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+                        showSandbox = true
+                    }
                     appState.beginDictationSession()
                 }
             } label: {
@@ -229,10 +217,13 @@ struct HomeView: View {
                         .fixedSize(horizontal: false, vertical: true)
 
                     HStack(spacing: 6) {
+                        let heroReady = appState.hasAnyEngineReady && appState.accessibilityGranted && appState.micAuthorized
+                        let heroNearLimit = appState.isOfficialCloudTrialActive && (appState.activeCloudTrial?.isNearLimit == true)
+                        let heroDotColor: Color = heroNearLimit ? TZTheme.crimson : (heroReady ? TZTheme.emerald : TZTheme.amber)
                         Circle()
-                            .fill(TZTheme.emerald)
+                            .fill(heroDotColor)
                             .frame(width: 6.5, height: 6.5)
-                            .shadow(color: TZTheme.emerald.opacity(0.75), radius: 3.5)
+                            .shadow(color: heroDotColor.opacity(0.75), radius: 3.5)
                         Text(activeEngineSummaryLine)
                             .font(TZFont.mono(11, weight: .medium))
                             .foregroundStyle(TZTheme.inkSecondary)
@@ -240,7 +231,17 @@ struct HomeView: View {
                     }
                 }
 
-                Spacer(minLength: 175)
+                Spacer(minLength: 16)
+
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        appState.selectedTab = .engines
+                    }
+                } label: {
+                    Text(L10n.t("home.action.switchEngine"))
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
             }
             .padding(.horizontal, 22)
             .padding(.vertical, 18)
@@ -275,7 +276,42 @@ struct HomeView: View {
 
     @ViewBuilder
     private var engineLifecycleBanner: some View {
-        if !appState.hasAnyEngineReady && !appState.isCloudTrialEnded {
+        if appState.isOfficialCloudTrialActive,
+           let trial = appState.activeCloudTrial,
+           trial.isNearLimit {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(TZTheme.crimson)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.f("home.banner.nearLimitTitle", trial.usedPercent))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(TZTheme.crimson)
+                    Text(L10n.t("home.banner.nearLimitSubtitle"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(TZTheme.inkSecondary)
+                }
+                Spacer()
+                Button {
+                    appState.enginePanelTargetMode = .official
+                    appState.selectedTab = .engines
+                } label: {
+                    Text(L10n.t("home.banner.applyNewCode"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5.5)
+                        .background(TZTheme.crimson)
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(TZTheme.crimson.opacity(0.08))
+            .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(TZTheme.crimson.opacity(0.32), lineWidth: 1))
+        } else if !appState.hasAnyEngineReady && !appState.isCloudTrialEnded {
             HStack(spacing: 12) {
                 Image(systemName: "sparkles")
                     .font(.system(size: 14, weight: .semibold))
@@ -468,7 +504,7 @@ struct HomeView: View {
                 value: savedVal,
                 unit: savedUnit,
                 label: L10n.t("home.metric.timeSaved"),
-                sparkValues: series.map { $0 * 0.65 }
+                sparkValues: nil
             )
             metricCard(
                 icon: "bolt.fill",
@@ -477,7 +513,7 @@ struct HomeView: View {
                 value: appState.averageCharactersPerMinute > 0 ? "\(appState.averageCharactersPerMinute)" : "—",
                 unit: L10n.t("unit.charsPerMin"),
                 label: L10n.t("home.metric.avgSpeed"),
-                sparkValues: Array(series.reversed())
+                sparkValues: nil
             )
         }
     }
@@ -489,7 +525,7 @@ struct HomeView: View {
         value: String,
         unit: String,
         label: String,
-        sparkValues: [Double]
+        sparkValues: [Double]?
     ) -> some View {
         HStack(alignment: .center, spacing: 12) {
             ZStack {
@@ -526,8 +562,10 @@ struct HomeView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .bottomTrailing) {
-            TZSparklineView(values: sparkValues, tint: tint)
-                .allowsHitTesting(false)
+            if let sparkValues {
+                TZSparklineView(values: sparkValues, tint: tint)
+                    .allowsHitTesting(false)
+            }
         }
         .tzElevatedCard(cornerRadius: 15, padding: 15)
     }
@@ -564,77 +602,87 @@ struct HomeView: View {
         .tzElevatedCard(cornerRadius: 16, padding: 18)
     }
 
-    // MARK: Lightweight Quick-Jump Strip (Crisp Short Labels — ZERO Ellipsis!)
+    // MARK: Recent Dictations Card (Replaces Redundant Sidebar Shortcut Tiles!)
 
-    private var quickAccessFooter: some View {
-        HStack(spacing: 12) {
-            quickJumpTile(
-                icon: "clock.fill",
-                tint: TZTheme.accent,
-                title: L10n.t("menubar.quick.history"),
-                subtitle: L10n.f("home.quick.historySub", appState.history.count)
-            ) {
-                withAnimation(.easeOut(duration: 0.14)) { appState.selectedTab = .history }
-            }
+    private var recentDictationsCard: some View {
+        let recent = Array(appState.history.prefix(3))
 
-            quickJumpTile(
-                icon: "book.closed.fill",
-                tint: TZTheme.emerald,
-                title: L10n.t("menubar.quick.dictionary"),
-                subtitle: L10n.f("home.quick.dictionarySub", appState.lexiconStore.entries.count)
-            ) {
-                withAnimation(.easeOut(duration: 0.14)) { appState.selectedTab = .dictionary }
-            }
+        return VStack(alignment: .leading, spacing: 11) {
+            HStack(alignment: .center) {
+                Text(L10n.t("home.recent.title"))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(TZTheme.inkPrimary)
 
-            quickJumpTile(
-                icon: "waveform",
-                tint: TZTheme.cyan,
-                title: L10n.t("sidebar.engines"),
-                subtitle: appState.isOfficialCloudTrialActive ? L10n.t("home.quick.enginesOfficial") : L10n.t("home.quick.enginesCustom")
-            ) {
-                withAnimation(.easeOut(duration: 0.14)) { appState.selectedTab = .engines }
-            }
-        }
-    }
+                Spacer()
 
-    private func quickJumpTile(
-        icon: String,
-        tint: Color,
-        title: String,
-        subtitle: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 11) {
-                Image(systemName: icon)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .frame(width: 32, height: 32)
-                    .background(tint.opacity(0.13))
-                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(TZTheme.inkPrimary)
-                        .lineLimit(1)
-                    Text(subtitle)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(TZTheme.inkMuted)
-                        .lineLimit(1)
+                if !appState.history.isEmpty {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            appState.selectedTab = .history
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(L10n.t("home.recent.viewAll"))
+                            Image(systemName: "arrow.right")
+                                .font(.system(size: 9.5, weight: .semibold))
+                        }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(TZTheme.accent)
+                    }
+                    .buttonStyle(.plain)
                 }
-
-                Spacer(minLength: 4)
-
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(TZTheme.inkMuted)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .tzElevatedCard(cornerRadius: 14, padding: 13)
-            .contentShape(Rectangle())
+
+            if recent.isEmpty {
+                Text(L10n.t("home.recent.empty"))
+                    .font(.system(size: 12))
+                    .foregroundStyle(TZTheme.inkMuted)
+                    .padding(.vertical, 8)
+            } else {
+                VStack(spacing: 7) {
+                    ForEach(recent) { item in
+                        let displayText = item.polishedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? item.rawTranscript
+                            : item.polishedText
+                        HStack(alignment: .center, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(item.timestamp, style: .relative)
+                                    if !item.targetAppName.isEmpty {
+                                        Text("·")
+                                        Text(item.targetAppName)
+                                    }
+                                }
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(TZTheme.inkMuted)
+
+                                Text(displayText)
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(TZTheme.inkPrimary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Button(L10n.t("common.copy")) {
+                                ContextInjector.saveToSafetyClipboard(displayText)
+                                appState.statusBanner = L10n.t("common.copied")
+                            }
+                            .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(TZTheme.recessedWell.opacity(0.65))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(TZTheme.hairline, lineWidth: 0.8)
+                        )
+                    }
+                }
+            }
         }
-        .buttonStyle(.plain)
+        .tzElevatedCard(cornerRadius: 16, padding: 16)
     }
 
     // MARK: Helpers
@@ -654,10 +702,8 @@ struct HomeView: View {
     private var activeEngineSummaryLine: String {
         if appState.isOfficialCloudTrialActive {
             let modeText = appState.llmConfig.formattingStyle == .verbatimLocal ? L10n.t("home.engine.verbatim") : L10n.t("home.engine.smartPolish")
-            if appState.averagePolishLatencyMs > 0 {
-                return "\(L10n.t("sidebar.badge.superVIP")) · \(L10n.t("home.engine.managed"))  ·  \(modeText)  ·  \(appState.averagePolishLatencyMs) ms"
-            }
-            return "\(L10n.t("sidebar.badge.superVIP")) · \(L10n.t("home.engine.managed"))  ·  \(modeText)"
+            let officialName = L10n.t("sidebar.badge.superVIP")
+            return "\(officialName)  ·  \(modeText)"
         }
         let asr: String = {
             switch appState.llmConfig.asrProvider {
@@ -670,9 +716,6 @@ struct HomeView: View {
             if appState.llmConfig.formattingStyle == .verbatimLocal { return L10n.t("home.engine.verbatim") }
             return appState.llmConfig.selectedProvider.shortName
         }()
-        if appState.averagePolishLatencyMs > 0 {
-            return "\(asr)  ·  \(llm)  ·  \(appState.averagePolishLatencyMs) ms"
-        }
         return "\(asr)  ·  \(llm)"
     }
 

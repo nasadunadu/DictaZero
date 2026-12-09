@@ -347,21 +347,9 @@ final class CatSettings {
         didSet { UserDefaults.standard.set(builtInNicknames, forKey: "TypeZero.Pet.BuiltInNicknames") }
     }
     var activeCatDisplayName: String {
-        if !customSkin.isEmpty, let sk = SkinLibrary.shared.skin(id: customSkin) {
-            return sk.name
-        }
-        if let nick = builtInNicknames[coatTheme.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines), !nick.isEmpty {
-            return nick
-        }
-        return coatTheme.shortTitle
+        coatTheme.shortTitle
     }
-    var hasCustomCatIdentity: Bool {
-        if !customSkin.isEmpty, SkinLibrary.shared.skin(id: customSkin) != nil { return true }
-        if let nick = builtInNicknames[coatTheme.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines), !nick.isEmpty {
-            return true
-        }
-        return false
-    }
+    var hasCustomCatIdentity: Bool { false }
     var scale: CGFloat {
         didSet { UserDefaults.standard.set(Double(scale), forKey: "TypeZero.Pet.Scale") }
     }
@@ -391,42 +379,17 @@ final class CatSettings {
     private var cachedKBRev: Int = -1
     private var cachedKBValue: KeyboardSkinSpec?
 
-    /// The skin the renderer draws: the imported one while its file still exists, else the built-in coat.
+    /// Built-in 4-cat skin resolver (zero disk/library overhead).
     var activeSkin: SkinSpec {
         if let override = previewSkinOverride {
             return override
         }
-        let lib = SkinLibrary.shared
-        let key = customSkin.isEmpty ? "coat:\(coatTheme.rawValue)" : "custom:\(customSkin)"
-        if key == cachedSkinKey && lib.revision == cachedSkinRev, let cached = cachedSkinValue {
-            return cached
-        }
-        let resolved = lib.skin(id: customSkin) ?? SkinSpec.builtIn(coatTheme)
-        cachedSkinKey = key
-        cachedSkinRev = lib.revision
-        cachedSkinValue = resolved
-        return resolved
+        return SkinSpec.builtIn(coatTheme)
     }
-    /// Content id of the imported .kurokb / keyboard.json skin in use; empty = the built-in keyboardTheme.
-    var customKeyboard: String {
-        didSet { UserDefaults.standard.set(customKeyboard, forKey: "TypeZero.Pet.CustomKeyboard") }
-    }
-    /// User-chosen skins directory path; empty = default Application Support/TypeZero/pet/skins.
-    var customSkinsDirectory: String {
-        didSet { UserDefaults.standard.set(customSkinsDirectory, forKey: SkinLibrary.customDirectoryKey) }
-    }
-    /// The keyboard/mouse skin the renderer draws: the imported one while its file still exists, else built-in.
+    var customKeyboard: String = ""
+    var customSkinsDirectory: String = ""
     var activeKeyboardSkin: KeyboardSkinSpec {
-        let lib = KeyboardSkinLibrary.shared
-        let key = customKeyboard.isEmpty ? "kb:\(keyboardTheme.rawValue)" : "custom:\(customKeyboard)"
-        if key == cachedKBKey && lib.revision == cachedKBRev, let cached = cachedKBValue {
-            return cached
-        }
-        let resolved = lib.skin(id: customKeyboard) ?? KeyboardSkinSpec.builtIn(keyboardTheme)
-        cachedKBKey = key
-        cachedKBRev = lib.revision
-        cachedKBValue = resolved
-        return resolved
+        KeyboardSkinSpec.builtIn(.classicMilk)
     }
 
     private init() {
@@ -436,7 +399,7 @@ final class CatSettings {
         voiceBadgeMode = PetVoiceBadgeMode(rawValue: d.string(forKey: "TypeZero.Pet.VoiceBadgeMode") ?? "") ?? .mechanicalKey
         enableHandoverAnimation = d.object(forKey: "TypeZero.Pet.EnableHandoverAnimation") as? Bool ?? true
         enableHandoverSound = d.object(forKey: "TypeZero.Pet.EnableHandoverSound") as? Bool ?? true
-        visualStyle = PetVisualStyle(rawValue: d.string(forKey: "TypeZero.Pet.VisualStyle") ?? "") ?? .kuroSticker
+        visualStyle = .kuroSticker
         duelVoiceStyle = PetDuelVoiceStyle(rawValue: d.string(forKey: "TypeZero.Pet.DuelVoiceStyle") ?? "") ?? .clackLaoWu
         duelVolume = d.object(forKey: "TypeZero.Pet.DuelVolume") as? Int ?? 75
         keyboardSound = d.object(forKey: "TypeZero.Pet.KeyboardSound") as? Bool ?? false
@@ -487,9 +450,9 @@ final class CatSettings {
         let savedEye = d.string(forKey: "TypeZero.Pet.EyeTheme") ?? ""
         eyeTheme = EyeColorTheme.saved(savedEye)
         overrideSkinIris = d.object(forKey: "TypeZero.Pet.OverrideSkinIris") as? Bool ?? false
-        customSkin = d.string(forKey: "TypeZero.Pet.CustomSkin") ?? ""
-        customKeyboard = d.string(forKey: "TypeZero.Pet.CustomKeyboard") ?? ""
-        customSkinsDirectory = d.string(forKey: SkinLibrary.customDirectoryKey) ?? ""
+        customSkin = ""
+        customKeyboard = ""
+        customSkinsDirectory = ""
     }
 }
 
@@ -741,9 +704,7 @@ final class CatPhysics {
     lazy var clackSim: ClackSimulation = {
         let s = CatSettings.shared
         return ClackSimulation(
-            initialBreed: s.coatTheme,
-            initialCustomSkinID: s.customSkin,
-            initialSkin: s.customSkin.isEmpty ? nil : s.activeSkin
+            initialBreed: s.coatTheme
         )
     }()
     var clackHoverStagePoint: CGPoint? = nil
@@ -769,9 +730,6 @@ final class CatPhysics {
     private var hasYawnedThisIdle = false
     private var sleepZCooldown: CGFloat = 0
 
-    // Phase-2 Multi-Species Fish Rig 60fps aquatic physics (Scheme A: 3/4 floating hover, key-swoop fin slap, mouse hug & puffer puff-up!)
-    let fishSwim = FishSwimPhysics()
-    var forceFishSimulation: Bool = false
 
     // Recent key memory so fast single taps linger visibly (~140ms)
     private var recentLeftKey: (key: PhysicalKey, time: CFTimeInterval)?
@@ -837,7 +795,6 @@ final class CatPhysics {
         let vk = effectiveKey.visualKey
         let pt = KeyboardLayout.canvasPoint(for: vk)
         lastTypedPoint = pt
-        fishSwim.triggerKeySwoop(at: pt, isLeftSide: effectiveKey.prefersLeftPaw, now: now)
 
         let active = InputEngine.shared.activeKeys
         let leftHeld = active.contains { $0.prefersLeftPaw }
@@ -973,7 +930,6 @@ final class CatPhysics {
         let vk = effectiveKey.visualKey
         let pt = KeyboardLayout.canvasPoint(for: vk)
         lastTypedPoint = pt
-        fishSwim.triggerKeySwoop(at: pt, isLeftSide: effectiveKey.prefersLeftPaw, now: now)
 
         if effectiveKey.prefersLeftPaw {
             recentLeftKey = (vk, now)
@@ -1760,41 +1716,6 @@ final class CatPhysics {
             hindFootActive.target = 0.0
         }
 
-        if activeSkin.species == "fish" || forceFishSimulation || fishSwim.isShowcaseActive || fishSwim.sideBlend.value > 0.01 || fishSwim.puff.value > 0.01 || fishSwim.recentKeyTimer > 0 || !fishSwim.bubbles.isEmpty || !fishSwim.droplets.isEmpty {
-            let liveMouseForFish = CGPoint(x: 56 + mouseOffset.point.x, y: 264 + mouseOffset.point.y)
-            let canPuff = activeSkin.fishDNA?.canPuffUp ?? true
-            fishSwim.step(
-                dt: dt,
-                now: now,
-                time: time,
-                mouseActive: (mouseActivelyUsed || (scripted != nil && curLastMouseMove > 0 && now - curLastMouseMove < 0.8)) && activeKeys.isEmpty,
-                mouseCenter: liveMouseForFish,
-                mouseClickLeft: curLeftMouse,
-                mouseClickRight: curRightMouse,
-                isDragging: isScruffDragging,
-                isDictating: isDictationListening,
-                anger: angerIntensity.value,
-                enableAnger: s.enableAnger,
-                petIntensity: max(petHeadIntensity, petBodyIntensity),
-                canPuffUp: canPuff,
-                reducedMotion: s.reducedMotion
-            )
-            // Playful idle broom-fan tail keycap tap (`尾巴炫技轻拍键盘`) -> light up keycap + subtle desk bounce + clear keycap bubble!
-            if let tappedKey = fishSwim.consumePendingTailTapKey() {
-                let vk = tappedKey.visualKey
-                let tapPt = KeyboardLayout.canvasPoint(for: vk)
-                if s.keyboardKeyGlow && !s.isEffectivePrivacyActive {
-                    keyGlow[vk] = 1.0
-                }
-                kbImpactY.velocity += 22.0
-                kbImpactTilt.velocity += (tapPt.x < 195 ? -0.35 : 0.35)
-                if s.showKeyBadges && !s.isEffectivePrivacyActive {
-                    // Offset floating keycap badge cleanly away from the tail peduncle so it never stamps across the tail!
-                    let badgeDir: CGFloat = fishSwim.facingSign >= 0 ? -1.0 : 1.0
-                    spawnFloatingKeycap(label: vk.badgeLabel, near: CGPoint(x: tapPt.x + badgeDir * 28.0, y: tapPt.y + 8.0), now: now)
-                }
-            }
-        }
 
         // Held physical keys determine the mode; repeats and mouse buttons do not count.
         // When both foot & tail are enabled: 3rd key -> hind foot, 4th key -> tail.
@@ -2155,8 +2076,6 @@ struct SkinSpec {
     var decorations: [SkinDecoration] = []
     var preview: Data?
     var species: String = "cat"
-    var photoDNA: CatPhotoDNA? = nil
-    var fishDNA: FishPhotoDNA? = nil
 
     static let maxFileBytes = 2 * 1024 * 1024
     // formatVersion 2 = same fields as 1, written by the workshop when the skin needs an app newer than 1.5.2
@@ -2260,502 +2179,8 @@ struct SkinSpec {
         return pts
     }
 
-    // MARK: Parsing
-
-    /// FNV-1a 64 of the file bytes; also the file name inside the skins folder.
-    static func contentId(_ data: Data) -> String {
-        var h: UInt64 = 1469598103934665603
-        for byte in data { h ^= UInt64(byte); h = h &* 1099511628211 }
-        return String(format: "%016llx", h)
-    }
-
-    static func load(contentsOf url: URL) throws -> SkinSpec {
-        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-        if let size = attrs?[.size] as? NSNumber, size.intValue > maxFileBytes { throw SkinError(message: "皮肤文件超过 2 MB 上限") }
-        guard let data = try? Data(contentsOf: url) else { throw SkinError(message: "无法打开这个文件") }
-        return try parse(data)
-    }
-
-    static func parse(_ data: Data) throws -> SkinSpec {
-        func fail(_ message: String) -> SkinError { SkinError(message: message) }
-        if data.count > maxFileBytes { throw fail("皮肤文件超过 2 MB 上限") }
-        if data.isEmpty { throw fail("皮肤文件是空的") }
-        let rootAny: Any
-        do { rootAny = try JSONSerialization.jsonObject(with: data, options: []) }
-        catch { throw fail("不是有效的 JSON（请检查逗号、引号和括号）") }
-        guard let root = rootAny as? [String: Any] else { throw fail("皮肤文件最外层必须是 JSON 对象 { … }") }
-
-        func isBool(_ v: Any) -> Bool { (v as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() } ?? false }
-        func numberValue(_ v: Any) -> Double? { isBool(v) ? nil : (v as? NSNumber)?.doubleValue }
-        func isNull(_ v: Any?) -> Bool { v == nil || v is NSNull }
-        func number(_ v: Any?, _ field: String, _ lo: Double, _ hi: Double, _ def: CGFloat) throws -> CGFloat {
-            guard let rawVal = v, !(rawVal is NSNull) else { return def }
-            guard let n = numberValue(rawVal), n.isFinite else { throw fail("\(field) 必须是数字") }
-            return CGFloat(min(hi, max(lo, n)))
-        }
-        func color(_ v: Any?, _ field: String) throws -> SkinColor? {
-            if isNull(v) { return nil }
-            guard let s = v as? String else { throw fail("\(field) 必须是 \"#RRGGBB\" 或 \"#RRGGBBAA\" 颜色字符串") }
-            let chars = Array(s.utf8)
-            guard (chars.count == 7 || chars.count == 9), chars[0] == UInt8(ascii: "#") else {
-                throw fail("\(field) 颜色格式应为 #RRGGBB 或 #RRGGBBAA，现在是 \"\(String(s.prefix(16)))\"")
-            }
-            var vals: [Int] = [0, 0, 0, 255]
-            for i in 1..<chars.count {
-                let c = chars[i]
-                let d: Int
-                switch c {
-                case UInt8(ascii: "0")...UInt8(ascii: "9"): d = Int(c) - 48
-                case UInt8(ascii: "a")...UInt8(ascii: "f"): d = Int(c) - 87
-                case UInt8(ascii: "A")...UInt8(ascii: "F"): d = Int(c) - 55
-                default: throw fail("\(field) 颜色里有非十六进制字符：\"\(s)\"")
-                }
-                let k = (i - 1) / 2
-                if (i - 1) % 2 == 0 { vals[k] = 0 }
-                vals[k] = vals[k] * 16 + d
-            }
-            return .rgba(CGFloat(vals[0]) / 255, CGFloat(vals[1]) / 255, CGFloat(vals[2]) / 255, CGFloat(vals[3]) / 255)
-        }
-        /// Returns nil for unrecognized future space names so newer Workshop skins remain forward-compatible.
-        func space(_ v: Any?, _ field: String) throws -> SkinSpace? {
-            guard let s = v as? String, !s.isEmpty else {
-                throw fail("\(field) 缺失：必须是 head / skull / body / tail / leftEar / rightEar / leftArm / rightArm / hindLeg 之一")
-            }
-            return SkinSpace(rawValue: s)
-        }
-        func trimmed(_ s: String, _ maxChars: Int) -> String {
-            let t = s.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.filter { $0.value >= 0x20 }
-            return String(String.UnicodeScalarView(t.prefix(maxChars)))
-        }
-
-        guard let ver = root["formatVersion"] else { throw fail("缺少 formatVersion，这不是 KuroCat 皮肤文件") }
-        guard let vn = numberValue(ver), vn == vn.rounded() else { throw fail("formatVersion 必须是整数") }
-        if vn > Double(formatVersion) { throw fail("这个皮肤使用了更新的格式（formatVersion \(Int(vn))），请先升级 KuroCat") }
-        if vn < 1 { throw fail("formatVersion 无效") }
-        if let minApp = root["minAppVersion"] {
-            guard let v = minApp as? String, v.count <= 16,
-                  v.range(of: #"^[0-9]+(\.[0-9]+)*$"#, options: .regularExpression) != nil
-            else { throw fail("minAppVersion 必须是形如 \"1.5.3\" 的版本号") }
-            // Unset in tests and other bundles without a version: skip the check there.
-            if let app = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, compareVersions(v, app) > 0 {
-                throw fail("这个皮肤需要 KuroCat \(v) 或更新版本（当前 \(app)），请先升级 KuroCat")
-            }
-        }
-
-        var spec = SkinSpec()
-        guard let name = root["name"] as? String else { throw fail("缺少皮肤名称 name") }
-        spec.name = trimmed(name, 40)
-        if spec.name.isEmpty { throw fail("皮肤名称 name 不能为空") }
-        if let author = root["author"], !isNull(author) {
-            guard let a = author as? String else { throw fail("author 必须是字符串") }
-            spec.author = trimmed(a, 40)
-        }
-
-        // Palette
-        guard let pal = root["palette"] as? [String: Any] else { throw fail("缺少调色板 palette") }
-        func pc(_ key: String) throws -> SkinColor? { try color(pal[key], "palette.\(key)") }
-        let body = try pc("body"), headBody = try pc("headBody"), bodyShade = try pc("bodyShade"), belly = try pc("belly"), legs = try pc("legs")
-        let paws = try pc("paws"), pawPads = try pc("pawPads"), earOuter = try pc("earOuter"), earInner = try pc("earInner")
-        let hindLeg = try pc("hindLeg"), hindPaw = try pc("hindPaw")
-        let nose = try pc("nose"), mouth = try pc("mouth")
-        let iris = try pc("iris"), irisLeft = try pc("irisLeft"), irisRight = try pc("irisRight")
-        let pupil = try pc("pupil"), pupilLeft = try pc("pupilLeft"), pupilRight = try pc("pupilRight")
-        let tail = try pc("tail")
-        let tailTip = try pc("tailTip"), stripes = try pc("stripes"), whiskers = try pc("whiskers"), crease = try pc("crease")
-        let outline = try pc("outline"), points = try pc("points"), pointsMid = try pc("pointsMid")
-        guard let bodyColor = body else { throw fail("调色板缺少主体颜色 palette.body") }
-        var p = SkinPalette()
-        p.body = bodyColor; p.headBody = headBody; p.bodyShade = bodyShade; p.belly = belly
-        p.legs = legs ?? bodyColor
-        p.paws = paws ?? points ?? p.legs
-        p.hindLeg = hindLeg
-        p.hindPaw = hindPaw
-        p.pawPads = pawPads
-        p.earOuter = earOuter ?? points ?? p.legs
-        p.earInner = earInner; p.nose = nose; p.mouth = mouth
-        p.iris = iris; p.irisLeft = irisLeft; p.irisRight = irisRight
-        p.pupil = pupil; p.pupilLeft = pupilLeft; p.pupilRight = pupilRight
-        p.tail = tail ?? p.earOuter
-        p.tailTip = tailTip; p.stripes = stripes; p.outline = outline; p.points = points
-        if let pt = points { p.pointsMid = pointsMid ?? .rgba((pt.r + bodyColor.r) * 0.5, (pt.g + bodyColor.g) * 0.5, (pt.b + bodyColor.b) * 0.5) }
-        let darkBody = bodyColor.luminance < 0.45
-        p.whiskers = whiskers ?? (darkBody ? .rgba(0.88, 0.90, 0.92, 0.68) : .hex(0x8D8170, 0.68))
-        p.crease = crease ?? (darkBody ? .rgba(0.82, 0.92, 0.89, 0.76) : .hex(0x8B8171, 0.60))
-        spec.palette = p
-
-        // Shape
-        if let shAny = root["shape"], !isNull(shAny) {
-            guard let sh = shAny as? [String: Any] else { throw fail("shape 必须是对象") }
-            if let b = sh["build"], !isNull(b) {
-                guard let bs = b as? String, let build = SkinBuild(rawValue: bs) else { throw fail("shape.build 必须是 \"standard\" 或 \"sleek\"") }
-                spec.shape.build = build
-            }
-            spec.shape.bodyWidth = try number(sh["bodyWidth"], "shape.bodyWidth", 0.85, 1.35, 1)
-            spec.shape.headScale = try number(sh["headScale"], "shape.headScale", 0.90, 1.15, 1)
-            spec.shape.earSize = try number(sh["earSize"], "shape.earSize", 0.80, 1.25, 1)
-            spec.shape.earBaseWidth = try number(sh["earBaseWidth"], "shape.earBaseWidth", 0.65, 1.40, 1)
-            spec.shape.earPointiness = try number(sh["earPointiness"], "shape.earPointiness", 0.50, 1.50, 1)
-            spec.shape.earSpacing = try number(sh["earSpacing"], "shape.earSpacing", 0.60, 1.50, 1)
-            spec.shape.tailLength = try number(sh["tailLength"], "shape.tailLength", 0.70, 1.30, 1)
-            spec.shape.tailThickness = try number(sh["tailThickness"], "shape.tailThickness", 0.70, 1.50, 1)
-            spec.shape.tailRootY = try number(sh["tailRootY"], "shape.tailRootY", -30, 30, 0)
-            spec.shape.cheekFullness = try number(sh["cheekFullness"], "shape.cheekFullness", 0.85, 1.25, 1)
-            spec.shape.neckWidth = try number(sh["neckWidth"], "shape.neckWidth", 0.65, 1.40, 1)
-            spec.shape.pawStagger = try number(sh["pawStagger"], "shape.pawStagger", 0, 1, 1)
-            spec.shape.armSpacing = try number(sh["armSpacing"], "shape.armSpacing", 0.50, 1.60, 1)
-            spec.shape.armLength = try number(sh["armLength"], "shape.armLength", 0.60, 1.50, 1)
-            spec.shape.armRootY = try number(sh["armRootY"], "shape.armRootY", -30, 30, 0)
-            spec.shape.hindLegRootX = try number(sh["hindLegRootX"], "shape.hindLegRootX", -24, 24, 0)
-            spec.shape.hindLegRootY = try number(sh["hindLegRootY"], "shape.hindLegRootY", -24, 24, 0)
-            spec.shape.hindLegWidth = try number(sh["hindLegWidth"], "shape.hindLegWidth", 0.60, 1.60, 1)
-            spec.shape.hindLegReach = try number(sh["hindLegReach"], "shape.hindLegReach", 0.65, 1.50, 1)
-        }
-        if let pg = root["partGradients"] as? [String: Any] {
-            for (k, vAny) in pg {
-                guard let g = vAny as? [String: Any] else { continue }
-                let fromAny = g["from"] ?? g["start"]
-                let toAny = g["to"] ?? g["end"]
-                if let fromCol = try? color(fromAny, "partGradients.\(k).from"),
-                   let toCol = try? color(toAny, "partGradients.\(k).to") {
-                    let angle = (try? number(g["angle"], "partGradients.\(k).angle", -360, 360, 90)) ?? 90
-                    let stop = (try? number(g["stop"], "partGradients.\(k).stop", 0.1, 0.9, 0.5)) ?? 0.5
-                    spec.partGradients[k] = SkinPartGradient(from: fromCol, to: toCol, angle: angle, stop: stop)
-                }
-            }
-        }
-        if let hs = root["headSurface"], !isNull(hs) {
-            guard let hss = hs as? String, let surface = SkinHeadSurface(rawValue: hss) else { throw fail("headSurface 必须是 \"dome\" 或 \"plane\"") }
-            spec.headSurface = surface
-        }
-
-        if let il = root["idleLegs"], !isNull(il) {
-            guard let ils = il as? String, ils == "legs" || ils == "chest" else { throw fail("idleLegs 必须是 \"legs\" 或 \"chest\"") }
-            spec.idleLegsTinted = ils == "legs"
-        }
-        if let rs = root["renderStyle"] as? String, let style = SkinRenderStyle(rawValue: rs) {
-            spec.renderStyle = style
-        }
-        if let ts = root["typingStyle"] as? String, let style = SkinTypingStyle(rawValue: ts) {
-            spec.typingStyle = style
-        }
-
-        // Regions (pen-tool curve areas)
-        if let regsAny = root["regions"], !isNull(regsAny) {
-            guard let regs = regsAny as? [Any] else { throw fail("regions 必须是数组") }
-            if regs.count > 64 { throw fail("regions 最多 64 个分区") }
-            for (i, rAny) in regs.enumerated() {
-                let f = "regions[\(i)]"
-                guard let r = rAny as? [String: Any] else { throw fail("\(f) 必须是对象") }
-                guard let sp = try space(r["space"], "\(f).space") else { continue }
-                guard let parsedFill = try color(r["fill"], "\(f).fill") else { throw fail("\(f).fill 缺失") }
-                var fill = parsedFill
-                fill.a *= try number(r["alpha"], "\(f).alpha", 0, 1, 1)
-                guard let anchorsAny = r["anchors"] as? [Any] else { throw fail("\(f).anchors 必须是锚点数组") }
-                if anchorsAny.count < 2 || anchorsAny.count > 128 { throw fail("\(f).anchors 需要 2–128 个锚点") }
-                var anchors: [SkinBezierAnchor] = []
-                for (k, aAny) in anchorsAny.enumerated() {
-                    let af = "\(f).anchors[\(k)]"
-                    guard let a = aAny as? [String: Any] else { throw fail("\(af) 必须是 {x, y, inX, inY, outX, outY} 对象") }
-                    if isNull(a["x"]) || isNull(a["y"]) { throw fail("\(af) 缺少 x / y") }
-                    let x = try number(a["x"], "\(af).x", -400, 400, 0)
-                    let y = try number(a["y"], "\(af).y", -400, 400, 0)
-                    let inX = try number(a["inX"], "\(af).inX", -400, 400, x)
-                    let inY = try number(a["inY"], "\(af).inY", -400, 400, y)
-                    let outX = try number(a["outX"], "\(af).outX", -400, 400, x)
-                    let outY = try number(a["outY"], "\(af).outY", -400, 400, y)
-                    anchors.append(SkinBezierAnchor(x: x, y: y, inX: inX, inY: inY, outX: outX, outY: outY))
-                }
-                var flat: [CGPoint] = []
-                for k in 0..<anchors.count {
-                    let a = anchors[k], b = anchors[(k + 1) % anchors.count]
-                    for step in 0..<16 {
-                        let t = CGFloat(step) / 16, u = 1 - t
-                        flat.append(CGPoint(x: u*u*u*a.x + 3*u*u*t*a.outX + 3*u*t*t*b.inX + t*t*t*b.x,
-                                            y: u*u*u*a.y + 3*u*u*t*a.outY + 3*u*t*t*b.inY + t*t*t*b.y))
-                    }
-                }
-                spec.regions.append(SkinRegion(space: sp, fill: fill, anchors: anchors, flat: flat))
-            }
-        }
-
-        // Marks (polygons / strokes, same model as the built-in CoatMark artwork)
-        if let marksAny = root["marks"], !isNull(marksAny) {
-            guard let marks = marksAny as? [Any] else { throw fail("marks 必须是数组") }
-            if marks.count > maxMarks { throw fail("marks 最多 \(maxMarks) 条") }
-            for (i, mAny) in marks.enumerated() {
-                let f = "marks[\(i)]"
-                guard let m = mAny as? [String: Any] else { throw fail("\(f) 必须是对象") }
-                guard let sp = try space(m["space"], "\(f).space") else { continue }
-                guard let kind = m["kind"] as? String, kind == "polygon" || kind == "stroke" else { throw fail("\(f).kind 必须是 \"polygon\" 或 \"stroke\"") }
-                let stroke = kind == "stroke"
-                let parsedColor = try color(m["color"], "\(f).color")
-                guard var c = parsedColor ?? p.stripes else { throw fail("\(f).color 缺失，且调色板没有 stripes 可作默认色") }
-                c.a *= try number(m["alpha"], "\(f).alpha", 0, 1, 1)
-                var width: CGFloat = 0
-                if stroke { width = try number(m["width"], "\(f).width", 0.2, 24, 2) }
-                guard let ptsAny = m["points"] as? [Any] else { throw fail("\(f).points 必须是 [[x, y], …] 数组") }
-                let minPts = stroke ? 2 : 3
-                if ptsAny.count < minPts || ptsAny.count > 512 { throw fail("\(f).points 需要 \(minPts)–512 个点") }
-                var pts: [CGPoint] = []
-                for (k, ptAny) in ptsAny.enumerated() {
-                    guard let pair = ptAny as? [Any], pair.count == 2, let x = numberValue(pair[0]), let y = numberValue(pair[1]), x.isFinite, y.isFinite else {
-                        throw fail("\(f).points[\(k)] 必须是 [x, y]")
-                    }
-                    pts.append(CGPoint(x: min(400, max(-400, x)), y: min(400, max(-400, y))))
-                }
-                let clipToBib = (m["clipToBib"] as? Bool) == true
-                let brush = (m["brush"] as? String).flatMap(SkinBrush.init(rawValue:)) ?? .round
-                let softness = try number(m["softness"], "\(f).softness", 0, 1, 0.65)
-                spec.marks.append(SkinMark(space: sp, stroke: stroke, width: width, color: c, points: pts, clipToBib: clipToBib, brush: brush, softness: softness))
-            }
-        }
-
-        // Decorations (anchored PNG stickers)
-        if let decosAny = root["decorations"], !isNull(decosAny) {
-            guard let decos = decosAny as? [Any] else { throw fail("decorations 必须是数组") }
-            if decos.count > 8 { throw fail("decorations 最多 8 个贴纸") }
-            for (i, dAny) in decos.enumerated() {
-                let f = "decorations[\(i)]"
-                guard let d = dAny as? [String: Any] else { throw fail("\(f) 必须是对象") }
-                guard let b64 = d["png"] as? String, let png = decodeBase64PNG(b64) else { throw fail("\(f).png 必须是 base64 编码的 PNG") }
-                if png.count > 1024 * 1024 { throw fail("\(f).png 超过 1 MB") }
-                guard let size = pngSize(png), size.0 <= 1024, size.1 <= 1024,
-                      let provider = CGDataProvider(data: png as CFData),
-                      let rawImage = CGImage(pngDataProviderSource: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else {
-                    throw fail("\(f).png 不是有效的 PNG（或尺寸超过 1024×1024）")
-                }
-                let image = predecodeCGImage(rawImage)
-                guard let anchorName = d["anchor"] as? String, !anchorName.isEmpty else {
-                    throw fail("\(f).anchor 必须是 headTop / face / neck / tailTip 之一")
-                }
-                guard let anchor = SkinAnchorPoint(rawValue: anchorName) else { continue }
-                let offsetX = try number(d["offsetX"], "\(f).offsetX", -120, 120, 0)
-                let offsetY = try number(d["offsetY"], "\(f).offsetY", -120, 120, 0)
-                let scale = try number(d["scale"], "\(f).scale", 0.05, 4, 1)
-                let rotation = try number(d["rotation"], "\(f).rotation", -180, 180, 0)
-                spec.decorations.append(SkinDecoration(image: image, anchor: anchor, offsetX: offsetX, offsetY: offsetY,
-                                                       scale: scale, rotation: rotation))
-            }
-        }
-
-        if let prev = root["preview"], !isNull(prev) {
-            guard let s = prev as? String, let png = decodeBase64PNG(s), pngSize(png) != nil, png.count <= 512 * 1024 else {
-                throw fail("preview 必须是不超过 512 KB 的 base64 PNG")
-            }
-            spec.preview = png
-        }
-        if let spStr = root["species"] as? String, !spStr.isEmpty {
-            spec.species = spStr
-        }
-        if let dnaDict = root["typezeroCatDNA"] as? [String: Any],
-           var parsedDNA = PhotoCatAnalyzer.parseVisionJSONDict(dnaDict) {
-            parsedDNA.name = spec.name
-            if let seedNum = (dnaDict["patchSeed"] as? NSNumber)?.intValue {
-                parsedDNA.patchSeed = seedNum
-            }
-            spec.photoDNA = parsedDNA
-        }
-        if let fishDict = root["typezeroFishDNA"] as? [String: Any],
-           let fishData = try? JSONSerialization.data(withJSONObject: fishDict),
-           var parsedFish = try? JSONDecoder().decode(FishPhotoDNA.self, from: fishData) {
-            parsedFish.name = spec.name
-            parsedFish.sanitize()
-            spec.species = "fish"
-            spec.fishDNA = parsedFish
-        }
-
-        spec.id = contentId(data)
-        return spec
-    }
-
-    private static func predecodeCGImage(_ image: CGImage) -> CGImage {
-        let w = image.width, h = image.height
-        guard w > 0, h > 0,
-              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-            return image
-        }
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        return ctx.makeImage() ?? image
-    }
-
-    private static func decodeBase64PNG(_ s: String) -> Data? {
-        let prefix = "data:image/png;base64,"
-        let body = s.hasPrefix(prefix) ? String(s.dropFirst(prefix.count)) : s
-        return Data(base64Encoded: body, options: .ignoreUnknownCharacters)
-    }
-
-    private static func pngSize(_ png: Data) -> (Int, Int)? {
-        let bytes = [UInt8](png.prefix(24))
-        let sig: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
-        guard bytes.count >= 24, Array(bytes[0..<8]) == sig, Array(bytes[12..<16]) == Array("IHDR".utf8) else { return nil }
-        func be32(_ o: Int) -> Int { Int(bytes[o]) << 24 | Int(bytes[o + 1]) << 16 | Int(bytes[o + 2]) << 8 | Int(bytes[o + 3]) }
-        let w = be32(16), h = be32(20)
-        return (w > 0 && h > 0 && w <= 4096 && h <= 4096) ? (w, h) : nil
-    }
 }
 
-// MARK: - Imported skins (~/Library/Application Support/KuroCat/skins/<content-hash>.kurocat)
-
-final class SkinLibrary {
-    static let shared = SkinLibrary()
-    private(set) var skins: [SkinSpec] = []   // sorted by name
-    private(set) var revision: Int = 0
-
-    private init() { reload() }
-
-    static let customDirectoryKey = "TypeZero.Pet.CustomSkinsDirectory"
-
-    static var defaultDirectory: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-        return base.appendingPathComponent("TypeZero/pet/skins", isDirectory: true)
-    }
-
-    static var directory: URL {
-        let raw = (UserDefaults.standard.string(forKey: customDirectoryKey) ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if !raw.isEmpty {
-            let expanded = (raw as NSString).expandingTildeInPath
-            return URL(fileURLWithPath: expanded, isDirectory: true)
-        }
-        return defaultDirectory
-    }
-
-    static var isUsingCustomDirectory: Bool {
-        let raw = (UserDefaults.standard.string(forKey: customDirectoryKey) ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return !raw.isEmpty && directory.standardizedFileURL.path != defaultDirectory.standardizedFileURL.path
-    }
-
-    func reload() {
-        let fm = FileManager.default
-        let files = (try? fm.contentsOfDirectory(at: Self.directory, includingPropertiesForKeys: nil)) ?? []
-        skins = files.filter { $0.pathExtension == "kurocat" }
-            .compactMap { try? SkinSpec.load(contentsOf: $0) }
-            .sorted { $0.name < $1.name }
-        revision += 1
-    }
-
-    func skin(id: String) -> SkinSpec? {
-        id.isEmpty ? nil : skins.first { $0.id == id }
-    }
-
-    /// Validates `url`, copies it into the skins folder and returns the new skin's id.
-    func importFile(_ url: URL) throws -> String {
-        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-        if let size = attrs?[.size] as? NSNumber, size.intValue > SkinSpec.maxFileBytes { throw SkinError(message: "皮肤文件超过 2 MB 上限") }
-        guard let data = try? Data(contentsOf: url) else { throw SkinError(message: "无法打开这个文件") }
-        let spec = try SkinSpec.parse(data)
-        do {
-            try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
-            try data.write(to: Self.directory.appendingPathComponent("\(spec.id).kurocat"), options: .atomic)
-        } catch {
-            throw SkinError(message: "保存皮肤失败：无法写入 \(Self.directory.path)")
-        }
-        reload()
-        return spec.id
-    }
-
-    @discardableResult
-    func remove(id: String) -> Bool {
-        guard id.count == 16, id.allSatisfy({ "0123456789abcdef".contains($0) }) else { return false }
-        let target = Self.directory.appendingPathComponent("\(id).kurocat")
-        let ok = (try? FileManager.default.trashItem(at: target, resultingItemURL: nil)) != nil
-        reload()
-        return ok
-    }
-
-    @discardableResult
-    func removeMany(ids: [String]) -> (removed: [String], failed: [String]) {
-        var removed: [String] = []
-        var failed: [String] = []
-        let fm = FileManager.default
-        for id in ids {
-            guard id.count == 16, id.allSatisfy({ "0123456789abcdef".contains($0) }) else {
-                failed.append(id)
-                continue
-            }
-            let url = Self.directory.appendingPathComponent("\(id).kurocat")
-            if (try? fm.trashItem(at: url, resultingItemURL: nil)) != nil {
-                removed.append(id)
-            } else {
-                failed.append(id)
-            }
-        }
-        reload()
-        return (removed, failed)
-    }
-
-    /// Display name with short ID suffix when multiple imported skins share the same name.
-    func displayName(for skin: SkinSpec) -> String {
-        let dupCount = skins.filter { $0.name == skin.name }.count
-        if dupCount > 1 {
-            return "\(skin.name) (#\(skin.id.prefix(4)))"
-        }
-        return skin.name
-    }
-
-    /// Renames an imported skin by updating the JSON `"name"` field, writing the new content-hashed file,
-    /// moving the old file to Trash, and returning the new skin id.
-    func rename(id: String, newName: String) throws -> String {
-        guard id.count == 16, id.allSatisfy({ "0123456789abcdef".contains($0) }) else {
-            throw SkinError(message: "无效的皮肤 ID")
-        }
-        let cleanedScalars = newName.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.filter { $0.value >= 0x20 }
-        let cleaned = String(String.UnicodeScalarView(cleanedScalars.prefix(40)))
-        if cleaned.isEmpty { throw SkinError(message: "皮肤名称不能为空") }
-
-        let oldURL = Self.directory.appendingPathComponent("\(id).kurocat")
-        guard let data = try? Data(contentsOf: oldURL) else {
-            throw SkinError(message: "找不到原始皮肤文件")
-        }
-        guard var obj = (try? JSONSerialization.jsonObject(with: data, options: [])) as? [String: Any] else {
-            throw SkinError(message: "皮肤 JSON 解析失败")
-        }
-        obj["name"] = cleaned
-        if var dnaObj = obj["typezeroCatDNA"] as? [String: Any] {
-            dnaObj["name"] = cleaned
-            obj["typezeroCatDNA"] = dnaObj
-        }
-        guard let newData = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]) else {
-            throw SkinError(message: "写入皮肤 JSON 失败")
-        }
-        let newSpec = try SkinSpec.parse(newData)
-        let newURL = Self.directory.appendingPathComponent("\(newSpec.id).kurocat")
-        do {
-            try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
-            try newData.write(to: newURL, options: .atomic)
-            if newSpec.id != id {
-                try? FileManager.default.trashItem(at: oldURL, resultingItemURL: nil)
-            }
-        } catch {
-            throw SkinError(message: "保存重命名后的皮肤失败")
-        }
-        reload()
-        return newSpec.id
-    }
-
-    /// Saves compiled `.kurocat` JSON data directly into the skins directory, moving any replaced skin file to Trash.
-    func saveCompiledData(_ data: Data, replacingId oldId: String? = nil) throws -> String {
-        let spec = try SkinSpec.parse(data)
-        let newURL = Self.directory.appendingPathComponent("\(spec.id).kurocat")
-        do {
-            try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
-            try data.write(to: newURL, options: .atomic)
-            if let old = oldId, old.count == 16, old != spec.id,
-               old.allSatisfy({ "0123456789abcdef".contains($0) }) {
-                let oldURL = Self.directory.appendingPathComponent("\(old).kurocat")
-                try? FileManager.default.trashItem(at: oldURL, resultingItemURL: nil)
-            }
-        } catch {
-            throw SkinError(message: "保存专属猫咪皮肤失败：无法写入 \(Self.directory.path)")
-        }
-        reload()
-        return spec.id
-    }
-}
 
 // MARK: - Custom Keyboard & Mouse Skins (.kurokb / keyboard.json)
 
@@ -2821,148 +2246,8 @@ struct KeyboardSkinSpec: Equatable {
         }
     }
 
-    static func load(contentsOf url: URL) throws -> KeyboardSkinSpec {
-        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-        if let size = attrs?[.size] as? NSNumber, size.intValue > maxFileBytes {
-            throw SkinError(message: "键盘皮肤文件超过 256 KB 上限")
-        }
-        guard let data = try? Data(contentsOf: url) else { throw SkinError(message: "无法打开这个键盘皮肤文件") }
-        return try parse(data)
-    }
-
-    static func parse(_ data: Data) throws -> KeyboardSkinSpec {
-        func fail(_ message: String) -> SkinError { SkinError(message: message) }
-        if data.count > maxFileBytes { throw fail("键盘皮肤文件超过 256 KB 上限") }
-        if data.isEmpty { throw fail("键盘皮肤文件是空的") }
-        let rootAny: Any
-        do { rootAny = try JSONSerialization.jsonObject(with: data, options: []) }
-        catch { throw fail("不是有效的 JSON（请检查逗号、引号和括号）") }
-        guard let root = rootAny as? [String: Any] else { throw fail("键盘皮肤最外层必须是 JSON 对象 { … }") }
-
-        func isNull(_ v: Any?) -> Bool { v == nil || v is NSNull }
-        func color(_ v: Any?, _ field: String) throws -> SkinColor? {
-            if isNull(v) { return nil }
-            guard let s = v as? String else { throw fail("\(field) 必须是 \"#RRGGBB\" 或 \"#RRGGBBAA\" 颜色字符串") }
-            let chars = Array(s.utf8)
-            guard (chars.count == 7 || chars.count == 9), chars[0] == UInt8(ascii: "#") else {
-                throw fail("\(field) 颜色格式应为 #RRGGBB 或 #RRGGBBAA")
-            }
-            var vals = [0, 0, 0, 255]
-            for i in 1..<chars.count {
-                let c = chars[i]
-                let d: Int
-                switch c {
-                case UInt8(ascii: "0")...UInt8(ascii: "9"): d = Int(c) - 48
-                case UInt8(ascii: "a")...UInt8(ascii: "f"): d = Int(c) - 87
-                case UInt8(ascii: "A")...UInt8(ascii: "F"): d = Int(c) - 55
-                default: throw fail("\(field) 颜色里有非十六进制字符")
-                }
-                let k = (i - 1) / 2
-                if (i - 1) % 2 == 0 { vals[k] = 0 }
-                vals[k] = vals[k] * 16 + d
-            }
-            return .rgba(CGFloat(vals[0]) / 255, CGFloat(vals[1]) / 255, CGFloat(vals[2]) / 255, CGFloat(vals[3]) / 255)
-        }
-        func trimmed(_ s: String, _ maxChars: Int) -> String {
-            let t = s.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.filter { $0.value >= 0x20 }
-            return String(String.UnicodeScalarView(t.prefix(maxChars)))
-        }
-
-        if let ver = root["formatVersion"], !isNull(ver) {
-            guard let vn = (ver as? NSNumber)?.doubleValue, vn == vn.rounded() else { throw fail("formatVersion 必须是整数") }
-            if vn > Double(formatVersion) { throw fail("这个键盘皮肤使用了更新的格式，请先升级 KuroCat") }
-            if vn < 1 { throw fail("formatVersion 无效") }
-        }
-        guard let nameRaw = root["name"] as? String else { throw fail("缺少键盘皮肤名称 name") }
-        let name = trimmed(nameRaw, 40)
-        if name.isEmpty { throw fail("键盘皮肤名称 name 不能为空") }
-        var author = ""
-        if let aRaw = root["author"] as? String { author = trimmed(aRaw, 40) }
-
-        guard let cols = root["colors"] as? [String: Any] else { throw fail("缺少键盘配色对象 colors") }
-        guard let key = try color(cols["key"], "colors.key") else { throw fail("缺少键帽颜色 colors.key") }
-        let deck = try color(cols["deck"], "colors.deck") ?? .rgba(0.14, 0.14, 0.16)
-        let base = try color(cols["base"], "colors.base") ?? .rgba(deck.r * 0.72, deck.g * 0.72, deck.b * 0.72)
-        let keyBorder = try color(cols["keyBorder"], "colors.keyBorder") ?? .rgba(deck.r, deck.g, deck.b, 0.78)
-        let accent = try color(cols["accent"], "colors.accent") ?? .rgba(0.97, 0.70, 0.16)
-        let mouseBody = try color(cols["mouseBody"], "colors.mouseBody") ?? key
-        let mouseBorder = try color(cols["mouseBorder"], "colors.mouseBorder") ?? base
-        let wheel = try color(cols["wheel"], "colors.wheel") ?? accent
-        let darkText = (cols["darkText"] as? Bool) ?? (key.luminance >= 0.45)
-
-        return KeyboardSkinSpec(
-            id: SkinSpec.contentId(data), name: name, author: author, builtIn: false,
-            mouseBody: mouseBody, mouseBorder: mouseBorder, wheel: wheel,
-            base: base, deck: deck, key: key, keyBorder: keyBorder, accent: accent,
-            darkText: darkText
-        )
-    }
-
-    /// Quick sniffer to distinguish a keyboard JSON from a cat `.kurocat` JSON when dropping `.json` files.
-    static func looksLikeKeyboardJSON(_ url: URL) -> Bool {
-        let ext = url.pathExtension.lowercased()
-        if ext == "kurokb" { return true }
-        guard ext == "json",
-              let data = try? Data(contentsOf: url),
-              data.count <= maxFileBytes,
-              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              obj["colors"] is [String: Any] else { return false }
-        return true
-    }
 }
 
-final class KeyboardSkinLibrary {
-    static let shared = KeyboardSkinLibrary()
-    private(set) var skins: [KeyboardSkinSpec] = []
-    private(set) var revision: Int = 0
-
-    private init() { reload() }
-
-    static var directory: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-        return base.appendingPathComponent("TypeZero/pet/keyboards", isDirectory: true)
-    }
-
-    func reload() {
-        let fm = FileManager.default
-        let files = (try? fm.contentsOfDirectory(at: Self.directory, includingPropertiesForKeys: nil)) ?? []
-        skins = files.filter { ["kurokb", "json"].contains($0.pathExtension.lowercased()) }
-            .compactMap { try? KeyboardSkinSpec.load(contentsOf: $0) }
-            .sorted { $0.name < $1.name }
-        revision += 1
-    }
-
-    func skin(id: String) -> KeyboardSkinSpec? {
-        id.isEmpty ? nil : skins.first { $0.id == id }
-    }
-
-    func importFile(_ url: URL) throws -> String {
-        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-        if let size = attrs?[.size] as? NSNumber, size.intValue > KeyboardSkinSpec.maxFileBytes {
-            throw SkinError(message: "键盘皮肤文件超过 256 KB 上限")
-        }
-        guard let data = try? Data(contentsOf: url) else { throw SkinError(message: "无法打开这个文件") }
-        let spec = try KeyboardSkinSpec.parse(data)
-        do {
-            try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
-            try data.write(to: Self.directory.appendingPathComponent("\(spec.id).kurokb"), options: .atomic)
-        } catch {
-            throw SkinError(message: "保存键盘皮肤失败：无法写入 \(Self.directory.path)")
-        }
-        reload()
-        return spec.id
-    }
-
-    @discardableResult
-    func remove(id: String) -> Bool {
-        guard id.count == 16, id.allSatisfy({ "0123456789abcdef".contains($0) }) else { return false }
-        let target = Self.directory.appendingPathComponent("\(id).kurokb")
-        let ok = (try? FileManager.default.trashItem(at: target, resultingItemURL: nil)) != nil
-        reload()
-        return ok
-    }
-}
 
 // <rig:generated> generated by scripts/gen-rig.py from shared/rig.json; edit that file, not this block
 enum KuroRig {
