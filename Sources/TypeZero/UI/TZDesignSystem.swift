@@ -289,13 +289,14 @@ struct TZCanvasBackdrop: View {
                     img
                         .resizable()
                         .scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped()
+                        .frame(width: geo.size.width + 16, height: geo.size.height + 16)
                         .saturation(isDark ? 0.78 : 0.65)
                         .blur(radius: 3)
                         .opacity(isDark ? 0.44 : 0.36)
                 }
             }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
         }
         .ignoresSafeArea()
     }

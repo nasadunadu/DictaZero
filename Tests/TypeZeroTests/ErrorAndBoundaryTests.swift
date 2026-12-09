@@ -178,10 +178,9 @@ struct ErrorAndBoundaryTests {
         try? Data("{truncated".utf8).write(to: badLexURL)
         #expect(PersonalLexiconStore(customStorageURL: badLexURL).entries.count >= 0)
 
-        let invalidHexSkin = "{\"palette\":{\"body\":\"#GGGGGG\"}}"
-        #expect(throws: SkinError.self) { _ = try SkinSpec.parse(Data(repeating: 32, count: 2_100_000)) }
-        #expect(throws: SkinError.self) { _ = try SkinSpec.parse(Data()) }
-        #expect(throws: SkinError.self) { _ = try SkinSpec.parse(Data(invalidHexSkin.utf8)) }
+        for coat in CatCoatTheme.allCases {
+            #expect(!SkinSpec.builtIn(coat).id.isEmpty)
+        }
         #expect(AppLaunchGuard.parseMountedDMGPoints(fromPlistData: Data("<<<not-xml>>>".utf8)).isEmpty)
 
         // Multi-scalar Emoji grapheme boundaries

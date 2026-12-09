@@ -181,14 +181,15 @@ public enum AppUpdater {
             throw lastDownloadErr
         }
 
-        // SHA-256 integrity verification
-        if let expectedSha = macAsset.sha256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-           expectedSha.count == 64 {
-            onProgress(0.84, "正在校验 Apple 公证安装包完整性 (SHA-256)…")
-            let actualSha = try computeSHA256(fileURL: dmgURL)
-            if actualSha != expectedSha {
-                throw AppUpdaterError.checksumMismatch(expected: expectedSha, actual: actualSha)
-            }
+        // Mandatory SHA-256 integrity verification (fail-closed: never strip quarantine on unverified DMG)
+        guard let expectedSha = macAsset.sha256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              expectedSha.count == 64 else {
+            throw AppUpdaterError.downloadFailed("更新清单缺少有效的 SHA-256 校验值，已中止安装")
+        }
+        onProgress(0.84, "正在校验 Apple 公证安装包完整性 (SHA-256)…")
+        let actualSha = try computeSHA256(fileURL: dmgURL)
+        if actualSha != expectedSha {
+            throw AppUpdaterError.checksumMismatch(expected: expectedSha, actual: actualSha)
         }
 
         // Resolve writable .app install destination
@@ -412,47 +413,26 @@ public enum AppUpdater {
     ) async throws {
         var req = URLRequest(url: remoteURL)
         req.timeoutInterval = 30
-        let (bytes, resp) = try await urlSession.bytes(for: req)
+        onProgress(0.10, "正在高速下载新版安装包…")
+        let (tempURL, resp) = try await urlSession.download(for: req)
         guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
             throw AppUpdaterError.downloadFailed("HTTP \(code)")
         }
-        let total = http.expectedContentLength > 0 ? http.expectedContentLength : expectedSize
-        FileManager.default.createFile(atPath: destination.path, contents: nil)
-        let handle = try FileHandle(forWritingTo: destination)
-        defer { try? handle.close() }
-
-        var buffer = Data()
-        buffer.reserveCapacity(65_536)
-        var received: Int64 = 0
-        var lastReportedPct: Int = -1
-
-        for try await byte in bytes {
-            buffer.append(byte)
-            if buffer.count >= 65_536 {
-                try handle.write(contentsOf: buffer)
-                received += Int64(buffer.count)
-                buffer.removeAll(keepingCapacity: true)
-                if total > 0 {
-                    let frac = min(1.0, Double(received) / Double(total))
-                    let pct = Int(frac * 100)
-                    if pct != lastReportedPct {
-                        lastReportedPct = pct
-                        let mbDone = Double(received) / 1_048_576.0
-                        let mbTotal = Double(total) / 1_048_576.0
-                        onProgress(0.05 + frac * 0.77, String(format: "正在下载新版安装包 %.1f / %.1f MB (%d%%)…", mbDone, mbTotal, pct))
-                    }
-                }
-            }
+        let fm = FileManager.default
+        if fm.fileExists(atPath: destination.path) {
+            try? fm.removeItem(at: destination)
         }
-        if !buffer.isEmpty {
-            try handle.write(contentsOf: buffer)
-            received += Int64(buffer.count)
-        }
+        try fm.moveItem(at: tempURL, to: destination)
+        let attrs = try fm.attributesOfItem(atPath: destination.path)
+        let received = (attrs[.size] as? NSNumber)?.int64Value ?? 0
         guard received > 500_000 else {
             throw AppUpdaterError.downloadFailed("安装包体积异常（仅 \(received) 字节）")
         }
-        onProgress(0.82, "安装包下载完成，准备校验…")
+        let total = http.expectedContentLength > 0 ? http.expectedContentLength : max(expectedSize, received)
+        let mbDone = Double(received) / 1_048_576.0
+        let mbTotal = Double(total) / 1_048_576.0
+        onProgress(0.82, String(format: "安装包下载完成 (%.1f / %.1f MB)，准备校验…", mbDone, mbTotal))
     }
 
     private static func computeSHA256(fileURL: URL) throws -> String {
@@ -477,9 +457,24 @@ public enum AppUpdater {
         p.standardOutput = outPipe
         p.standardError = errPipe
         try p.run()
+        // Drain both pipes concurrently BEFORE waitUntilExit() so >64KB output can never deadlock the pipe buffer.
+        let group = DispatchGroup()
+        nonisolated(unsafe) var outData = Data()
+        nonisolated(unsafe) var errData = Data()
+        group.enter()
+        DispatchQueue.global(qos: .utility).async {
+            outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+        group.enter()
+        DispatchQueue.global(qos: .utility).async {
+            errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+        group.wait()
         p.waitUntilExit()
-        let outStr = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        let errStr = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let outStr = String(data: outData, encoding: .utf8) ?? ""
+        let errStr = String(data: errData, encoding: .utf8) ?? ""
         return (p.terminationStatus, outStr.trimmingCharacters(in: .whitespacesAndNewlines), errStr.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 }

@@ -308,8 +308,8 @@ async function run() {
     assert.equal(meLow.user.trial.asrUsedMinutes, 240);
     assert.equal(meLow.user.trial.asrRemainingMinutes, 60);
 
-    // 13. /api/pet/analyze-photo validation & authenticated relay contract
-    const badImgRes = await fetch(`${base}/api/pet/analyze-photo`, {
+    // 13. Removed /api/pet/analyze-photo must return 404 (photo-pet studio deprecated)
+    const removedPetRes = await fetch(`${base}/api/pet/analyze-photo`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${v1.token}`,
@@ -317,17 +317,7 @@ async function run() {
       },
       body: JSON.stringify({ imageDataUrl: "not-a-data-url" }),
     });
-    assert.equal(badImgRes.status, 400);
-
-    const badMultiImgRes = await fetch(`${base}/api/pet/analyze-photo`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${v1.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ imageDataUrls: ["invalid-1", "invalid-2"] }),
-    });
-    assert.equal(badMultiImgRes.status, 400);
+    assert.equal(removedPetRes.status, 404);
 
     // 14. Official VIP Redeem Codes: guest zero-login redeem -> permanent quota -> stack 2nd code -> reject replay/revoke/legacy -> merge on email bind
     const createVipRes = await fetch(`${base}/api/admin/vip-codes`, {
@@ -482,6 +472,31 @@ async function run() {
     const activeApplied = await activeApplyRes.json();
     assert.ok(String(activeApplied.error || "").includes("尚有剩余"));
 
+    // (c2) Once user reaches >= 90% usage (<= 10% remaining) -> allow early top-up re-application!
+    db.exec("UPDATE users SET balance_micro_cny = 80000, total_used_micro_cny = 920000 WHERE id = ?", [bound.user.id]);
+    const nearLimitApplyRes = await fetch(`${base}/api/vip/apply`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${bound.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        useCase: "高频语音输入",
+        occupation: "产品经理",
+        reason: "已用超 90%，提前申请新兑换码避免中断",
+        contact: "charlie@gmail.com",
+        deviceId: "guest-device-999",
+      }),
+    });
+    assert.equal(nearLimitApplyRes.status, 200);
+    const nearLimitApplied = await nearLimitApplyRes.json();
+    assert.equal(nearLimitApplied.ok, true);
+    assert.equal(nearLimitApplied.kind, "topup");
+    assert.ok(feishuEvents.some((e) => String(e.title || "").includes("已用超 90%")));
+
+    // Clear recent application debounce for exhausted test below
+    db.exec("DELETE FROM vip_code_applications WHERE id = ?", [nearLimitApplied.application.id]);
+
     // (d) Once user hits the ¥5 ceiling (balance_micro_cny = 0, even within 30 days) -> allow top-up re-application!
     db.exec("UPDATE users SET balance_micro_cny = 0 WHERE id = ?", [bound.user.id]);
     const topupApplyRes = await fetch(`${base}/api/vip/apply`, {
@@ -502,7 +517,7 @@ async function run() {
     const topupApplied = await topupApplyRes.json();
     assert.equal(topupApplied.ok, true);
     assert.equal(topupApplied.kind, "topup");
-    assert.ok(feishuEvents.some((e) => String(e.title || "").includes("申请补充分额")));
+    assert.ok(feishuEvents.some((e) => String(e.title || "").includes("申请补充份额")));
 
     // (e) Duplicate top-up request immediately before author issues a new code -> 429 debounce
     const dupTopupRes = await fetch(`${base}/api/vip/apply`, {

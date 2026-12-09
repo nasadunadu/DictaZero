@@ -42,9 +42,8 @@ echo "  ✓ @rpath dylib linkage clean (zero local machine paths)."
 [ -s "$APP_BUNDLE/Contents/Resources/AppIcon.icns" ] || { echo "  ✗ Missing AppIcon.icns" >&2; exit 1; }
 [ -s "$APP_BUNDLE/Contents/Frameworks/libsherpa-onnx-c-api.dylib" ] || { echo "  ✗ Missing embedded libsherpa-onnx-c-api.dylib" >&2; exit 1; }
 [ -s "$APP_BUNDLE/Contents/Frameworks/libonnxruntime.dylib" ] || { echo "  ✗ Missing embedded libonnxruntime.dylib" >&2; exit 1; }
-pet_audio_count="$(find "$APP_BUNDLE/Contents/Resources/PetAudio" -type f 2>/dev/null | wc -l | tr -d ' ')"
-[ "${pet_audio_count:-0}" -ge 5 ] || { echo "  ✗ Incomplete PetAudio bundle resources (${pet_audio_count})" >&2; exit 1; }
-echo "  ✓ Embedded Frameworks, AppIcon & PetAudio (${pet_audio_count} clips) verified."
+[ -s "$APP_BUNDLE/Contents/Resources/PetAudio/clack_duel.m4a" ] || { echo "  ✗ Missing PetAudio/clack_duel.m4a bundle resource" >&2; exit 1; }
+echo "  ✓ Embedded Frameworks, AppIcon & PetAudio (clack_duel.m4a) verified."
 
 # 4. Code Signature, Entitlements & Plist Version
 codesign --verify --deep --strict "$APP_BUNDLE"

@@ -17,6 +17,37 @@ public struct ActiveScreenContext {
     public let selectedText: String
     public let precedingText: String
     public let hasFocusedTextInput: Bool
+    public let inputKind: InputFieldKind
+    public let siteHint: String
+
+    public init(
+        appName: String,
+        bundleID: String,
+        windowTitle: String,
+        selectedText: String,
+        precedingText: String,
+        hasFocusedTextInput: Bool,
+        inputKind: InputFieldKind = .unknown,
+        siteHint: String = ""
+    ) {
+        self.appName = appName
+        self.bundleID = bundleID
+        self.windowTitle = windowTitle
+        self.selectedText = selectedText
+        self.precedingText = precedingText
+        self.hasFocusedTextInput = hasFocusedTextInput
+        self.inputKind = inputKind
+        self.siteHint = siteHint
+    }
+
+    public var sceneDomain: SceneDomain {
+        SceneContextClassifier.classifyDomain(
+            bundleID: bundleID,
+            appName: appName,
+            windowTitle: windowTitle,
+            siteHint: siteHint
+        )
+    }
 
     public var isStrictShellTerminal: Bool {
         let lower = bundleID.lowercased() + " " + appName.lowercased()
@@ -62,9 +93,18 @@ public struct ActiveScreenContext {
     /// Enriched `<scene>` label for Pass-2 LLM disambiguation so IDE / AI coding apps (Antigravity, Cursor, Xcode, VS Code)
     /// provide explicit software-engineering context (e.g. "县城" -> "线程") without altering `AppToneProfile` cases.
     public var polishSceneTag: String {
+        if inputKind == .searchOrSingleLine {
+            return "单行搜索框"
+        }
         if isCodeOrTerminal && !isStrictShellTerminal {
             let cleanApp = appName.trimmingCharacters(in: .whitespacesAndNewlines)
             return cleanApp.isEmpty ? "代码开发与AI编程工具" : "代码开发与AI编程工具（\(cleanApp)）"
+        }
+        if sceneDomain == .coding && !isStrictShellTerminal {
+            return "代码开发与AI编程工具"
+        }
+        if sceneDomain == .product && toneProfile == .aiPromptAndNotes {
+            return "产品与文档创作"
         }
         if toneProfile == .aiPromptAndNotes {
             return "笔记与通用文本"
@@ -703,9 +743,9 @@ public final class LiveInputSession: @unchecked Sendable {
            !continuation.isEmpty {
             return (targetConfirmed + continuation, newStable, true)
         }
-        // If DDC shrunk `newStable` compared to `baseline` with no new words yet, advance `lastCloudRaw` to the
-        // shrunk string immediately so the VERY NEXT syllable spoken extends `newStable` with 0 payback stall!
-        if alphanumericOnly(newStable).count < alphanumericOnly(baseline).count {
+        // If DDC shrunk or equal-length-rewrote `newStable` compared to `baseline` with no new words yet, advance
+        // `lastCloudRaw` immediately so the VERY NEXT syllable spoken extends `newStable` with 0 payback stall!
+        if alphanumericOnly(newStable).count <= alphanumericOnly(baseline).count {
             return (targetConfirmed, newStable, false)
         }
         return (targetConfirmed, lastCloudRaw.isEmpty ? newStable : lastCloudRaw, false)
@@ -1018,16 +1058,15 @@ public final class LiveInputSession: @unchecked Sendable {
             }
         }
 
-        // Require `newStable` to actually have MORE spoken content than what we already confirmed
-        guard coreSeen > targetCoreCount else { return nil }
-
-        // Search for `tailAnchor` near `targetCoreCount` (+/- 4 chars tolerance) in `runningCore`
+        // Search for `tailAnchor` near `targetCoreCount` (-12..+8 chars tolerance) FIRST even when `coreSeen <= targetCoreCount`!
+        // This eliminates same-frame stalls when Doubao DDC deletes 3–10 earlier filler chars in the SAME frame that
+        // the speaker utters new trailing words (making total length equal to or shorter than `alreadyConfirmed`).
         let rChars = Array(runningCore)
         let aChars = Array(tailAnchor)
-        let minEnd = max(aChars.count, targetCoreCount - 4)
-        let maxEnd = min(rChars.count - 1, targetCoreCount + 4)
+        let minEnd = max(aChars.count, targetCoreCount - 12)
+        let maxEnd = min(rChars.count - 1, targetCoreCount + 8)
 
-        if minEnd <= maxEnd {
+        if minEnd <= maxEnd && aChars.count >= 2 {
             for candidateEnd in stride(from: maxEnd, through: minEnd, by: -1) {
                 let slice = Array(rChars[(candidateEnd - aChars.count)..<candidateEnd])
                 if slice == aChars, let rawIdx = coreEndToRawIdx[candidateEnd] {
@@ -1037,8 +1076,8 @@ public final class LiveInputSession: @unchecked Sendable {
             }
         }
 
-        // Fallback: align directly by core spoken syllable count if even the anchor had a 1-char homophone flip
-        if coreMatchIndex == nil, let fallbackRawIdx = coreEndToRawIdx[targetCoreCount] {
+        // Fallback: align directly by core spoken syllable count only when `newStable` strictly grew past `targetCoreCount`
+        if coreMatchIndex == nil, coreSeen > targetCoreCount, let fallbackRawIdx = coreEndToRawIdx[targetCoreCount] {
             coreMatchIndex = fallbackRawIdx
         }
 
@@ -1303,6 +1342,11 @@ public enum ContextInjector {
         var selectedText = ""
         var precedingText = ""
         var editableFocus = true
+        var detectedInputKind: InputFieldKind = .unknown
+        let lowerAppMeta = (bundleID + " " + appName).lowercased()
+        if ["apple.terminal", "iterm", "warp", "ghostty", "alacritty", "kitty"].contains(where: { lowerAppMeta.contains($0) }) {
+            detectedInputKind = .terminal
+        }
         if bundleID == "com.apple.finder" {
             editableFocus = false
         }
@@ -1333,8 +1377,41 @@ public enum ContextInjector {
                 } else {
                     editableFocus = true
                 }
+                if detectedInputKind == .unknown {
+                    var subrole = ""
+                    var subRef: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(elem, kAXSubroleAttribute as CFString, &subRef) == .success,
+                       let sr = subRef as? String {
+                        subrole = sr
+                    }
+                    var placeholderLower = ""
+                    var phRef: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(elem, kAXPlaceholderValueAttribute as CFString, &phRef) == .success,
+                       let ph = phRef as? String {
+                        placeholderLower = ph.lowercased()
+                    }
+                    var descLower = ""
+                    var dRef: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(elem, kAXDescriptionAttribute as CFString, &dRef) == .success,
+                       let d = dRef as? String {
+                        descLower = d.lowercased()
+                    }
+                    let hint = placeholderLower + " " + descLower
+                    if role == "AXSearchField" || subrole == "AXSearchField"
+                        || (role == "AXTextField" && (hint.contains("search") || hint.contains("搜索") || hint.contains("find") || hint.contains("address") || hint.contains("网址"))) {
+                        detectedInputKind = .searchOrSingleLine
+                    } else if role == "AXTextArea" {
+                        detectedInputKind = .compose
+                    }
+                }
             }
         }
+
+        let detectedSiteHint = SceneContextClassifier.extractSiteHint(
+            bundleID: bundleID,
+            appName: appName,
+            windowTitle: windowTitle
+        )
 
         return ActiveScreenContext(
             appName: appName,
@@ -1342,7 +1419,9 @@ public enum ContextInjector {
             windowTitle: windowTitle,
             selectedText: selectedText,
             precedingText: precedingText,
-            hasFocusedTextInput: editableFocus
+            hasFocusedTextInput: editableFocus,
+            inputKind: detectedInputKind,
+            siteHint: detectedSiteHint
         )
     }
 

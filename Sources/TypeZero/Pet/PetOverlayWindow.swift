@@ -273,8 +273,6 @@ final class CatCanvasView: NSView {
     var onRightClickMenu: ((NSEvent) -> Void)?
     var onUserInteraction: (() -> Void)?
     var onScaleChanged: ((CGFloat) -> Void)?
-    var onDropSkinFiles: (([URL]) -> Void)?
-    var onDropPhotoURLs: (([URL]) -> Void)?
     var onHeadPetMilestone: (() -> Void)?
 
     /// Transparent horizontal stage runway (`102pt` on each side -> `564pt` total width) so Clack-Clack's
@@ -361,63 +359,7 @@ final class CatCanvasView: NSView {
         let showPill = status.needsAttention && !AXIsProcessTrusted()
         let pillText = status.permissionPillText
 
-        // Mode B: 1:1 Original Chingyim/Clack-Clack Stage Renderer (Cat skins only; Fish skins use 3/4 FishRig!)
-        if settings.visualStyle == .clackOriginal && settings.activeSkin.species != "fish" {
-            ctx.saveGState()
-            ctx.scaleBy(x: scaleX, y: scaleY)
-            if settings.flipHorizontal || abs(settings.rotationDeg) > 0.05 {
-                let cx = Self.stageSize.width * 0.5
-                let cy = Self.stageSize.height * 0.56
-                ctx.translateBy(x: cx, y: cy)
-                if abs(settings.rotationDeg) > 0.05 {
-                    ctx.rotate(by: settings.rotationDeg * .pi / 180.0)
-                }
-                if settings.flipHorizontal {
-                    ctx.scaleBy(x: -1, y: 1)
-                }
-                ctx.translateBy(x: -cx, y: -cy)
-            }
-
-            let priv = settings.isEffectivePrivacyActive
-            ClackRenderer.drawStage(
-                in: ctx,
-                pose: physics.clackSim.pose,
-                breed: settings.coatTheme,
-                handover: physics.clackSim.currentHandoverFrame,
-                customSkin: settings.customSkin.isEmpty ? nil : settings.activeSkin,
-                anchorX: ClackStageConst.overlayAnchorX,
-                anchorY: ClackStageConst.overlayAnchorY,
-                baseScale: ClackStageConst.overlayBaseScale,
-                whiteOutline: settings.whiteOutline,
-                showKeyLabels: settings.showKeyLegends && !priv,
-                showKeyBubbles: settings.showKeyBadges && !priv,
-                isDictationListening: physics.isDictationListening,
-                isMusicPlaying: physics.isMusicPlaying
-            )
-
-            ctx.translateBy(x: Self.stagePadX, y: Self.contentTopInset)
-            if settings.isEditMode {
-                CatRenderer.drawEditOverlay(
-                    in: ctx,
-                    isEnglish: settings.isEnglish,
-                    scale: settings.scale,
-                    rotationDeg: settings.rotationDeg,
-                    flipped: settings.flipHorizontal
-                )
-            }
-            if showPill {
-                CatRenderer.drawOverlays(in: ctx, showPermissionPill: true, permissionPillText: pillText)
-            }
-            if toastActive, let text = toastText {
-                drawToastPill(in: ctx, text: text, alpha: toastProgress)
-            } else if nameBubbleActive, let nameText = nameBubbleText, !physics.isHandoverActive, physics.scruffDrag.value < 0.18 {
-                drawFloatingCatName(in: ctx, name: nameText, mood: nameBubbleMood, alpha: nameBubbleProgress, phase: CGFloat(nameBubblePhase))
-            }
-            ctx.restoreGState()
-            cachedForegroundImage = nil
-            cachedForegroundPose = nil
-            return
-        }
+        // Unified KuroCat 2.5D Sticker Renderer (4 built-in cats + Clack-Clack forehead-butting handover)
 
         // Mode A: KuroCat 2.5D Sticker Style + 1:1 Clack-Clack Handover Behind KuroCat Keyboard
         ctx.saveGState()
@@ -737,14 +679,8 @@ final class CatCanvasView: NSView {
                 onRequestPermission?()
                 return
             }
-            if settings.activeSkin.species == "fish" && zone == .body {
-                physics.fishSwim.registerBellyPoke(now: CACurrentMediaTime())
-                needsDisplay = true
-            }
 
-            let clackHit = (settings.visualStyle == .clackOriginal)
-                && (clackInternalStagePoint(fromScreenPoint: screenPt).map { physics.clackSim.hitTestCat($0) } ?? false)
-            if event.clickCount == 2 && (zone == .head || zone == .body || clackHit || settings.isEditMode) {
+            if event.clickCount == 2 && (zone == .head || zone == .body || settings.isEditMode) {
                 pendingDoubleClickToggle = true
                 doubleClickDownScreenPt = screenPt
                 dragStartScreenPt = screenPt
@@ -937,23 +873,10 @@ final class CatCanvasView: NSView {
         onScaleChanged?(newScale)
     }
 
-    // MARK: Drag & drop of .kurocat & .kurokb / .json skins onto the cat
-
-    private static let photoExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "webp", "bmp", "tiff"]
-
-    private static func droppedSkinURLs(from sender: NSDraggingInfo) -> [URL] {
-        let urls = (sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
-        return urls.filter {
-            let ext = $0.pathExtension.lowercased()
-            return ext == "kurocat" || ext == "kurokb" || ext == "json" || photoExtensions.contains(ext)
-        }
-    }
-
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
-        registerForDraggedTypes([.fileURL])
     }
 
     override func viewDidChangeBackingProperties() {
@@ -961,26 +884,6 @@ final class CatCanvasView: NSView {
         cachedForegroundImage = nil
         cachedForegroundPose = nil
         needsDisplay = true
-    }
-
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        Self.droppedSkinURLs(from: sender).isEmpty ? [] : .copy
-    }
-
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        draggingEntered(sender)
-    }
-
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        let urls = Self.droppedSkinURLs(from: sender)
-        guard !urls.isEmpty else { return false }
-        let photoURLs = urls.filter { Self.photoExtensions.contains($0.pathExtension.lowercased()) }
-        if !photoURLs.isEmpty {
-            DispatchQueue.main.async { [weak self] in self?.onDropPhotoURLs?(Array(photoURLs.prefix(PhotoCatAnalyzer.maxPhotoCount))) }
-            return true
-        }
-        DispatchQueue.main.async { [weak self] in self?.onDropSkinFiles?(urls) }
-        return true
     }
 
     // MARK: - Toast Pill

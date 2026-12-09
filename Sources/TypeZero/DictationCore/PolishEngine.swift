@@ -29,10 +29,8 @@ public final class PolishEngine {
         directConfig.urlCache = nil
         self.directSession = URLSession(configuration: directConfig)
 
-        let savedUntil = UserDefaults.standard.double(forKey: Self.cloudRelayCircuitDefaultsKey)
-        if savedUntil > Date().timeIntervalSince1970 {
-            self._cloudRelayCircuitOpenUntil = Date(timeIntervalSince1970: savedUntil)
-        }
+        // Clear legacy persisted 30-min circuit lockout on launch so transient blips never outlive app restarts.
+        UserDefaults.standard.removeObject(forKey: Self.cloudRelayCircuitDefaultsKey)
     }
 
     public static func shouldUseDirectConnection(for baseURL: String) -> Bool {
@@ -66,6 +64,7 @@ public final class PolishEngine {
     private let metricsLock = NSLock()
     private var _lastPolishTotalMs: Int = 0
     private var _cloudRelayCircuitOpenUntil: Date = .distantPast
+    private var _cloudRelayConsecutiveFailures: Int = 0
 
     public var lastPolishTotalMs: Int {
         metricsLock.lock()
@@ -79,12 +78,23 @@ public final class PolishEngine {
         return Date() < _cloudRelayCircuitOpenUntil
     }
 
-    public func markCloudRelayDegraded(seconds: TimeInterval = 1800) {
-        let until = Date().addingTimeInterval(seconds)
+    /// Requires 2 consecutive failures before tripping a short 180s in-memory circuit breaker
+    /// so a single network blip never silently redirects the user onto their personal BYOK key for 30 minutes.
+    public func markCloudRelayDegraded(seconds: TimeInterval = 180) {
         metricsLock.lock()
-        _cloudRelayCircuitOpenUntil = until
+        _cloudRelayConsecutiveFailures += 1
+        if _cloudRelayConsecutiveFailures >= 2 {
+            _cloudRelayCircuitOpenUntil = Date().addingTimeInterval(seconds)
+            _cloudRelayConsecutiveFailures = 0
+        }
         metricsLock.unlock()
-        UserDefaults.standard.set(until.timeIntervalSince1970, forKey: Self.cloudRelayCircuitDefaultsKey)
+    }
+
+    public func recordCloudRelaySuccess() {
+        metricsLock.lock()
+        _cloudRelayConsecutiveFailures = 0
+        _cloudRelayCircuitOpenUntil = .distantPast
+        metricsLock.unlock()
     }
 
     private func recordLastPolishTotalMs(_ ms: Int) {
@@ -955,10 +965,16 @@ public final class PolishEngine {
             fewShotTurns: [ChatFewShotTurn] = [],
             streamCallback: (@MainActor (String, Bool) -> Void)?
         ) async throws -> (raw: String, firstTokenMs: Int, usedConfig: LLMConfig, usedKey: String) {
-            var primaryEmittedChunk = false
+            final class LockedFlag: @unchecked Sendable {
+                private let lock = NSLock()
+                private var value = false
+                func setTrue() { lock.lock(); value = true; lock.unlock() }
+                func get() -> Bool { lock.lock(); defer { lock.unlock() }; return value }
+            }
+            let primaryEmittedFlag = LockedFlag()
             let trackedPrimaryChunk: (@MainActor (String, Bool) -> Void)? = streamCallback.map { cb in
                 { @MainActor chunk, isFirst in
-                    primaryEmittedChunk = true
+                    primaryEmittedFlag.setTrue()
                     cb(chunk, isFirst)
                 }
             }
@@ -996,11 +1012,14 @@ public final class PolishEngine {
                     config: config,
                     onStreamChunk: trackedPrimaryChunk
                 )
+                if isOfficialRelayURL {
+                    recordCloudRelaySuccess()
+                }
                 return (result, firstTokenMs, config, apiKey)
             } catch {
                 if Task.isCancelled { throw error }
                 if isOfficialRelayURL {
-                    markCloudRelayDegraded(seconds: 1800)
+                    markCloudRelayDegraded(seconds: 180)
                 }
                 if let fb = personalBYOKFallback,
                    hasUsableFallback,
@@ -1017,7 +1036,7 @@ public final class PolishEngine {
                         fewShotTurns: fewShotTurns,
                         context: screenContext,
                         config: fb.config,
-                        onStreamChunk: primaryEmittedChunk ? nil : streamCallback
+                        onStreamChunk: primaryEmittedFlag.get() ? nil : streamCallback
                     )
                     return (fbResult, fbFirstMs, fb.config, fallbackKeyClean)
                 }
@@ -1453,7 +1472,7 @@ public final class PolishEngine {
             )
         } catch {
             if config.baseURL.lowercased().contains("mykkai.com/api/llm") {
-                markCloudRelayDegraded(seconds: 1800)
+                markCloudRelayDegraded(seconds: 180)
             }
             if let fb = personalBYOKFallback, hasUsableFallback, fb.config.baseURL.lowercased() != config.baseURL.lowercased() {
                 usedCfg = fb.config
@@ -1501,9 +1520,9 @@ public final class PolishEngine {
     public static func recommendedDictateMaxTokens(rawLength: Int, model: String) -> Int {
         let len = max(1, rawLength)
         if isOpenAIReasoningFamilyModel(model) {
-            return min(1200, max(96, Int(Double(len) * 2.0) + 48))
+            return min(4096, max(96, Int(Double(len) * 2.0) + 48))
         }
-        return min(1200, max(64, Int(Double(len) * 1.8) + 24))
+        return min(4096, max(64, Int(Double(len) * 1.8) + 24))
     }
 
     /// Builds provider-optimized OpenAI-compatible payloads for DeepSeek, Volcengine Doubao, OpenAI (GPT-4.1 / GPT-5 / o-series), Google Gemini (2.5 / 3.x), DashScope Qwen, and Custom/Ollama endpoints.

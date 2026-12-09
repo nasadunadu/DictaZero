@@ -19,7 +19,6 @@ struct ClackBreedPalette {
     var customTailTip: NSColor? = nil
     var customNose: NSColor? = nil
     var customEarInner: NSColor? = nil
-    var dna: CatPhotoDNA? = nil
 
     var effectiveIrisRight: NSColor { irisRightOverride ?? iris }
 
@@ -70,77 +69,13 @@ struct ClackBreedPalette {
         }
     }
 
+    var bibCream: NSColor { isSilverTabby ? Self.hex(0xF6F7F5) : Self.hex(0xFFF4DF) }
+    var stripeDark: NSColor { isSilverTabby ? Self.hex(0x4E5355) : Self.hex(0xAA632F) }
+    var stripeMid: NSColor { isSilverTabby ? Self.hex(0x686E70) : Self.hex(0xBF8046) }
+    var tailTipLight: NSColor { isSilverTabby ? Self.hex(0xDFE3DF) : Self.hex(0xEFC394) }
+
     static func resolve(coat: CatCoatTheme, customSkin: SkinSpec? = nil) -> ClackBreedPalette {
-        guard let sk = customSkin, !sk.builtIn else {
-            return palette(for: coat)
-        }
-        func ns(_ c: SkinColor) -> NSColor {
-            NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a)
-        }
-        let p = sk.palette
-        let dna = sk.photoDNA
-        let primaryNS: NSColor = {
-            if let d = dna {
-                switch d.patternFamily {
-                case .tuxedoBicolor:
-                    return CatCoatCompiler.swiftUIColor(d.primaryFurHex)
-                case .ragdollBicolor:
-                    return hex(0xF5EFE6)
-                case .shaded:
-                    return CatCoatCompiler.swiftUIColor(d.primaryFurHex)
-                default:
-                    break
-                }
-            }
-            return ns(p.body)
-        }()
-        let darkBody = (p.body.luminance < 0.25)
-        let veryLightBody = (p.body.luminance > 0.72)
-        let edgeBase: NSColor = {
-            if veryLightBody { return hex(0x888178) }
-            if darkBody { return Self.lerpColor(primaryNS, hex(0x46434B), 0.36) }
-            return Self.lerpColor(primaryNS, hex(0x4A4039), 0.42)
-        }()
-        let leftIris = (p.irisLeft ?? p.iris).map(ns) ?? coat.recommendedEyeTheme.primaryColor
-        let rightIris = (p.irisRight ?? p.iris).map(ns) ?? leftIris
-        let whiskerCol = ns(p.whiskers)
-        let ptCol = sk.colorpoint ? p.points.map(ns) : nil
-        let isTabby = (p.stripes != nil && !sk.colorpoint) || dna?.patternFamily == .tabby || dna?.patternFamily == .tabbyBicolor
-
-        return ClackBreedPalette(
-            fur: primaryNS,
-            edge: edgeBase,
-            iris: leftIris,
-            whisker: whiskerCol,
-            point: ptCol,
-            tabby: isTabby,
-            isSilverTabby: p.body.luminance > 0.55,
-            irisRightOverride: rightIris,
-            customBib: p.belly.map(ns) ?? dna.map { CatCoatCompiler.swiftUIColor($0.secondaryFurHex) },
-            customStripe: p.stripes.map(ns) ?? dna.map { CatCoatCompiler.swiftUIColor($0.tertiaryFurHex) },
-            customTailBase: ns(p.tail),
-            customTailTip: p.tailTip.map(ns),
-            customNose: p.nose.map(ns),
-            customEarInner: p.earInner.map(ns),
-            dna: dna
-        )
-    }
-
-    var bibCream: NSColor {
-        if let customBib { return customBib }
-        return isSilverTabby ? Self.hex(0xF6F7F5) : Self.hex(0xFFF4DF)
-    }
-    var stripeDark: NSColor {
-        if let customStripe { return customStripe }
-        return isSilverTabby ? Self.hex(0x4E5355) : Self.hex(0xAA632F)
-    }
-    var stripeMid: NSColor {
-        if let customStripe { return Self.lerpColor(customStripe, fur, 0.22) }
-        return isSilverTabby ? Self.hex(0x686E70) : Self.hex(0xBF8046)
-    }
-    var tailTipLight: NSColor {
-        if let customTailTip { return customTailTip }
-        return isSilverTabby ? Self.hex(0xDFE3DF) : Self.hex(0xEFC394)
+        palette(for: coat)
     }
 
     static func hex(_ rgb: Int, alpha: CGFloat = 1.0) -> NSColor {
@@ -169,173 +104,6 @@ struct ClackBreedPalette {
 
 enum ClackRenderer {
     private static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-
-    // Precomputed static 3D keyboard geometry (`Vn()`)
-    private struct KeycapMesh {
-        let skirt: CGPath
-        let front: CGPath
-        let top: CGPath
-        let center: CGPoint
-        let xx: CGFloat, xy: CGFloat, yx: CGFloat, yy: CGFloat
-    }
-
-    private struct KeyboardMesh {
-        let boardEdge: CGPath
-        let boardTop: CGPath
-        let plate: CGPath
-        let caps: [(key: ClackKeyDef, up: KeycapMesh, down: KeycapMesh)]
-    }
-
-    private static let cachedKeyboard: KeyboardMesh = {
-        let kb = ClackStageConst.kbRect
-        let a = ClackStageConst.deckQuad(kb.minX, kb.minY, kb.width, kb.height, ClackStageConst.kbBaseZ)
-        let l = ClackStageConst.deckQuad(kb.minX, kb.minY, kb.width, kb.height, 0)
-        let boardEdge = roundedPoly([a[0], a[1], a[2], l[2], l[3], a[3]], radius: 3.1)
-        let boardTop = roundedPoly(a, radius: 3.1)
-        let plate = roundedPoly(
-            ClackStageConst.deckQuad(kb.minX + 5, kb.minY + 5, kb.width - 10, kb.height - 10, ClackStageConst.kbBaseZ),
-            radius: 2.0
-        )
-        func buildCap(_ k: ClackKeyDef, pressed: Bool) -> KeycapMesh {
-            let zTop = ClackStageConst.capTopZ - (pressed ? 1.9 : 0.0)
-            let sx: CGFloat = 1.15
-            let sy: CGFloat = min(1.05, k.height * 0.12)
-            let i = ClackStageConst.deckQuad(k.x, k.y, k.width, k.height, ClackStageConst.kbBaseZ)
-            let r = ClackStageConst.deckQuad(k.x + sx, k.y + sy, k.width - 2 * sx, k.height - 2 * sy, zTop)
-            let cx = k.x + k.width * 0.5
-            let cy = k.y + k.height * 0.5
-            let h = ClackStageConst.projectDeck(cx, cy, zTop)
-            let u = ClackStageConst.projectDeck(cx + 1, cy, zTop)
-            let d = ClackStageConst.projectDeck(cx, cy + 1, zTop)
-            return KeycapMesh(
-                skirt: roundedPoly([r[0], r[1], i[1], i[2], i[3], i[0]], radius: 0.75),
-                front: roundedPoly([r[3], r[2], i[2], i[3]], radius: 0.55),
-                top: roundedPoly(r, radius: 0.85),
-                center: h,
-                xx: h.x - u.x, xy: h.y - u.y,
-                yx: h.x - d.x, yy: h.y - d.y
-            )
-        }
-        let sortedKeys = ClackKeyboardMap.keys.sorted { $0.y < $1.y }
-        let caps = sortedKeys.map { k in (k, buildCap(k, pressed: false), buildCap(k, pressed: true)) }
-        return KeyboardMesh(boardEdge: boardEdge, boardTop: boardTop, plate: plate, caps: caps)
-    }()
-
-    // MARK: - Main Draw Entry Point (In 564x480 Flipped Top-Down Logical Space)
-
-    static func drawStage(
-        in ctx: CGContext,
-        pose: ClackPose,
-        breed: CatCoatTheme,
-        handover: ClackHandoverFrame?,
-        customSkin: SkinSpec? = nil,
-        anchorX: CGFloat = ClackStageConst.overlayAnchorX,
-        anchorY: CGFloat = ClackStageConst.overlayAnchorY,
-        baseScale: CGFloat = ClackStageConst.overlayBaseScale,
-        whiteOutline: Bool = false,
-        showKeyLabels: Bool = true,
-        showKeyBubbles: Bool = true,
-        isDictationListening: Bool = false,
-        isMusicPlaying: Bool = false
-    ) {
-        let nowMs = CACurrentMediaTime() * 1000.0
-        ctx.saveGState()
-        ctx.setAllowsAntialiasing(true)
-        ctx.setShouldAntialias(true)
-        ctx.setLineJoin(.round)
-        ctx.setLineCap(.round)
-
-        ctx.translateBy(x: anchorX, y: anchorY)
-        ctx.scaleBy(x: baseScale, y: baseScale)
-        ctx.translateBy(x: -230.0, y: -405.0)
-
-        // 1. Soft radial ground shadows under cat(s), keyboard, and mouse
-        if let hf = handover {
-            let stageClip = CGRect(x: hf.leftEdge, y: -480, width: hf.rightEdge - hf.leftEdge, height: ClackStageConst.height * 3.0)
-            ctx.saveGState()
-            ctx.clip(to: stageClip)
-            for actor in [hf.resident, hf.visitor].compactMap({ $0 }) {
-                drawShadow(in: ctx, x: actor.x, y: actor.y, rx: 75, ry: 6, alpha: 0.23)
-            }
-            ctx.restoreGState()
-        } else {
-            drawShadow(in: ctx, x: 229, y: 330, rx: 75, ry: 6, alpha: 0.23)
-        }
-        drawShadow(in: ctx, x: 257, y: 382, rx: 140, ry: 7, alpha: 0.10)
-        drawShadow(in: ctx, x: pose.mouse.x - 4, y: pose.mouse.y + 20, rx: 19, ry: 4.3, alpha: 0.20)
-
-        // 2. Standing / Walking / Head-Butting Handover Cats OR Seated Cat Back Layer
-        var seatedPose: ClackPose? = (handover == nil) ? pose : nil
-        var seatedPal = ClackBreedPalette.resolve(coat: breed, customSkin: customSkin)
-
-        if let hf = handover {
-            let stageClip = CGRect(x: hf.leftEdge, y: -480, width: hf.rightEdge - hf.leftEdge, height: ClackStageConst.height * 3.0)
-            ctx.saveGState()
-            ctx.clip(to: stageClip)
-            let order: [ClackHandoverActor?] = (hf.resident.map { $0.y > hf.visitor.y } == true)
-                ? [hf.visitor, hf.resident]
-                : [hf.resident, hf.visitor]
-            for maybeActor in order {
-                guard let actor = maybeActor else { continue }
-                if actor.stand > 0 {
-                    drawWithOptionalStickerOutline(
-                        in: ctx,
-                        bounds: CGRect(x: actor.x - 145, y: actor.y - 255, width: 290, height: 275),
-                        enabled: whiteOutline
-                    ) { subCtx in
-                        drawStandingHandoverCat(in: subCtx, actor: actor)
-                    }
-                } else {
-                    seatedPose = ClackHandoverDirector.blendWorkingPose(actor, livePose: pose)
-                    seatedPal = ClackBreedPalette.resolve(coat: actor.breed, customSkin: actor.customSkin)
-                }
-            }
-            ctx.restoreGState()
-        }
-
-        if let sp = seatedPose {
-            if whiteOutline {
-                drawOuterStickerHaloOnly(
-                    in: ctx,
-                    bounds: CGRect(x: 95, y: 36, width: 295, height: 315)
-                ) { subCtx in
-                    drawSeatedTail(in: subCtx, pose: sp, pal: seatedPal)
-                    drawSeatedBody(in: subCtx, pose: sp, pal: seatedPal)
-                    drawCatHead(in: subCtx, pose: sp, pal: seatedPal, tension: 0, profile: 0, bodyClip: nil)
-                }
-            }
-            drawSeatedTail(in: ctx, pose: sp, pal: seatedPal)
-            drawSeatedBody(in: ctx, pose: sp, pal: seatedPal)
-        }
-
-        // 3. 3D Perspective Mechanical Keyboard & Mouse
-        drawKeyboard(in: ctx, pose: pose, showKeyLabels: showKeyLabels, nowMs: nowMs)
-        drawMouse(in: ctx, pose: pose, nowMs: nowMs)
-
-        // 4. Reaching Front Arms + 3D Head & Expressive Eyes (drawn cleanly without inner-arm white cutout borders!)
-        if let sp = seatedPose {
-            drawReachingArm(in: ctx, pose: sp, isLeft: true, pal: seatedPal)
-            drawReachingArm(in: ctx, pose: sp, isLeft: false, pal: seatedPal)
-            drawCatHead(in: ctx, pose: sp, pal: seatedPal, tension: 0, profile: 0, bodyClip: nil)
-
-            if isMusicPlaying && handover == nil {
-                drawMusicNotes(in: ctx, pose: sp)
-            }
-            if isDictationListening && handover == nil {
-                drawVoiceListeningPill(in: ctx, pose: sp)
-            }
-        }
-
-        // 5. Floating Keycap Bubbles & Sleep 'z's
-        if handover == nil && showKeyBubbles && !pose.bubbles.isEmpty {
-            drawBubbles(in: ctx, bubbles: pose.bubbles, nowMs: nowMs)
-        }
-        if handover == nil && pose.sleeping {
-            drawSleepZs(in: ctx, time: pose.time)
-        }
-
-        ctx.restoreGState()
-    }
 
     // MARK: - KuroCat Desk Seamless Integration (1:1 Clack-Clack Handover Behind KuroCat Keyboard!)
 
@@ -614,172 +382,9 @@ enum ClackRenderer {
         ctx.restoreGState()
     }
 
-    // MARK: - 3D Perspective Keyboard (`Qn`) & Mouse (`Zn`)
-
-    private static func drawKeyboard(in ctx: CGContext, pose: ClackPose, showKeyLabels: Bool, nowMs: Double) {
-        let kb = cachedKeyboard
-        fillPath(ctx, kb.boardEdge, ClackBreedPalette.hex(0x232226))
-        fillPath(ctx, kb.boardTop, ClackBreedPalette.hex(0x39373B))
-        fillPath(ctx, kb.plate, ClackBreedPalette.hex(0xABA69D))
-
-        for item in kb.caps {
-            let k = item.key
-            let isDown = pose.pressed.contains(k.code) || (nowMs - (pose.flashes[k.code] ?? 0) < 135.0)
-            let mesh = isDown ? item.down : item.up
-            let isAccent = (k.code == "Escape" || k.code == "Enter")
-
-            let skirtCol = isDown ? 0xB6C36B : (isAccent ? 0xD8A358 : 0xD3CDBF)
-            let frontCol = isDown ? 0x98A454 : (isAccent ? 0xB88948 : 0xB7B0A4)
-            let topCol   = isDown ? 0xD8EA82 : (isAccent ? 0xF6BF60 : 0xFAF8F1)
-
-            fillPath(ctx, mesh.skirt, ClackBreedPalette.hex(skirtCol))
-            fillPath(ctx, mesh.front, ClackBreedPalette.hex(frontCol))
-            fillPath(ctx, mesh.top, ClackBreedPalette.hex(topCol))
-
-            if showKeyLabels && !k.label.isEmpty {
-                ctx.saveGState()
-                ctx.concatenate(CGAffineTransform(a: mesh.xx, b: mesh.xy, c: mesh.yx, d: mesh.yy, tx: mesh.center.x, ty: mesh.center.y))
-                NSGraphicsContext.saveGraphicsState()
-                NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-                let fontSize: CGFloat = k.height < 6.0 ? 4.0 : 6.0
-                let attrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: fontSize, weight: .medium),
-                    .foregroundColor: ClackBreedPalette.hex(0x5C5752)
-                ]
-                let ns = NSAttributedString(string: k.label, attributes: attrs)
-                let sz = ns.size()
-                ns.draw(at: CGPoint(x: -sz.width * 0.5, y: -sz.height * 0.5))
-                NSGraphicsContext.restoreGraphicsState()
-                ctx.restoreGState()
-            }
-        }
-    }
-
-    private static func drawMouse(in ctx: CGContext, pose: ClackPose, nowMs: Double) {
-        let base = ClackStageConst.unprojectDeck(CGPoint(x: pose.mouse.x, y: pose.mouse.y + 7.0))
-        func o(_ dx: CGFloat, _ dy: CGFloat, _ z: CGFloat = 0) -> CGPoint {
-            ClackStageConst.projectDeck(base.x + dx, base.y + dy, z)
-        }
-        let body = CGMutablePath()
-        let a = o(0, -23, 10)
-        let l = o(0, 27, 3)
-        body.move(to: a)
-        body.addCurve(to: o(21, -1, 8), control1: o(12, -23, 11), control2: o(21, -14, 11))
-        body.addCurve(to: o(17, 17, 4), control1: o(21, 6, 7), control2: o(19, 13, 5))
-        body.addCurve(to: l, control1: o(14, 24, 3), control2: o(7, 27, 3))
-        body.addCurve(to: o(-17, 17, 4), control1: o(-7, 27, 3), control2: o(-14, 24, 3))
-        body.addCurve(to: o(-21, -1, 8), control1: o(-19, 13, 5), control2: o(-21, 6, 7))
-        body.addCurve(to: a, control1: o(-21, -14, 11), control2: o(-12, -23, 11))
-        body.closeSubpath()
-
-        ctx.saveGState()
-        ctx.translateBy(x: 0, y: 2.7)
-        fillPath(ctx, body, ClackBreedPalette.hex(0xA69E96))
-        ctx.setStrokeColor(ClackBreedPalette.hex(0x625D5B).cgColor)
-        ctx.setLineWidth(1.1)
-        ctx.addPath(body)
-        ctx.strokePath()
-        ctx.restoreGState()
-
-        let hCenter = o(-8, -12, 12)
-        if let rGrad = linearGradient([
-            (0.0, ClackBreedPalette.hex(0xFFFDF6)),
-            (0.55, ClackBreedPalette.hex(0xF5F1E8)),
-            (1.0, ClackBreedPalette.hex(0xDAD4CA))
-        ]) {
-            ctx.saveGState()
-            ctx.addPath(body)
-            ctx.clip()
-            ctx.drawRadialGradient(rGrad, startCenter: hCenter, startRadius: 1.0, endCenter: hCenter, endRadius: max(8, l.y - a.y), options: [.drawsAfterEndLocation])
-            ctx.restoreGState()
-        }
-
-        func btnDown(_ code: String) -> Bool {
-            pose.buttons.contains(code) || (nowMs - (pose.flashes[code] ?? 0) < 135.0)
-        }
-        let cMid = o(0, 0, 10)
-        ctx.saveGState()
-        ctx.addPath(body)
-        ctx.clip()
-
-        for (code, side) in [("MouseLeft", CGFloat(1)), ("MouseRight", CGFloat(-1))] {
-            let seam = CGMutablePath()
-            seam.move(to: cMid)
-            seam.addCurve(to: o(side * 24, 4, 6), control1: o(side * 6, 0, 10), control2: o(side * 13, 3, 8))
-            let btn = CGMutablePath()
-            btn.addPath(seam)
-            btn.addLine(to: o(side * 26, 32))
-            btn.addLine(to: o(0, 32))
-            btn.addLine(to: l)
-            btn.addCurve(to: cMid, control1: o(0, 20, 5), control2: o(0, 8, 10))
-            btn.closeSubpath()
-            fillPath(ctx, btn, btnDown(code) ? ClackBreedPalette.hex(0xD8E58E) : NSColor(srgbRed: 1, green: 253/255, blue: 247/255, alpha: 0.38))
-            ctx.setStrokeColor(ClackBreedPalette.hex(0xCEC7BB).cgColor)
-            ctx.setLineWidth(0.8)
-            ctx.addPath(seam)
-            ctx.strokePath()
-        }
-
-        let midLine = CGMutablePath()
-        midLine.move(to: cMid)
-        midLine.addCurve(to: l, control1: o(0, 8, 10), control2: o(0, 20, 5))
-        ctx.setStrokeColor(ClackBreedPalette.hex(0xB6AEA3).cgColor)
-        ctx.setLineWidth(1.05)
-        ctx.addPath(midLine)
-        ctx.strokePath()
-
-        let pWheel = o(0, 15, 7.5)
-        let gWheel = o(0, 18, 6.5)
-        let wScale = max(0.2, o(1, 15, 7.5).x - pWheel.x)
-        ctx.saveGState()
-        ctx.translateBy(x: pWheel.x, y: pWheel.y)
-        ctx.rotate(by: atan2(pWheel.x - gWheel.x, gWheel.y - pWheel.y))
-        ctx.scaleBy(x: wScale, y: wScale)
-        fillPath(ctx, CGPath(roundedRect: CGRect(x: -3, y: -5.2, width: 6, height: 10.4), cornerWidth: 3, cornerHeight: 3, transform: nil), ClackBreedPalette.hex(0x756B60))
-        let wheelActive = ["MouseMiddle", "WheelUp", "WheelDown"].contains(where: btnDown)
-        fillPath(ctx, CGPath(roundedRect: CGRect(x: -2.05, y: -4.45, width: 4.1, height: 8.4), cornerWidth: 2.05, cornerHeight: 2.05, transform: nil), ClackBreedPalette.hex(wheelActive ? 0xB58A3D : 0xE0B56B))
-        ctx.restoreGState()
-        ctx.restoreGState()
-
-        ctx.setStrokeColor(ClackBreedPalette.hex(0x7D766E).cgColor)
-        ctx.setLineWidth(0.95)
-        ctx.addPath(body)
-        ctx.strokePath()
-    }
-
     // MARK: - Tabby Markings (`re`, `Ze`, `je`, `jn`) & Seated Cat (`ts`, `en`, `Ms`, `ns`)
 
     private static func tabbyLegStops(pal: ClackBreedPalette, isRight: Bool, farBlend: CGFloat = 0) -> [(CGFloat, NSColor)] {
-        if let dna = pal.dna {
-            let baseFur = ClackBreedPalette.lerpColor(pal.fur, ClackBreedPalette.hex(0x23201E), farBlend * 0.28)
-            let bandCol = ClackBreedPalette.lerpColor(pal.stripeDark, ClackBreedPalette.hex(0x101012), farBlend * 0.22)
-            let sockCol = ClackBreedPalette.lerpColor(pal.bibCream, ClackBreedPalette.hex(0xE8E4DC), farBlend * 0.25)
-            let sockStyle = isRight ? dna.frontRightSock : dna.frontLeftSock
-            switch sockStyle {
-            case .none:
-                return [
-                    (0.0, baseFur), (0.20, baseFur),
-                    (0.22, bandCol), (0.29, bandCol),
-                    (0.31, baseFur), (0.39, baseFur),
-                    (0.41, bandCol), (0.48, bandCol),
-                    (0.50, baseFur), (0.58, baseFur),
-                    (0.60, bandCol), (0.67, bandCol),
-                    (0.69, baseFur), (0.76, baseFur),
-                    (0.78, bandCol), (0.85, bandCol),
-                    (0.87, baseFur), (1.0, baseFur)
-                ]
-            case .mitten, .highSock:
-                let cut: CGFloat = (sockStyle == .highSock) ? 0.62 : (isRight ? 0.78 : 0.82)
-                return [
-                    (0.0, baseFur), (0.22, baseFur),
-                    (0.24, bandCol), (0.31, bandCol),
-                    (0.33, baseFur), (0.43, baseFur),
-                    (0.45, bandCol), (0.52, bandCol),
-                    (0.54, baseFur), (cut, baseFur),
-                    (cut + 0.02, sockCol), (1.0, sockCol)
-                ]
-            }
-        }
         let baseFur = ClackBreedPalette.lerpColor(pal.fur, pal.isSilverTabby ? ClackBreedPalette.hex(0x9FA5A0) : ClackBreedPalette.hex(0xBE8046), farBlend)
         let bandCol = ClackBreedPalette.lerpColor(
             pal.isSilverTabby ? ClackBreedPalette.hex(0x555A5C) : ClackBreedPalette.hex(0xBF7C40),
@@ -809,25 +414,12 @@ enum ClackRenderer {
         ctx.saveGState()
         ctx.setLineWidth(width)
         ctx.setLineCap(.butt)
-        let segments: [(CGFloat, CGFloat, NSColor)]
-        let tipCapColor: NSColor
-        if let _ = pal.dna {
-            // Tabby & tabby-bicolor tail tips are rich solid dark `pal.stripeDark`
-            segments = [
-                (0.06, 0.19, pal.stripeDark),
-                (0.31, 0.44, pal.stripeDark),
-                (0.56, 0.69, pal.stripeDark),
-                (0.79, 1.00, pal.stripeDark)
-            ]
-            tipCapColor = pal.stripeDark
-        } else {
-            segments = [
-                (0.08, 0.24, pal.stripeDark),
-                (0.46, 0.64, pal.stripeDark),
-                (0.82, 1.00, pal.tailTipLight)
-            ]
-            tipCapColor = pal.tailTipLight
-        }
+        let segments: [(CGFloat, CGFloat, NSColor)] = [
+            (0.08, 0.24, pal.stripeDark),
+            (0.46, 0.64, pal.stripeDark),
+            (0.82, 1.00, pal.tailTipLight)
+        ]
+        let tipCapColor = pal.tailTipLight
         for (a, l, col) in segments {
             ctx.beginPath()
             ctx.move(to: eval(a))
@@ -845,77 +437,6 @@ enum ClackRenderer {
     private static func drawTabbyBodyBibAndStripes(in ctx: CGContext, pal: ClackBreedPalette, standBlend e: CGFloat, mapPt: (CGFloat, CGFloat) -> CGPoint) {
         func s(_ o: CGFloat, _ i: CGFloat, _ r: CGFloat, _ a: CGFloat) -> CGPoint {
             mapPt(o + (r - o) * e, i + (a - i) * e)
-        }
-        if let dna = pal.dna {
-            let bib = CGMutablePath()
-            var hasBib = false
-            switch dna.chestBib {
-            case .none:
-                break
-            case .locket:
-                hasBib = true
-                bib.move(to: s(-20, -172, 66, -135))
-                bib.addQuadCurve(to: s(0, -126, 63, -108), control: s(-18, -142, 63, -120))
-                bib.addQuadCurve(to: s(20, -172, 82, -136), control: s(18, -142, 84, -120))
-                bib.closeSubpath()
-            case .triangleCollar:
-                hasBib = true
-                // Crisp inverted-triangle white throat kerchief (`倒三角白领巾`) + narrow lower belly wisp!
-                bib.move(to: s(-44, -190, 64, -142))
-                bib.addQuadCurve(to: s(0, -108, 62, -102), control: s(-26, -144, 63, -118))
-                bib.addQuadCurve(to: s(45, -190, 86, -143), control: s(26, -144, 92, -118))
-                bib.closeSubpath()
-                if e < 0.35 {
-                    let wisp = CGMutablePath()
-                    wisp.move(to: s(-8, -68, 60, -88))
-                    wisp.addQuadCurve(to: s(0, -12, 62, -76), control: s(-11, -36, 58, -82))
-                    wisp.addQuadCurve(to: s(8, -68, 68, -88), control: s(11, -36, 66, -82))
-                    wisp.closeSubpath()
-                    bib.addPath(wisp)
-                }
-            case .fullBib:
-                hasBib = true
-                bib.move(to: s(-46, -190, 64, -141))
-                bib.addCurve(to: s(-13, -109, 60, -98), control1: s(-32, -155, 67, -122), control2: s(-16, -145, 62, -107))
-                bib.addCurve(to: s(-38, 3, 58, -75), control1: s(-12, -41, 58, -92), control2: s(-26, -18, 57, -83))
-                bib.addLine(to: s(37, 3, 80, -73))
-                bib.addLine(to: s(13, -109, 97, -79))
-                bib.addQuadCurve(to: s(48, -190, 86, -143), control: s(16, -144, 106, -98))
-                bib.closeSubpath()
-            }
-
-            if hasBib {
-                fillPath(ctx, bib, pal.bibCream)
-            }
-
-            ctx.saveGState()
-            if hasBib {
-                let exterior = CGMutablePath()
-                exterior.addRect(CGRect(x: -2048, y: -2048, width: 4096, height: 4096))
-                exterior.addPath(bib)
-                ctx.addPath(exterior)
-                ctx.clip(using: .evenOdd)
-            }
-
-            ctx.setFillColor(pal.stripeDark.withAlphaComponent(0.90).cgColor)
-            let innerReach: CGFloat = (dna.chestBib == .fullBib) ? 34.0 : 12.0
-            // Chest necklace sweep + 5 bold mackerel rib stripes on both flanks
-            for side in [-1.0, 1.0] as [CGFloat] {
-                for idx in 0..<5 {
-                    let r = -148.0 + 24.0 * CGFloat(idx)
-                    let a = -74.0 + 23.0 * CGFloat(idx) + (side + 1.0) * 6.0
-                    let inX = (idx == 0) ? 4.0 : innerReach
-                    let st = CGMutablePath()
-                    st.move(to: s(side * 74, r, a, -192))
-                    st.addQuadCurve(to: s(side * inX, r + 15, a + 7, -120 + CGFloat(idx % 2) * 11), control: s(side * 44, r + 18, a - 5, -148))
-                    st.addQuadCurve(to: s(side * 75, r + 10, a + 13, -192), control: s(side * 46, r + 27, a + 10, -152))
-                    st.closeSubpath()
-                    ctx.addPath(st)
-                    ctx.fillPath()
-                }
-            }
-            ctx.restoreGState()
-            return
         }
 
         let bib = CGMutablePath()
@@ -975,29 +496,7 @@ enum ClackRenderer {
         ctx.restoreGState()
 
         if pal.tabby {
-            if pal.dna != nil {
-                // Basal tail tiger rings on the inner segment `[282,288]..[325,279+s]`
-                ctx.saveGState()
-                ctx.setLineWidth(17.0)
-                ctx.setLineCap(.butt)
-                ctx.setStrokeColor(pal.stripeDark.cgColor)
-                for (x0, y0, x1, y1) in [(294.0, 288.5, 304.0, 289.0 + s * 0.25), (312.0, 286.5 + s * 0.55, 321.0, 281.5 + s * 0.85)] as [(CGFloat, CGFloat, CGFloat, CGFloat)] {
-                    ctx.beginPath()
-                    ctx.move(to: CGPoint(x: x0, y: y0))
-                    ctx.addLine(to: CGPoint(x: x1, y: y1))
-                    ctx.strokePath()
-                }
-                ctx.restoreGState()
-            }
             drawTabbyTailRings(in: ctx, pal: pal, p0: [325, 279 + s], p1: [335, 262 + s], p2: [343, 252 + o], p3: [363, 252 + o], width: 17.0)
-        } else if let dna = pal.dna, dna.tailTipDip || dna.patternFamily == .calico || dna.patternFamily == .shaded {
-            let tipCol: NSColor = {
-                switch dna.patternFamily {
-                case .calico, .shaded: return CatCoatCompiler.swiftUIColor(dna.tertiaryFurHex)
-                default: return CatCoatCompiler.swiftUIColor(dna.secondaryFurHex)
-                }
-            }()
-            fillEllipse(ctx, x: 360, y: 253 + o, rx: 10.5, ry: 9.0, color: tipCol)
         }
     }
 
@@ -1021,7 +520,6 @@ enum ClackRenderer {
 
     private static func drawPawMarking(_ ctx: CGContext, pal: ClackBreedPalette, x: CGFloat, y: CGFloat) {
         if pal.tabby {
-            if let dna = pal.dna, !dna.hindSocks { return }
             fillEllipse(ctx, x: x, y: y, rx: 14, ry: 14, color: pal.bibCream)
             return
         }
@@ -1079,79 +577,6 @@ enum ClackRenderer {
             drawPawMarking(ctx, pal: pal, x: hindFeet.left.marking[0], y: hindFeet.left.marking[1])
             drawPawMarking(ctx, pal: pal, x: hindFeet.right.marking[0], y: hindFeet.right.marking[1])
             ctx.restoreGState()
-        } else if let dna = pal.dna {
-            ctx.saveGState()
-            ctx.addPath(path)
-            ctx.clip()
-            if dna.patternFamily == .shaded {
-                let dorsal = CatCoatCompiler.swiftUIColor(dna.primaryFurHex)
-                let cream = CatCoatCompiler.swiftUIColor(dna.secondaryFurHex)
-                fillPathWithLinearGradient(
-                    ctx,
-                    path: path,
-                    start: CGPoint(x: 245, y: 155),
-                    end: CGPoint(x: 215, y: 318),
-                    stops: [(0.0, dorsal), (0.56, ClackBreedPalette.lerpColor(dorsal, cream, 0.72)), (1.0, cream)]
-                )
-            } else {
-                drawCustomDNABodyMarkings(in: ctx, dna: dna, pal: pal, standBlend: 0) { u, d in o(231 + u, 330 + d) }
-            }
-            if dna.hindSocks || dna.patternFamily == .shaded || dna.patternFamily == .ragdollBicolor {
-                let sockC = ClackBreedPalette.hex(0xF6F2EA)
-                fillEllipse(ctx, x: hindFeet.left.marking[0], y: hindFeet.left.marking[1], rx: 14, ry: 14, color: sockC)
-                fillEllipse(ctx, x: hindFeet.right.marking[0], y: hindFeet.right.marking[1], rx: 14, ry: 14, color: sockC)
-            }
-            ctx.restoreGState()
-        }
-    }
-
-    private static func drawCustomDNABodyMarkings(
-        in ctx: CGContext,
-        dna: CatPhotoDNA,
-        pal: ClackBreedPalette,
-        standBlend e: CGFloat,
-        mapPt: (CGFloat, CGFloat) -> CGPoint
-    ) {
-        func s(_ ox: CGFloat, _ oy: CGFloat, _ rx: CGFloat, _ ry: CGFloat) -> CGPoint {
-            mapPt(ox + (rx - ox) * e, oy + (ry - oy) * e)
-        }
-        let milk = ClackBreedPalette.hex(0xF6F2EA)
-        if dna.chestBib == .fullBib || dna.patternFamily == .ragdollBicolor || dna.patternFamily == .shaded {
-            let bibCol = dna.patternFamily == .shaded ? CatCoatCompiler.swiftUIColor(dna.secondaryFurHex) : milk
-            let bib = CGMutablePath()
-            bib.move(to: s(-44, -188, 64, -141))
-            bib.addCurve(to: s(-14, -108, 60, -98), control1: s(-30, -152, 67, -122), control2: s(-16, -142, 62, -107))
-            bib.addCurve(to: s(-36, 3, 58, -75), control1: s(-12, -40, 58, -92), control2: s(-26, -18, 57, -83))
-            bib.addLine(to: s(36, 3, 80, -73))
-            bib.addLine(to: s(14, -108, 97, -79))
-            bib.addQuadCurve(to: s(46, -188, 86, -143), control: s(16, -142, 106, -98))
-            bib.closeSubpath()
-            fillPath(ctx, bib, bibCol)
-        } else if dna.chestBib == .locket {
-            let lk = s(0, -152, 74, -118)
-            fillEllipse(ctx, x: lk.x, y: lk.y, rx: 16, ry: 13, color: milk)
-        }
-
-        if dna.patternFamily == .calico {
-            let ginger = CatCoatCompiler.swiftUIColor(dna.secondaryFurHex)
-            let ink = CatCoatCompiler.swiftUIColor(dna.tertiaryFurHex)
-            let p1 = s(-54, -92, -26, -150)
-            fillEllipse(ctx, x: p1.x, y: p1.y, rx: 32, ry: 26, color: ginger, rotation: -0.25)
-            let p2 = s(52, -125, 22, -156)
-            fillEllipse(ctx, x: p2.x, y: p2.y, rx: 28, ry: 24, color: ink, rotation: 0.28)
-        } else if dna.patternFamily == .tortoiseshell {
-            let amber = CatCoatCompiler.swiftUIColor(dna.secondaryFurHex).withAlphaComponent(0.84)
-            let gold = CatCoatCompiler.swiftUIColor(dna.tertiaryFurHex).withAlphaComponent(0.74)
-            for (ox, oy, rx, ry, col, rot) in [
-                (-44.0, -118.0, 20.0, 15.0, amber, -0.3),
-                (-16.0, -76.0, 16.0, 12.0, gold, 0.2),
-                (34.0, -110.0, 21.0, 16.0, amber, 0.25),
-                (14.0, -146.0, 15.0, 12.0, gold, -0.2),
-                (48.0, -64.0, 18.0, 14.0, amber, 0.15)
-            ] as [(CGFloat, CGFloat, CGFloat, CGFloat, NSColor, CGFloat)] {
-                let pt = s(ox, oy, ox * 0.45, oy - 28.0)
-                fillEllipse(ctx, x: pt.x, y: pt.y, rx: rx, ry: ry, color: col, rotation: rot)
-            }
         }
     }
 
@@ -1278,11 +703,10 @@ enum ClackRenderer {
         } else {
             edgeRGB = (234.0 / 255.0, 232.0 / 255.0, 227.0 / 255.0)
         }
-        let hasCustomDNA = (r.dna != nil)
         let strokeStops: [(CGFloat, NSColor)] = [
             (0.28, NSColor(srgbRed: edgeRGB.0, green: edgeRGB.1, blue: edgeRGB.2, alpha: 0)),
-            (0.55, hasCustomDNA ? r.edge.withAlphaComponent(0.55) : NSColor(srgbRed: edgeRGB.0, green: edgeRGB.1, blue: edgeRGB.2, alpha: 0.65)),
-            (1.0, (r.point != nil || r.tabby || hasCustomDNA) ? r.edge : ClackBreedPalette.hex(0xEEECE6))
+            (0.55, NSColor(srgbRed: edgeRGB.0, green: edgeRGB.1, blue: edgeRGB.2, alpha: 0.65)),
+            (1.0, (r.point != nil || r.tabby) ? r.edge : ClackBreedPalette.hex(0xEEECE6))
         ]
         if d > 0.001 {
             ctx.saveGState()
@@ -1328,39 +752,14 @@ enum ClackRenderer {
                 strokePathWithLinearGradient(ctx, path: spine, lineWidth: i * 2.0 * d, start: gs, end: ge, stops: stops)
             }
         } else {
-            let isShaded = (r.dna?.patternFamily == .shaded)
-            let hasSock: Bool = {
-                guard let dna = r.dna else { return false }
-                if dna.patternFamily == .ragdollBicolor { return true }
-                return h ? (dna.frontRightSock != .none) : (dna.frontLeftSock != .none)
-            }()
-            if isShaded, let dna = r.dna {
-                let dorsal = CatCoatCompiler.swiftUIColor(dna.primaryFurHex)
-                let cream = CatCoatCompiler.swiftUIColor(dna.secondaryFurHex)
-                let stops: [(CGFloat, NSColor)] = [(0.0, ClackBreedPalette.lerpColor(dorsal, cream, 0.45)), (0.65, cream), (1.0, cream)]
-                fillPathWithLinearGradient(ctx, path: path, start: n, end: o, stops: stops)
-                if d > 0.001 {
-                    strokePathWithLinearGradient(ctx, path: spine, lineWidth: i * 2.0 * d, start: n, end: o, stops: stops)
-                }
-            } else if hasSock {
-                let sockCol = ClackBreedPalette.hex(0xF6F2EA)
-                let stops: [(CGFloat, NSColor)] = [
-                    (0.0, r.fur), (0.68, r.fur), (0.76, sockCol), (1.0, sockCol)
-                ]
-                fillPathWithLinearGradient(ctx, path: path, start: n, end: o, stops: stops)
-                if d > 0.001 {
-                    strokePathWithLinearGradient(ctx, path: spine, lineWidth: i * 2.0 * d, start: n, end: o, stops: stops)
-                }
-            } else {
-                fillPath(ctx, path, r.fur)
-                if d > 0.001 {
-                    ctx.saveGState()
-                    ctx.setStrokeColor(r.fur.cgColor)
-                    ctx.setLineWidth(i * 2.0 * d)
-                    ctx.addPath(spine)
-                    ctx.strokePath()
-                    ctx.restoreGState()
-                }
+            fillPath(ctx, path, r.fur)
+            if d > 0.001 {
+                ctx.saveGState()
+                ctx.setStrokeColor(r.fur.cgColor)
+                ctx.setLineWidth(i * 2.0 * d)
+                ctx.addPath(spine)
+                ctx.strokePath()
+                ctx.restoreGState()
             }
         }
 
@@ -1677,20 +1076,8 @@ enum ClackRenderer {
                 return CGPoint(x: r[0], y: r[1])
             }
 
-            // Crown darkening + forehead M + double outer-eye/cheek stripes first, then clean white blaze on top!
-            if n.dna != nil {
-                let crownShade = CGMutablePath()
-                crownShade.move(to: mapHead(-36, -44, 2))
-                crownShade.addQuadCurve(to: mapHead(36, -44, 2), control: mapHead(0, -52, 0))
-                crownShade.addQuadCurve(to: mapHead(0, -18, 19), control: mapHead(22, -26, 12))
-                crownShade.addQuadCurve(to: mapHead(-36, -44, 2), control: mapHead(-22, -26, 12))
-                crownShade.closeSubpath()
-                fillPath(ctx, crownShade, n.stripeDark.withAlphaComponent(0.55))
-            }
-
             ctx.setFillColor(n.stripeDark.cgColor)
-            for fx in [-17.0, -7.0, 0.0, 7.0, 17.0] as [CGFloat] {
-                if n.dna == nil && fx == 0.0 { continue }
+            for fx in [-17.0, -7.0, 7.0, 17.0] as [CGFloat] {
                 let mid = abs(fx) < 9.0
                 let st = CGMutablePath()
                 st.move(to: mapHead(fx - 1.5, -42, 2))
@@ -1700,7 +1087,7 @@ enum ClackRenderer {
                 ctx.addPath(st)
                 ctx.fillPath()
             }
-            let cheekRows: [CGFloat] = (n.dna != nil) ? [4.0, 14.0, 23.0] : [8.0, 18.0]
+            let cheekRows: [CGFloat] = [8.0, 18.0]
             for side in [-1.0, 1.0] as [CGFloat] {
                 for sy in cheekRows {
                     let ck = CGMutablePath()
@@ -1713,54 +1100,14 @@ enum ClackRenderer {
                 }
             }
 
-            if let dna = n.dna {
-                switch dna.faceBlaze {
-                case .none, .sealMask:
-                    break
-                case .noseBridgeBlaze:
-                    // Narrow white flame rising strictly between inner eye corners (`x: ±5`), flaring below cheeks into puffy white whisker pads!
-                    let blaze = CGMutablePath()
-                    blaze.move(to: mapHead(0, -3, 25))
-                    blaze.addQuadCurve(to: mapHead(-8, 17, 25), control: mapHead(-4.5, 6, 25))
-                    blaze.addQuadCurve(to: mapHead(-48, 38, 4), control: mapHead(-22, 26, 18))
-                    blaze.addLine(to: mapHead(-65, 73, 0))
-                    blaze.addLine(to: mapHead(65, 73, 0))
-                    blaze.addLine(to: mapHead(48, 38, 4))
-                    blaze.addQuadCurve(to: mapHead(8, 17, 25), control: mapHead(22, 26, 18))
-                    blaze.addQuadCurve(to: mapHead(0, -3, 25), control: mapHead(4.5, 6, 25))
-                    blaze.closeSubpath()
-                    fillPath(ctx, blaze, n.bibCream)
-                case .invertedV:
-                    let spread = CGFloat(18.0 + dna.blazeWidth * 28.0)
-                    let blaze = CGMutablePath()
-                    blaze.move(to: mapHead(0, -9, 24))
-                    blaze.addQuadCurve(to: mapHead(-spread, 42, 5), control: mapHead(-spread * 0.52, 16, 20))
-                    blaze.addLine(to: mapHead(-65, 73, 0))
-                    blaze.addLine(to: mapHead(65, 73, 0))
-                    blaze.addLine(to: mapHead(spread, 42, 5))
-                    blaze.addQuadCurve(to: mapHead(0, -9, 24), control: mapHead(spread * 0.52, 16, 20))
-                    blaze.closeSubpath()
-                    fillPath(ctx, blaze, n.bibCream)
-                default:
-                    let muzzle = CGMutablePath()
-                    muzzle.move(to: mapHead(-52, 42, 3))
-                    muzzle.addCurve(to: mapHead(0, 29, 28), control1: mapHead(-35, 36, 12), control2: mapHead(-15, 35, 24))
-                    muzzle.addCurve(to: mapHead(52, 42, 3), control1: mapHead(14, 35, 24), control2: mapHead(36, 36, 12))
-                    muzzle.addLine(to: mapHead(65, 73, 0))
-                    muzzle.addLine(to: mapHead(-65, 73, 0))
-                    muzzle.closeSubpath()
-                    fillPath(ctx, muzzle, n.bibCream)
-                }
-            } else {
-                let muzzle = CGMutablePath()
-                muzzle.move(to: mapHead(-52, 42, 3))
-                muzzle.addCurve(to: mapHead(0, 31, 28), control1: mapHead(-35, 36, 12), control2: mapHead(-15, 37, 24))
-                muzzle.addCurve(to: mapHead(52, 42, 3), control1: mapHead(14, 37, 24), control2: mapHead(36, 36, 12))
-                muzzle.addLine(to: mapHead(65, 73, 0))
-                muzzle.addLine(to: mapHead(-65, 73, 0))
-                muzzle.closeSubpath()
-                fillPath(ctx, muzzle, n.bibCream)
-            }
+            let muzzle = CGMutablePath()
+            muzzle.move(to: mapHead(-52, 42, 3))
+            muzzle.addCurve(to: mapHead(0, 31, 28), control1: mapHead(-35, 36, 12), control2: mapHead(-15, 37, 24))
+            muzzle.addCurve(to: mapHead(52, 42, 3), control1: mapHead(14, 37, 24), control2: mapHead(36, 36, 12))
+            muzzle.addLine(to: mapHead(65, 73, 0))
+            muzzle.addLine(to: mapHead(-65, 73, 0))
+            muzzle.closeSubpath()
+            fillPath(ctx, muzzle, n.bibCream)
 
             // Cute pink triangle nose + `:3` mouth
             let noseP = CGMutablePath()
@@ -1770,17 +1117,6 @@ enum ClackRenderer {
             noseP.closeSubpath()
             fillPath(ctx, noseP, n.customNose ?? ClackBreedPalette.hex(0xAF6D57))
 
-            if n.dna != nil && o < 0.85 {
-                let ml = mapHead(-8, 28, 25), mm = mapHead(0, 25, 27), mr = mapHead(8, 28, 25)
-                ctx.saveGState()
-                ctx.setStrokeColor(ClackBreedPalette.hex(0x7A685C, alpha: 0.72).cgColor)
-                ctx.setLineWidth(1.3)
-                ctx.move(to: ml)
-                ctx.addQuadCurve(to: mm, control: CGPoint(x: (ml.x + mm.x) * 0.5, y: ml.y + 2.4))
-                ctx.addQuadCurve(to: mr, control: CGPoint(x: (mm.x + mr.x) * 0.5, y: mr.y + 2.4))
-                ctx.strokePath()
-                ctx.restoreGState()
-            }
 
             // Inner ear triangles
             for ear in [f, p] {
@@ -1793,210 +1129,6 @@ enum ClackRenderer {
                 ep.addLine(to: CGPoint(x: y[0], y: y[1]))
                 ep.closeSubpath()
                 fillPath(ctx, ep, n.customEarInner ?? ClackBreedPalette.hex(n.isSilverTabby ? 0xD8AEB4 : 0xE9AC83))
-            }
-            ctx.restoreGState()
-        } else if n.point == nil, let dna = n.dna {
-            // Custom Photo Cat 3D-Projected Blazes, Calico/Ragdoll/Tuxedo/Shaded Markings & Nose!
-            ctx.saveGState()
-            ctx.addPath(headFull)
-            ctx.clip()
-            let mapHead: (CGFloat, CGFloat, CGFloat) -> CGPoint = { vx, vy, vz in
-                let r = c(proj.project(vx, vy, vz), 17.0 + vx * 0.65 + vz * 0.45, vy * 0.91 + 7.0)
-                return CGPoint(x: r[0], y: r[1])
-            }
-            let milkCol = ClackBreedPalette.hex(0xF6F2EA)
-            let pCol = CatCoatCompiler.swiftUIColor(dna.primaryFurHex)
-            let sCol = CatCoatCompiler.swiftUIColor(dna.secondaryFurHex)
-            let tCol = CatCoatCompiler.swiftUIColor(dna.tertiaryFurHex)
-
-            switch dna.patternFamily {
-            case .calico:
-                let leftPatch = CGMutablePath()
-                leftPatch.move(to: mapHead(-2, -42, 4))
-                leftPatch.addQuadCurve(to: mapHead(-56, -24, 0), control: mapHead(-32, -44, 2))
-                leftPatch.addLine(to: mapHead(-56, 18, 2))
-                leftPatch.addQuadCurve(to: mapHead(-2, -16, 22), control: mapHead(-24, 14, 18))
-                leftPatch.closeSubpath()
-                fillPath(ctx, leftPatch, sCol)
-
-                let rightPatch = CGMutablePath()
-                rightPatch.move(to: mapHead(2, -42, 4))
-                rightPatch.addQuadCurve(to: mapHead(56, -24, 0), control: mapHead(32, -44, 2))
-                rightPatch.addLine(to: mapHead(56, 14, 2))
-                rightPatch.addQuadCurve(to: mapHead(2, -18, 22), control: mapHead(24, 10, 18))
-                rightPatch.closeSubpath()
-                fillPath(ctx, rightPatch, tCol)
-
-                let earL = CGMutablePath()
-                earL.move(to: CGPoint(x: f.outer[0], y: f.outer[1]))
-                appendEarCurve(earL, f, outerFirst: true)
-                earL.closeSubpath()
-                fillPath(ctx, earL, sCol)
-
-                let earR = CGMutablePath()
-                earR.move(to: CGPoint(x: p.inner[0], y: p.inner[1]))
-                appendEarCurve(earR, p, outerFirst: false)
-                earR.closeSubpath()
-                fillPath(ctx, earR, tCol)
-
-            case .ragdollBicolor:
-                for ear in [f, p] {
-                    let ep = CGMutablePath()
-                    if ear.side < 0 {
-                        ep.move(to: CGPoint(x: ear.outer[0], y: ear.outer[1]))
-                        appendEarCurve(ep, ear, outerFirst: true)
-                    } else {
-                        ep.move(to: CGPoint(x: ear.inner[0], y: ear.inner[1]))
-                        appendEarCurve(ep, ear, outerFirst: false)
-                    }
-                    ep.closeSubpath()
-                    fillPath(ctx, ep, pCol)
-                }
-                let spread = CGFloat(14.0 + dna.blazeWidth * 28.0)
-                for side in [-1.0, 1.0] as [CGFloat] {
-                    let cap = CGMutablePath()
-                    cap.move(to: mapHead(0, -42, 4))
-                    cap.addQuadCurve(to: mapHead(side * 58, -18, 0), control: mapHead(side * 34, -42, 2))
-                    cap.addLine(to: mapHead(side * 56, 22, 2))
-                    cap.addQuadCurve(to: mapHead(0, -14, 22), control: mapHead(side * spread, 16, 18))
-                    cap.closeSubpath()
-                    fillPath(ctx, cap, pCol)
-                }
-
-            case .tortoiseshell:
-                for (vx, vy, rx, ry, col) in [
-                    (-26.0, -26.0, 18.0, 14.0, sCol.withAlphaComponent(0.86)),
-                    (12.0, -24.0, 13.0, 10.0, tCol.withAlphaComponent(0.76)),
-                    (32.0, 12.0, 16.0, 13.0, sCol.withAlphaComponent(0.82)),
-                    (-34.0, 16.0, 14.0, 11.0, tCol.withAlphaComponent(0.74))
-                ] as [(CGFloat, CGFloat, CGFloat, CGFloat, NSColor)] {
-                    let pt = mapHead(vx, vy, 14)
-                    fillEllipse(ctx, x: pt.x, y: pt.y, rx: rx, ry: ry, color: col)
-                }
-                let earPatch = CGMutablePath()
-                earPatch.move(to: CGPoint(x: f.tip[0], y: f.tip[1]))
-                earPatch.addLine(to: CGPoint(x: f.outerTip[0], y: f.outerTip[1]))
-                earPatch.addLine(to: CGPoint(x: f.innerBase[0], y: f.innerBase[1]))
-                earPatch.closeSubpath()
-                fillPath(ctx, earPatch, sCol.withAlphaComponent(0.85))
-
-            case .shaded:
-                fillPathWithLinearGradient(
-                    ctx,
-                    path: headFull,
-                    start: CGPoint(x: 0, y: -48),
-                    end: CGPoint(x: 0, y: 46),
-                    stops: [(0.0, pCol), (0.58, ClackBreedPalette.lerpColor(pCol, sCol, 0.72)), (1.0, sCol)]
-                )
-                if dna.foreheadM {
-                    ctx.setFillColor(tCol.withAlphaComponent(0.36).cgColor)
-                    for fx in [-13.0, -4.0, 4.0, 13.0] as [CGFloat] {
-                        let st = CGMutablePath()
-                        st.move(to: mapHead(fx, -38, 4))
-                        st.addQuadCurve(to: mapHead(fx * 0.85, -16, 20), control: mapHead(fx - 3, -25, 15))
-                        st.addQuadCurve(to: mapHead(fx + 2.5, -38, 4), control: mapHead(fx + 3, -25, 15))
-                        st.closeSubpath()
-                        ctx.addPath(st)
-                        ctx.fillPath()
-                    }
-                }
-
-            default:
-                if o > 0.45 && dna.faceBlaze != .none && dna.faceBlaze != .sealMask {
-                    let profBlaze = CGMutablePath()
-                    profBlaze.move(to: CGPoint(x: 24, y: -6))
-                    profBlaze.addQuadCurve(to: CGPoint(x: 44, y: 18), control: CGPoint(x: 38, y: 4))
-                    profBlaze.addQuadCurve(to: CGPoint(x: 32, y: 50), control: CGPoint(x: 42, y: 38))
-                    profBlaze.addQuadCurve(to: CGPoint(x: 6, y: 48), control: CGPoint(x: 18, y: 52))
-                    profBlaze.addQuadCurve(to: CGPoint(x: 24, y: -6), control: CGPoint(x: 14, y: 18))
-                    profBlaze.closeSubpath()
-                    fillPath(ctx, profBlaze, milkCol)
-                } else {
-                    switch dna.faceBlaze {
-                    case .invertedV:
-                        let spread = CGFloat(16.0 + dna.blazeWidth * 32.0)
-                        let blaze = CGMutablePath()
-                        blaze.move(to: mapHead(0, -10, 24))
-                        blaze.addQuadCurve(to: mapHead(-spread, 44, 6), control: mapHead(-spread * 0.55, 16, 20))
-                        blaze.addLine(to: mapHead(-62, 72, 0))
-                        blaze.addLine(to: mapHead(62, 72, 0))
-                        blaze.addLine(to: mapHead(spread, 44, 6))
-                        blaze.addQuadCurve(to: mapHead(0, -10, 24), control: mapHead(spread * 0.55, 16, 20))
-                        blaze.closeSubpath()
-                        fillPath(ctx, blaze, milkCol)
-                    case .skewLeft, .skewRight:
-                        let dir: CGFloat = dna.faceBlaze == .skewLeft ? 1.0 : -1.0
-                        let blaze = CGMutablePath()
-                        blaze.move(to: mapHead(dir * 12, -8, 23))
-                        blaze.addQuadCurve(to: mapHead(-46, 42, 4), control: mapHead(-12, 18, 20))
-                        blaze.addLine(to: mapHead(-62, 72, 0))
-                        blaze.addLine(to: mapHead(62, 72, 0))
-                        blaze.addLine(to: mapHead(50, 36, 4))
-                        blaze.closeSubpath()
-                        fillPath(ctx, blaze, milkCol)
-                    case .helmetCap, .whiteMuzzle:
-                        let muzzle = CGMutablePath()
-                        let topY: CGFloat = dna.faceBlaze == .helmetCap ? 8.0 : 24.0
-                        muzzle.move(to: mapHead(-54, 42, 3))
-                        muzzle.addQuadCurve(to: mapHead(0, topY, 26), control: mapHead(-24, topY + 6, 18))
-                        muzzle.addQuadCurve(to: mapHead(54, 42, 3), control: mapHead(24, topY + 6, 18))
-                        muzzle.addLine(to: mapHead(65, 73, 0))
-                        muzzle.addLine(to: mapHead(-65, 73, 0))
-                        muzzle.closeSubpath()
-                        fillPath(ctx, muzzle, milkCol)
-                    case .splitHalf:
-                        let half = CGMutablePath()
-                        half.move(to: mapHead(0, -45, 4))
-                        half.addLine(to: mapHead(62, -42, 0))
-                        half.addLine(to: mapHead(62, 72, 0))
-                        half.addLine(to: mapHead(0, 72, 12))
-                        half.closeSubpath()
-                        fillPath(ctx, half, sCol)
-                    default:
-                        break
-                    }
-                }
-            }
-
-            let effectiveNose: NSColor? = {
-                if dna.patternFamily == .tortoiseshell {
-                    return ClackBreedPalette.hex(0xCA7F7A)
-                }
-                return n.customNose
-            }()
-            if let noseCol = effectiveNose, o < 0.85 {
-                let noseP = CGMutablePath()
-                noseP.move(to: mapHead(-4, 17, 26))
-                noseP.addQuadCurve(to: mapHead(4, 17, 26), control: mapHead(0, 15, 27))
-                noseP.addQuadCurve(to: mapHead(-4, 17, 26), control: mapHead(0, 25, 28))
-                noseP.closeSubpath()
-                fillPath(ctx, noseP, noseCol)
-
-                let mCol = (dna.patternFamily == .tortoiseshell)
-                    ? ClackBreedPalette.hex(0xDECAB8, alpha: 0.78)
-                    : ClackBreedPalette.hex(0x7B6A5E, alpha: 0.62)
-                let ml = mapHead(-8, 28, 25), mm = mapHead(0, 25, 27), mr = mapHead(8, 28, 25)
-                ctx.saveGState()
-                ctx.setStrokeColor(mCol.cgColor)
-                ctx.setLineWidth(1.3)
-                ctx.move(to: ml)
-                ctx.addQuadCurve(to: mm, control: CGPoint(x: (ml.x + mm.x) * 0.5, y: ml.y + 2.4))
-                ctx.addQuadCurve(to: mr, control: CGPoint(x: (mm.x + mr.x) * 0.5, y: mr.y + 2.4))
-                ctx.strokePath()
-                ctx.restoreGState()
-            }
-            if let innerCol = n.customEarInner {
-                for ear in [f, p] {
-                    let b = W(ear.tip, ear.outer, 0.7)
-                    let y = W(ear.tip, ear.inner, 0.7)
-                    let t0 = W(ear.tip, b, 0.2)
-                    let ep = CGMutablePath()
-                    ep.move(to: CGPoint(x: t0[0], y: t0[1]))
-                    ep.addLine(to: CGPoint(x: b[0], y: b[1]))
-                    ep.addLine(to: CGPoint(x: y[0], y: y[1]))
-                    ep.closeSubpath()
-                    fillPath(ctx, ep, innerCol)
-                }
             }
             ctx.restoreGState()
         }
@@ -2080,10 +1212,7 @@ enum ClackRenderer {
             ctx.saveGState()
             ctx.setAlpha(wAlpha)
             ctx.setLineWidth(1.35)
-            let outerWhiskerCol: NSColor = {
-                if n.dna != nil && n.tabby { return ClackBreedPalette.hex(0xFAF8F3) }
-                return n.tabby ? ClackBreedPalette.hex(0xF2E4CD) : ClackBreedPalette.hex(0x676269)
-            }()
+            let outerWhiskerCol: NSColor = n.tabby ? ClackBreedPalette.hex(0xF2E4CD) : ClackBreedPalette.hex(0x676269)
             ctx.setStrokeColor(outerWhiskerCol.cgColor)
             ctx.addPath(wPath)
             ctx.strokePath()
@@ -2483,14 +1612,6 @@ enum ClackRenderer {
 
         if n.tabby {
             drawTabbyTailRings(in: ctx, pal: n, p0: pts[3], p1: pts[4], p2: pts[5], p3: pts[6], width: innerW)
-        } else if let dna = n.dna, dna.tailTipDip || dna.patternFamily == .calico || dna.patternFamily == .shaded {
-            let tipCol: NSColor = {
-                switch dna.patternFamily {
-                case .calico, .shaded: return CatCoatCompiler.swiftUIColor(dna.tertiaryFurHex)
-                default: return CatCoatCompiler.swiftUIColor(dna.secondaryFurHex)
-                }
-            }()
-            fillEllipse(ctx, x: pts[6][0], y: pts[6][1], rx: innerW * 0.52, ry: innerW * 0.52, color: tipCol)
         }
     }
 
@@ -2783,31 +1904,6 @@ enum ClackRenderer {
                     let rPath = CGPath(rect: rect, transform: nil)
                     fillStandingGradient(ctx, path: rPath, pal: s, topY: M(-17.0, -148.0 + n.bob, e.stand), bottomY: foot[1], isFar: false)
                 }
-                if let dna = s.dna {
-                    let standAmount = e.stand * abs(e.heading)
-                    let milk = ClackBreedPalette.hex(0xF6F2EA)
-                    if dna.chestBib == .fullBib || dna.patternFamily == .ragdollBicolor {
-                        let chest = CGMutablePath()
-                        chest.move(to: CGPoint(x: 42, y: -152 + n.bob))
-                        chest.addQuadCurve(to: CGPoint(x: 78, y: -96 + n.bob), control: CGPoint(x: 76, y: -134 + n.bob))
-                        chest.addQuadCurve(to: CGPoint(x: 18, y: -48 + n.bob), control: CGPoint(x: 62, y: -62 + n.bob))
-                        chest.addQuadCurve(to: CGPoint(x: 22, y: -112 + n.bob), control: CGPoint(x: 14, y: -82 + n.bob))
-                        chest.closeSubpath()
-                        fillPath(ctx, chest, milk)
-                    }
-                    let nearForeFoot = zPoint(e, n, seg: 10, coord: 4, far: false)
-                    let nearHindFoot = zPoint(e, n, seg: 5, coord: 4, far: false)
-                    if dna.frontLeftSock != .none || dna.patternFamily == .ragdollBicolor {
-                        fillEllipse(ctx, x: nearForeFoot[0] + 4, y: nearForeFoot[1] - 4, rx: 12, ry: 10, color: milk)
-                    }
-                    if dna.hindSocks || dna.patternFamily == .ragdollBicolor {
-                        fillEllipse(ctx, x: nearHindFoot[0] + 4, y: nearHindFoot[1] - 4, rx: 12, ry: 10, color: milk)
-                    }
-                    drawCustomDNABodyMarkings(in: ctx, dna: dna, pal: s, standBlend: standAmount) { ix, iy in
-                        let lv = min(1.0, max(0, -iy / 120.0))
-                        return CGPoint(x: ix, y: iy + n.bob * lv + (1.0 - e.tension) * 18.0 * lv)
-                    }
-                }
                 ctx.restoreGState()
             }
             ctx.saveGState()
@@ -2864,7 +1960,7 @@ enum ClackRenderer {
                 ])
                 strokePathWithLinearGradient(ctx, path: uPath, lineWidth: 1.7, start: CGPoint(x: 0, y: -118), end: CGPoint(x: 0, y: foot[1]), stops: [
                     (0.28, NSColor.clear),
-                    (1.0, (s.point != nil || s.tabby || s.dna != nil) ? s.edge : ClackBreedPalette.hex(0xEEECE6))
+                    (1.0, (s.point != nil || s.tabby) ? s.edge : ClackBreedPalette.hex(0xEEECE6))
                 ])
             }
             ctx.restoreGState()
@@ -2873,199 +1969,4 @@ enum ClackRenderer {
         return bodyPath
     }
 
-    // MARK: - Keycap Bubbles (`drawBubbles`), Sleep `z`s & TypeZero Cloud Voice Pill
-
-    private static func drawBubbles(in ctx: CGContext, bubbles: [ClackKeyBubble], nowMs: Double) {
-        for b in bubbles {
-            let age = max(0, CGFloat(nowMs - b.atMs) / 1000.0)
-            let life: CGFloat = b.code.hasPrefix("Wheel") ? 1.0 : 1.15
-            let alpha = min(1.0, age * 10.0) * min(1.0, (life - age) * 3.0)
-            guard alpha > 0.01 else { continue }
-
-            let text = b.customLabel ?? ClackKeyboardMap.bubbleText(for: b.code)
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 14, weight: .semibold),
-                .foregroundColor: ClackBreedPalette.hex(0x302D32)
-            ]
-            let attrStr = NSAttributedString(string: text, attributes: attrs)
-            let sz = attrStr.size()
-            let pillW = max(28.0, sz.width + 18.0)
-            let pillH: CGFloat = 25.0
-            let bx = b.x + sin(CGFloat(b.id) * 2.4) * age * 9.0
-            let by = b.y - age * 65.0
-
-            ctx.saveGState()
-            ctx.setAlpha(alpha)
-            let lipRect = CGRect(x: bx - pillW * 0.5, y: by + 3.0, width: pillW, height: pillH)
-            fillPath(ctx, CGPath(roundedRect: lipRect, cornerWidth: 8, cornerHeight: 8, transform: nil), ClackBreedPalette.hex(0x595459))
-
-            let topRect = CGRect(x: bx - pillW * 0.5, y: by, width: pillW, height: pillH)
-            let topPath = CGPath(roundedRect: topRect, cornerWidth: 8, cornerHeight: 8, transform: nil)
-            fillPath(ctx, topPath, ClackBreedPalette.hex(0xFFFDF6))
-            ctx.setStrokeColor(ClackBreedPalette.hex(0xB0AAAB).cgColor)
-            ctx.setLineWidth(1.5)
-            ctx.addPath(topPath)
-            ctx.strokePath()
-
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-            attrStr.draw(at: CGPoint(x: bx - sz.width * 0.5, y: by + (pillH - sz.height) * 0.5))
-            NSGraphicsContext.restoreGraphicsState()
-            ctx.restoreGState()
-        }
-    }
-
-    private static func drawSleepZs(in ctx: CGContext, time: CGFloat) {
-        ctx.saveGState()
-        ctx.setAlpha(0.5 + sin(time * 1.5) * 0.2)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        let col = ClackBreedPalette.hex(0x6D9475)
-        let z1 = NSAttributedString(string: "z", attributes: [
-            .font: NSFont(name: "Georgia-Bold", size: 15) ?? NSFont.boldSystemFont(ofSize: 15),
-            .foregroundColor: col
-        ])
-        let z2 = NSAttributedString(string: "z", attributes: [
-            .font: NSFont(name: "Georgia-Bold", size: 10) ?? NSFont.boldSystemFont(ofSize: 10),
-            .foregroundColor: col
-        ])
-        z1.draw(at: CGPoint(x: 283, y: 122 + sin(time) * 3.0))
-        z2.draw(at: CGPoint(x: 295, y: 108 + sin(time + 1.0) * 3.0))
-        NSGraphicsContext.restoreGraphicsState()
-        ctx.restoreGState()
-    }
-
-    private static func drawMusicNotes(in ctx: CGContext, pose: ClackPose) {
-        ctx.saveGState()
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        for idx in 0..<2 {
-            let phase = (pose.time * 0.8 + CGFloat(idx) * 0.5).truncatingRemainder(dividingBy: 1.0)
-            let alpha = sin(.pi * phase) * 0.85
-            let nx = 285.0 + CGFloat(idx) * 18.0 + sin(pose.time * 3.0 + CGFloat(idx)) * 4.0
-            let ny = 104.0 - phase * 28.0
-            let note = NSAttributedString(string: idx == 0 ? "♪" : "♫", attributes: [
-                .font: NSFont.systemFont(ofSize: 14, weight: .bold),
-                .foregroundColor: ClackBreedPalette.hex(0x5A46E8, alpha: alpha)
-            ])
-            note.draw(at: CGPoint(x: nx, y: ny))
-        }
-        NSGraphicsContext.restoreGraphicsState()
-        ctx.restoreGState()
-    }
-
-    private static func drawVoiceListeningPill(in ctx: CGContext, pose: ClackPose) {
-        let hx = 288.0 + pose.headLean.x
-        let hy = 84.0 + pose.headLean.y + pose.breath
-        let pillRect = CGRect(x: hx - 17, y: hy - 11, width: 34, height: 22)
-        let path = CGPath(roundedRect: pillRect, cornerWidth: 11, cornerHeight: 11, transform: nil)
-
-        ctx.saveGState()
-        ctx.setShadow(offset: .zero, blur: 7, color: ClackBreedPalette.hex(0x5A46E8, alpha: 0.45).cgColor)
-        fillPath(ctx, path, ClackBreedPalette.hex(0x18171F, alpha: 0.90))
-        ctx.setShadow(offset: .zero, blur: 0)
-        ctx.setStrokeColor(ClackBreedPalette.hex(0x8D82FF, alpha: 0.72).cgColor)
-        ctx.setLineWidth(1.1)
-        ctx.addPath(path)
-        ctx.strokePath()
-
-        let bars: [CGFloat] = [
-            5.0 + 7.0 * abs(sin(pose.time * 9.5)),
-            7.5 + 8.0 * abs(sin(pose.time * 7.2 + 1.1)),
-            4.5 + 7.0 * abs(cos(pose.time * 8.6))
-        ]
-        ctx.setFillColor(ClackBreedPalette.hex(0xE5F672).cgColor)
-        for i in 0..<3 {
-            let bh = bars[i]
-            let bx = hx - 8.0 + CGFloat(i) * 6.5
-            let bRect = CGRect(x: bx, y: hy - bh * 0.5, width: 3.0, height: bh)
-            ctx.addPath(CGPath(roundedRect: bRect, cornerWidth: 1.5, cornerHeight: 1.5, transform: nil))
-            ctx.fillPath()
-        }
-        ctx.restoreGState()
-    }
-
-    /// Renders a 6-panel PNG contact sheet of the 1:1 Clack-Clack handover & seated typing for automated visual verification.
-    @discardableResult
-    static func renderVerificationContactSheet(to outputPath: String) -> Bool {
-        let panelW = 564
-        let panelH = 480
-        let cols = 3
-        let rows = 2
-        let totalW = panelW * cols
-        let totalH = panelH * rows
-        guard let ctx = CGContext(
-            data: nil,
-            width: totalW,
-            height: totalH,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: stickerColorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return false }
-
-        ctx.translateBy(x: 0, y: CGFloat(totalH))
-        ctx.scaleBy(x: 1.0, y: -1.0)
-        ctx.setFillColor(NSColor(srgbRed: 0.94, green: 0.94, blue: 0.92, alpha: 1.0).cgColor)
-        ctx.fill(CGRect(x: 0, y: 0, width: totalW, height: totalH))
-
-        let timesMs: [Double?] = [950, 2050, 3600, 5750, 9550, nil]
-        for (idx, maybeT) in timesMs.enumerated() {
-            let col = idx % cols
-            let row = idx / cols
-            let ox = CGFloat(col * panelW)
-            let oy = CGFloat(row * panelH)
-            ctx.saveGState()
-            ctx.translateBy(x: ox, y: oy)
-            ctx.clip(to: CGRect(x: 0, y: 0, width: panelW, height: panelH))
-
-            var pose = ClackPose.neutral
-            if let tMs = maybeT {
-                let hf = ClackHandoverDirector.computeFrame(
-                    from: .classicBlack,
-                    to: (idx == 4 ? .orangeWhite : .siamese),
-                    elapsedMs: tMs,
-                    scale: 1.0
-                )
-                drawStage(
-                    in: ctx,
-                    pose: pose,
-                    breed: .classicBlack,
-                    handover: hf,
-                    anchorX: ClackStageConst.anchorX,
-                    anchorY: ClackStageConst.anchorY,
-                    baseScale: ClackStageConst.baseScale,
-                    whiteOutline: false,
-                    showKeyLabels: true,
-                    showKeyBubbles: true
-                )
-            } else {
-                let nowMs = CACurrentMediaTime() * 1000.0
-                pose.pressed = ["KeyJ", "KeyF"]
-                pose.flashes = ["KeyJ": nowMs - 20]
-                if let kp = ClackKeyboardMap.targetPoint(for: "KeyJ") {
-                    pose.right.x = kp.pt.x; pose.right.y = kp.pt.y - 3
-                    pose.bubbles = [ClackKeyBubble(id: 1, code: "KeyJ", customLabel: nil, atMs: nowMs - 140, x: kp.pt.x, y: kp.pt.y - 36)]
-                }
-                drawStage(
-                    in: ctx,
-                    pose: pose,
-                    breed: .orangeWhite,
-                    handover: nil,
-                    anchorX: ClackStageConst.anchorX,
-                    anchorY: ClackStageConst.anchorY,
-                    baseScale: ClackStageConst.baseScale,
-                    whiteOutline: false,
-                    showKeyLabels: true,
-                    showKeyBubbles: true
-                )
-            }
-            ctx.restoreGState()
-        }
-
-        guard let cgImg = ctx.makeImage() else { return false }
-        let rep = NSBitmapImageRep(cgImage: cgImg)
-        guard let pngData = rep.representation(using: .png, properties: [:]) else { return false }
-        return (try? pngData.write(to: URL(fileURLWithPath: outputPath), options: .atomic)) != nil
-    }
 }

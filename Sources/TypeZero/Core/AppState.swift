@@ -135,13 +135,11 @@ public final class AppState: ObservableObject {
     @Published public var cloudCodeInput: String = ""
     @Published public var cloudCodeSent: Bool = false
     @Published public var isCloudAuthBusy: Bool = false
-    @Published public var isWaitingGoogleOAuth: Bool = false
     @Published public var cloudAuthMessage: String = ""
     @Published public var vipRedeemCodeInput: String = ""
     @Published public var isRedeemingVipCode: Bool = false
     @Published public var vipRedeemFeedback: String = ""
     @Published public var vipRedeemIsError: Bool = false
-    private var googlePollTask: Task<Void, Never>? = nil
 
     public var hasOwnVolcSpeechKey: Bool {
         !volcSpeechKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -242,7 +240,8 @@ public final class AppState: ObservableObject {
     }
 
     public let lexiconStore: PersonalLexiconStore
-    public let petController = PetCompanionController.shared
+    public let habitStore: HabitProfileStore
+    public let liveContextHarvester = LiveContextHarvester()
     public let micDeviceManager = AudioInputDeviceManager()
     let asrEngine = StreamingASREngine()
     let polishEngine = PolishEngine()
@@ -290,6 +289,8 @@ public final class AppState: ObservableObject {
     var lifecycleMicObservers: [NSObjectProtocol] = []
     var llmKeepAliveTask: Task<Void, Never>? = nil
     var activeAutoLearnSession: AutoLearnObservationSession? = nil
+    var habitIncrementalTask: Task<Void, Never>? = nil
+    var habitDailyTimer: Timer? = nil
     private var terminationSignalSources: [DispatchSourceSignal] = []
 
     private let historyURL: URL
@@ -303,12 +304,14 @@ public final class AppState: ObservableObject {
             dir = isolatedStorageDirectory
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             self.lexiconStore = PersonalLexiconStore(customStorageURL: dir.appendingPathComponent("lexicon.json"))
+            self.habitStore = HabitProfileStore(customStorageURL: dir.appendingPathComponent("habit_profile.json"))
         } else {
             let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
                 ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
             dir = appSupport.appendingPathComponent("TypeZero", isDirectory: true)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             self.lexiconStore = PersonalLexiconStore()
+            self.habitStore = HabitProfileStore()
         }
         self.historyURL = dir.appendingPathComponent("history.json")
         self.configURL = dir.appendingPathComponent("config.json")
@@ -405,11 +408,9 @@ public final class AppState: ObservableObject {
             AppLaunchGuard.ejectStaleInstallerDMGsInBackground()
             self.applyDockVisibilityPolicy()
             self.pillController.attach(appState: self)
-            self.petController.onOpenPetSettingsTab = { [weak self] in
-                self?.selectedTab = .pet
-                TypeZeroAppDelegate.openMainWindowAction?()
+            if UserDefaults.standard.bool(forKey: "TypeZero.Pet.Enabled") {
+                self.petController.bootstrapOnLaunchIfNeeded()
             }
-            self.petController.bootstrapOnLaunchIfNeeded()
             self.asrEngine.warmUp(localeIdentifier: self.llmConfig.speechLocale)
             self.polishEngine.prewarmConnection(baseURL: self.llmConfig.baseURL, apiKey: self.apiKeyInput)
             self.hotkeyMonitor.start()
@@ -421,15 +422,18 @@ public final class AppState: ObservableObject {
                 await self?.checkForUpdates(manual: false)
             }
             self.startPeriodicUpdateChecker()
+            self.bootstrapPersonalizationOnLaunch()
             self.workspaceActivateObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didActivateApplicationNotification,
                 object: nil,
                 queue: .main
             ) { [weak self] note in
-                let activatedBundle = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier ?? ""
+                let activatedApp = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                let activatedBundle = activatedApp?.bundleIdentifier ?? ""
                 Task { @MainActor in
                     guard let self else { return }
                     self.handleAutoLearnAppDidSwitch(toBundleID: activatedBundle)
+                    self.handlePersonalizationAppDidSwitch(to: activatedApp)
                     guard !self.isSessionActive else { return }
                     self.asrEngine.prewarmCloudSocketIfReady()
                 }
@@ -443,7 +447,7 @@ public final class AppState: ObservableObject {
                 self?.asrEngine.shutdownHardwareImmediately()
                 self?.audioDucker.restoreIfNeeded(scheduleBluetoothRecheck: false, resumeMedia: false)
                 Task { @MainActor in
-                    self?.petController.shutdown()
+                    self?.petControllerIfLoaded?.shutdown()
                 }
             }
             self.installSignalRestoreGuards()
@@ -646,7 +650,7 @@ public final class AppState: ObservableObject {
             self.isSessionActive = false
             self.audioDucker.restoreIfNeeded()
             self.hotkeyMonitor.syncRecordingState(false)
-            self.petController.notifyDictationFinished()
+            self.petControllerIfLoaded?.notifyDictationFinished()
             self.phase = .error(message: errMsg)
             self.scheduleIdleReset(after: 2.5)
         }
@@ -747,15 +751,19 @@ public final class AppState: ObservableObject {
     }
 
     public func resetStaleTCCAndOpenSettings() {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
-        task.arguments = ["reset", "Accessibility", "io.github.typezero.macos"]
-        try? task.run()
-        task.waitUntilExit()
         self.accessibilityGranted = false
-        _ = ContextInjector.isAccessibilityTrusted(promptIfNeeded: true)
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+            task.arguments = ["reset", "Accessibility", "io.github.typezero.macos"]
+            try? task.run()
+            task.waitUntilExit()
+            DispatchQueue.main.async {
+                _ = ContextInjector.isAccessibilityTrusted(promptIfNeeded: true)
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
         }
     }
 
@@ -796,13 +804,25 @@ public final class AppState: ObservableObject {
             && !translationSourceOption.isSupportedByLocalSenseVoice
     }
 
+    private static var micRouteCache: (preferredUID: String, deviceUIDs: [String], at: CFAbsoluteTime, value: MicRouteResolution)?
+
     public var resolvedMicRoute: MicRouteResolution {
-        AudioInputDeviceManager.resolveEffectiveInputDevice(
+        let now = CFAbsoluteTimeGetCurrent()
+        let uids = availableInputDevices.map(\.uid)
+        if let c = Self.micRouteCache,
+           c.preferredUID == llmConfig.preferredMicDeviceUID,
+           c.deviceUIDs == uids,
+           now - c.at < 2.0 {
+            return c.value
+        }
+        let resolved = AudioInputDeviceManager.resolveEffectiveInputDevice(
             preferredUID: llmConfig.preferredMicDeviceUID,
             devices: availableInputDevices,
             defaultDeviceID: AudioInputDeviceManager.currentDefaultInputDeviceID(),
             isClamshellClosed: StreamingASREngine.isMacBookClamshellClosed()
         )
+        Self.micRouteCache = (llmConfig.preferredMicDeviceUID, uids, now, resolved)
+        return resolved
     }
 
     public var shouldShowMicDevicePicker: Bool {
@@ -817,12 +837,13 @@ public final class AppState: ObservableObject {
     }
 
     public var isExplicitBluetoothMicSelected: Bool {
-        llmConfig.preferredMicDeviceUID != "auto"
-            && resolvedMicRoute.reason == .explicitUserSelection
-            && (resolvedMicRoute.effectiveDevice?.isBluetooth == true)
+        guard llmConfig.preferredMicDeviceUID != "auto" else { return false }
+        let route = resolvedMicRoute
+        return route.reason == .explicitUserSelection && (route.effectiveDevice?.isBluetooth == true)
     }
 
     public func selectMicDevice(uid: String, name: String) {
+        Self.micRouteCache = nil
         let wasTesting = isMicTesting
         if wasTesting {
             micDeviceManager.stopMicTest()
@@ -981,12 +1002,6 @@ public final class AppState: ObservableObject {
             flags[p] = KeychainHelper.hasSavedAPIKey(for: p)
         }
         savedProviderKeyFlags = flags
-    }
-
-    public func selectLLMProvider(_ provider: LLMProviderOption) {
-        guard llmConfig.selectedProvider != provider else { return }
-        llmConfig.selectProvider(provider)
-        refreshSavedKeyFlags()
     }
 
     public var isGroqASRSelected: Bool {
@@ -1293,46 +1308,6 @@ public final class AppState: ObservableObject {
         }
     }
 
-    public func startCloudGoogleLogin() async {
-        googlePollTask?.cancel()
-        isCloudAuthBusy = true
-        cloudAuthMessage = ""
-        defer { isCloudAuthBusy = false }
-        do {
-            let started = try await CloudAuthClient.startGoogleLogin()
-            if let url = URL(string: started.authUrl) {
-                NSWorkspace.shared.open(url)
-            }
-            isWaitingGoogleOAuth = true
-            cloudAuthMessage = "请在浏览器中选择 Google 账号完成授权…"
-            let sid = started.sessionId
-            googlePollTask = Task { [weak self] in
-                for _ in 0..<90 {
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)
-                    guard !Task.isCancelled, let self else { return }
-                    do {
-                        let poll = try await CloudAuthClient.pollGoogleLogin(sessionId: sid)
-                        if poll.status == "completed", let tok = poll.token, let u = poll.user {
-                            self.isWaitingGoogleOAuth = false
-                            self.applyCloudAuthSuccess(token: tok, user: u, grantedTrial: poll.grantedTrial ?? false)
-                            return
-                        } else if poll.status == "error" || poll.status == "expired" {
-                            self.isWaitingGoogleOAuth = false
-                            self.cloudAuthMessage = "❌ \(poll.error ?? "Google 登录未完成，请重试")"
-                            return
-                        }
-                    } catch {
-                        // Ignore transient poll hiccup
-                    }
-                }
-                self?.isWaitingGoogleOAuth = false
-            }
-        } catch {
-            isWaitingGoogleOAuth = false
-            cloudAuthMessage = "❌ \(error.localizedDescription)"
-        }
-    }
-
     private func applyCloudAuthSuccess(token: String, user: CloudUserProfile, grantedTrial: Bool) {
         KeychainHelper.saveCloudJWT(token)
         cloudUser = user
@@ -1374,18 +1349,11 @@ public final class AppState: ObservableObject {
     }
 
     public func logoutCloudAccount() {
-        googlePollTask?.cancel()
-        isWaitingGoogleOAuth = false
         KeychainHelper.saveCloudJWT("")
         cloudUser = nil
         llmConfig.useOfficialCloudTrial = false
         cloudAuthMessage = "已退出当前账号"
         syncASREngineConfig()
-    }
-
-    public func selectASRProvider(_ provider: ASRProviderOption) {
-        guard llmConfig.asrProvider != provider else { return }
-        llmConfig.selectASRProvider(provider)
     }
 
     /// Strict activation flow for ASR engines: validates credentials / local model & live handshake FIRST.
@@ -1716,23 +1684,6 @@ public final class AppState: ObservableObject {
         syncASREngineConfig()
     }
 
-    public func saveAPIKey() {
-        llmConfig.syncActiveEndpointEdits()
-        if llmConfig.selectedProvider == .volcengine && llmConfig.modelName.hasPrefix("ep-") {
-            UserDefaults.standard.set(llmConfig.modelName, forKey: "tz_ark_ep_id")
-        }
-        KeychainHelper.saveAPIKey(apiKeyInput, for: llmConfig.selectedProvider)
-        apiKeyInput = KeychainHelper.loadAPIKey(for: llmConfig.selectedProvider)
-        refreshSavedKeyFlags()
-        syncASREngineConfig()
-        speechAuthorized = StreamingASREngine.isSpeechAuthorized
-        polishEngine.prewarmConnection(baseURL: llmConfig.baseURL, apiKey: apiKeyInput)
-        lastBenchmarkSummary = ""
-        statusBanner = apiKeyInput.isEmpty
-            ? "已清空「\(llmConfig.selectedProvider.shortName)」API Key"
-            : "✅ 「\(llmConfig.selectedProvider.title)」密钥与模型已保存并立即生效"
-    }
-
     public func saveVolcSpeechAPIKey() {
         let trimmed = volcSpeechKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
         if CloudAuthClient.isVoucherCode(trimmed) {
@@ -1999,31 +1950,6 @@ public final class AppState: ObservableObject {
         }
     }
 
-    public func runLiveEngineBenchmark() async {
-        guard !isBenchmarkingLLM else { return }
-        isBenchmarkingLLM = true
-        llmConfig.syncActiveEndpointEdits()
-        lastBenchmarkSummary = "正在预热连接并实测 \(llmConfig.modelName) 首包延迟…"
-        defer { isBenchmarkingLLM = false }
-
-        // Auto-save if user typed into field without clicking save first
-        if !apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            KeychainHelper.saveAPIKey(apiKeyInput, for: llmConfig.selectedProvider)
-            apiKeyInput = KeychainHelper.loadAPIKey(for: llmConfig.selectedProvider)
-            refreshSavedKeyFlags()
-        }
-        let key = KeychainHelper.loadAPIKey(for: llmConfig.selectedProvider)
-
-        do {
-            let res = try await polishEngine.benchmarkLatency(config: llmConfig, apiKey: key)
-            let flatSample = res.sampleOutput.replacingOccurrences(of: "\n", with: " ↵ ")
-            lastBenchmarkSummary = "⚡ 实测通过（\(llmConfig.modelName)）：首字 TTFT \(res.ttftMs)ms · 总耗时 \(res.totalMs)ms · 样例：「\(flatSample)」"
-            statusBanner = "⚡ \(llmConfig.selectedProvider.shortName) 实测成功：首字 TTFT \(res.ttftMs)ms"
-        } catch {
-            lastBenchmarkSummary = "❌ 测速未通过：\(error.localizedDescription)"
-        }
-    }
-
     public func runStylePreview(
         sampleText: String,
         toneProfile: AppToneProfile,
@@ -2226,21 +2152,6 @@ public final class AppState: ObservableObject {
             self.liveTranslationSourceDraft = ""
             self.liveTranslationSourceCorrected = false
             self.phase = .idle
-        }
-    }
-
-    public func distillPastedCorpus(_ rawCorpus: String) async {
-        let key = KeychainHelper.loadAPIKey(for: llmConfig.selectedProvider)
-        do {
-            let extracted = try await polishEngine.distillTermsFromRawCorpus(
-                corpusText: rawCorpus,
-                config: llmConfig,
-                apiKey: key
-            )
-            let count = lexiconStore.bulkUpsert(extracted)
-            statusBanner = "智能蒸馏完成：新增 \(count) 个专属词条（总词库 \(lexiconStore.entries.count) 词）"
-        } catch {
-            statusBanner = "蒸馏失败：\(error.localizedDescription)"
         }
     }
 

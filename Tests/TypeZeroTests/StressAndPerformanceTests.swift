@@ -206,15 +206,10 @@ struct StressAndPerformanceTests {
             #expect(str.isEmpty)
         }
 
-        // 2. Desktop Pet 30 skin compiles + 300 alternating dual-scale renders -> zero LRU cache thrashing
+        // 2. Desktop Pet built-in 4 cat skins + 300 alternating dual-scale renders -> zero LRU cache thrashing
         let rssStart = Self.currentResidentMemoryMB()
-        var compiledSkins: [SkinSpec] = []
-        for idx in 0..<30 {
-            let fam = CatPatternFamily.allCases[idx % CatPatternFamily.allCases.count]
-            let dna = CatPhotoDNA(name: "压测猫\(idx)", breedBadge: fam.title, patternFamily: fam)
-            compiledSkins.append(try CatCoatCompiler.compileSkinSpec(from: dna))
-        }
-        #expect(compiledSkins.count == 30)
+        let compiledSkins = CatCoatTheme.allCases.map { SkinSpec.builtIn($0) }
+        #expect(compiledSkins.count == 4)
 
         CatRenderer.resetRenderCacheStatsForTests()
         let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()

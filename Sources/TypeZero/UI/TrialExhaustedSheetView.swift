@@ -76,12 +76,14 @@ struct TrialExhaustedSheetView: View {
             // Primary & Secondary Conversion Actions
             VStack(spacing: 9) {
                 Button {
-                    appState.openCustomEngineSetup()
+                    appState.showTrialExhaustedSheet = false
+                    appState.enginePanelTargetMode = .official
+                    appState.selectedTab = .engines
                 } label: {
                     HStack(spacing: 7) {
-                        Image(systemName: "key.fill")
+                        Image(systemName: "gift.fill")
                             .font(.system(size: 12, weight: .semibold))
-                        Text(L10n.t("trial.action.bindKey"))
+                        Text(L10n.t("trial.action.reapplyOrRedeem"))
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -89,12 +91,12 @@ struct TrialExhaustedSheetView: View {
 
                 HStack(spacing: 9) {
                     Button {
-                        NSWorkspace.shared.open(CloudAuthClient.byokGuideURL)
+                        appState.openCustomEngineSetup()
                     } label: {
                         HStack(spacing: 5) {
-                            Image(systemName: "book.pages.fill")
+                            Image(systemName: "key.fill")
                                 .font(.system(size: 11.5))
-                            Text(L10n.t("trial.action.guide"))
+                            Text(L10n.t("trial.action.bindKey"))
                         }
                         .frame(maxWidth: .infinity)
                     }
@@ -116,10 +118,8 @@ struct TrialExhaustedSheetView: View {
 
             // Footer utility row
             HStack {
-                Button(L10n.t("trial.action.voucher")) {
-                    appState.showTrialExhaustedSheet = false
-                    appState.selectedSettingsTab = .account
-                    appState.selectedTab = .settings
+                Button(L10n.t("trial.action.guide")) {
+                    NSWorkspace.shared.open(CloudAuthClient.byokGuideURL)
                 }
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(TZTheme.accent)

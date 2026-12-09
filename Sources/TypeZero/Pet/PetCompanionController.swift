@@ -97,26 +97,16 @@ public final class PetCompanionController: ObservableObject {
     @Published public private(set) var mouseTone: PetMouseTone
     @Published public private(set) var mouseVolume: Int
 
-    // Live metrics & libraries
+    // Live metrics
     @Published public private(set) var todayPhysicalKeys: Int = 0
     @Published public private(set) var todayVoiceKeys: Int = 0
     @Published public private(set) var currentKPM: Int = 0
     @Published public private(set) var petTouchCount: Int = 0
     @Published public private(set) var isHandoverRunning: Bool = false
-    @Published private(set) var importedSkins: [SkinSpec] = []
-    @Published private(set) var importedKeyboardSkins: [KeyboardSkinSpec] = []
     @Published public private(set) var inputStatusText: String = InputEngine.shared.status.rawValue
     @Published public private(set) var inputNeedsPermission: Bool = InputEngine.shared.status.needsAttention
     @Published public var statusNotice: String = ""
-    @Published public var showCustomCatStudio: Bool = false
-    @Published public var pendingStudioPhotoURLs: [URL] = []
-    @Published public var pendingStudioSpecies: String = "cat"
-    @Published public var editingStudioSkinID: String? = nil
-    @Published public private(set) var activePetSpecies: String = "cat"
-    @Published public private(set) var lastAdoptedSpecies: String = "cat"
-    @Published public private(set) var lastAdoptedTick: Int = 0
-
-    public static let builtInFishAuthor = "TypeZero 内置小鱼"
+    private var lastMetricsPublishTime: CFTimeInterval = 0
 
     public var onOpenPetSettingsTab: (() -> Void)?
 
@@ -206,11 +196,6 @@ public final class PetCompanionController: ObservableObject {
         self.todayVoiceKeys = PetVoiceBridge.shared.todayVoiceKeystrokes
         self.currentKPM = InputEngine.shared.currentKPM
         self.petTouchCount = UserDefaults.standard.integer(forKey: "TypeZero.Pet.PetCount")
-        SkinLibrary.shared.reload()
-        KeyboardSkinLibrary.shared.reload()
-        self.importedSkins = SkinLibrary.shared.skins
-        self.importedKeyboardSkins = KeyboardSkinLibrary.shared.skins
-        self.activePetSpecies = CatSettings.shared.activeSkin.species == "fish" ? "fish" : "cat"
         Self.sharedIfInitialized = self
 
         PetVoiceBridge.shared.onVoiceStatsUpdated = { [weak self] count in
@@ -221,11 +206,10 @@ public final class PetCompanionController: ObservableObject {
     }
 
     public func bootstrapOnLaunchIfNeeded() {
+        guard isEnabled else { return }
         observePowerNotificationsIfNeeded()
         startHourlyTimerIfNeeded()
-        if isEnabled {
-            activateOverlay()
-        }
+        activateOverlay()
     }
 
     public func shutdown() {
@@ -258,11 +242,12 @@ public final class PetCompanionController: ObservableObject {
         isEnabled = enabled
         CatSettings.shared.isEnabled = enabled
         if enabled {
+            observePowerNotificationsIfNeeded()
+            startHourlyTimerIfNeeded()
             activateOverlay()
             refreshActiveCatDisplayName()
             scheduleNextAmbientNameBubble(initialSoon: true)
-            let icon = activePetSpecies == "fish" ? "🫧" : "🐱"
-            overlayWindow?.catView.showToast(text: "\(icon) \(activeCatDisplayName) 已上岗陪打！")
+            overlayWindow?.catView.showToast(text: "🐱 \(activeCatDisplayName) 已上岗陪打！")
         } else {
             deactivateOverlay()
         }
@@ -288,8 +273,12 @@ public final class PetCompanionController: ObservableObject {
                 DispatchQueue.main.async {
                     guard let self, self.isEnabled else { return }
                     self.overlayWindow?.catView.physics.triggerKeyDown(key)
-                    self.todayPhysicalKeys = engine.totalKeystrokesToday
-                    self.currentKPM = engine.currentKPM
+                    let now = CACurrentMediaTime()
+                    if now - self.lastMetricsPublishTime >= 1.5 {
+                        self.lastMetricsPublishTime = now
+                        self.todayPhysicalKeys = engine.totalKeystrokesToday
+                        self.currentKPM = engine.currentKPM
+                    }
                     self.wakeToActive()
                 }
             }
@@ -332,12 +321,16 @@ public final class PetCompanionController: ObservableObject {
 
     private func deactivateOverlay() {
         configureRenderTimer(for: .paused)
+        minuteTimer?.invalidate()
+        minuteTimer = nil
         PetAudioBank.shared.stopAll()
         overlayWindow?.catView.physics.clackSim.handover.cancel()
         overlayWindow?.catView.physics.clearVirtualKeys()
         overlayWindow?.catView.physics.isDictationListening = false
         isHandoverRunning = false
         overlayWindow?.orderOut(nil)
+        overlayWindow = nil
+        CatRenderer.purgeVolatileCaches()
         if isEngineAttached {
             InputEngine.shared.flushStats()
             InputEngine.shared.stop()
@@ -391,16 +384,6 @@ public final class PetCompanionController: ObservableObject {
         catView.onScaleChanged = { [weak self] newScale in
             self?.scale = newScale
         }
-        catView.onDropSkinFiles = { [weak self] urls in
-            for url in urls {
-                self?.importDroppedFile(url)
-            }
-        }
-        catView.onDropPhotoURLs = { [weak self] photoURLs in
-            guard let self else { return }
-            self.openCustomCatStudio(initialPhotoURLs: photoURLs, editingSkinID: nil)
-            self.onOpenPetSettingsTab?()
-        }
         catView.onHeadPetMilestone = { [weak self] in
             guard let self, self.isEnabled, self.showOccasionalNameBubble else { return }
             self.overlayWindow?.catView.showNameBubble(name: self.activeCatDisplayName, mood: "💛")
@@ -435,18 +418,14 @@ public final class PetCompanionController: ObservableObject {
     // MARK: - Breed Selection & 10.58s Original Clack-Clack Forehead-Butting Shift Handover
 
     func selectBuiltInCoat(_ target: CatCoatTheme) {
-        let currentIsSame = (customSkinID.isEmpty && coatTheme == target)
-        if currentIsSame && !(physics?.isHandoverActive ?? false) { return }
-        let currentIsFish = (CatSettings.shared.activeSkin.species == "fish")
+        if coatTheme == target && !(physics?.isHandoverActive ?? false) { return }
 
-        // Only play the 10.58s 2-cat Clack handover when switching Cat -> Cat; switching Fish -> Cat switches immediately!
-        if isEnabled && enableHandoverAnimation && !currentIsFish, let p = physics {
+        if isEnabled && enableHandoverAnimation, let p = physics {
             let nowMs = CACurrentMediaTime() * 1000.0
-            let curSkin = customSkinID.isEmpty ? nil : CatSettings.shared.activeSkin
             p.clackSim.handover.startHandover(
                 fromCoat: coatTheme,
-                fromCustomID: customSkinID,
-                fromSkin: curSkin,
+                fromCustomID: "",
+                fromSkin: nil,
                 toCoat: target,
                 toCustomID: "",
                 toSkin: nil,
@@ -456,14 +435,10 @@ public final class PetCompanionController: ObservableObject {
             wakeToActive(immediateRedraw: true)
         } else {
             p?.clackSim.handover.syncInstant(coat: target, customSkinID: "", skin: nil)
-            CatSettings.shared.customSkin = ""
             CatSettings.shared.coatTheme = target
-            if !CatSettings.shared.overrideSkinIris {
-                let rec = target.recommendedEyeTheme
-                CatSettings.shared.eyeTheme = rec
-                eyeTheme = rec
-            }
-            customSkinID = ""
+            let rec = target.recommendedEyeTheme
+            CatSettings.shared.eyeTheme = rec
+            eyeTheme = rec
             coatTheme = target
             isHandoverRunning = false
             refreshActiveCatDisplayName()
@@ -472,82 +447,6 @@ public final class PetCompanionController: ObservableObject {
             }
             wakeToActive(immediateRedraw: true)
         }
-    }
-
-    func selectCustomSkin(id: String) {
-        guard let spec = SkinLibrary.shared.skin(id: id) else { return }
-        if customSkinID == id && !(physics?.isHandoverActive ?? false) { return }
-
-        if overrideSkinIris {
-            overrideSkinIris = false
-            CatSettings.shared.overrideSkinIris = false
-        }
-
-        let targetIsFish = (spec.species == "fish")
-        let currentIsFish = (CatSettings.shared.activeSkin.species == "fish")
-
-        // NEVER run the 10.58s 2-cat Clack handover when switching to or from a Fish! Switch immediately.
-        if isEnabled && enableHandoverAnimation && !targetIsFish && !currentIsFish, let p = physics {
-            let nowMs = CACurrentMediaTime() * 1000.0
-            let curSkin = customSkinID.isEmpty ? nil : CatSettings.shared.activeSkin
-            p.clackSim.handover.startHandover(
-                fromCoat: coatTheme,
-                fromCustomID: customSkinID,
-                fromSkin: curSkin,
-                toCoat: coatTheme,
-                toCustomID: id,
-                toSkin: spec,
-                nowMs: nowMs
-            )
-            isHandoverRunning = true
-            wakeToActive(immediateRedraw: true)
-        } else {
-            p?.clackSim.handover.syncInstant(coat: coatTheme, customSkinID: id, skin: spec)
-            CatSettings.shared.customSkin = id
-            customSkinID = id
-            isHandoverRunning = false
-            refreshActiveCatDisplayName()
-            if showOccasionalNameBubble {
-                overlayWindow?.catView.showNameBubble(name: activeCatDisplayName, mood: targetIsFish ? "🫧" : "✨")
-            }
-            wakeToActive(immediateRedraw: true)
-        }
-    }
-
-    public var builtInFishSkinID: String? {
-        importedSkins.first(where: { $0.species == "fish" && $0.author == Self.builtInFishAuthor })?.id
-    }
-
-    public func selectBuiltInFishPreset() {
-        if !isEnabled { setEnabled(true) }
-        if let existingID = builtInFishSkinID {
-            selectCustomSkin(id: existingID)
-            return
-        }
-        do {
-            let jsonData = try FishCoatCompiler.compileJSONData(
-                from: FishPhotoDNA.crossRiverPufferPreset,
-                previewPNG: nil,
-                author: Self.builtInFishAuthor
-            )
-            let newID = try SkinLibrary.shared.saveCompiledData(jsonData, replacingId: nil)
-            importedSkins = SkinLibrary.shared.skins
-            selectCustomSkin(id: newID)
-        } catch {
-            statusNotice = "⚠️ \(error.localizedDescription)"
-        }
-    }
-
-    public func triggerFishPuffDemo() {
-        if !isEnabled { setEnabled(true) }
-        physics?.fishSwim.triggerPuffUp(duration: 2.6, fromFrenzy: false)
-        wakeToActive(immediateRedraw: true)
-    }
-
-    public func triggerFishSwimShowcaseDemo() {
-        if !isEnabled { setEnabled(true) }
-        physics?.fishSwim.triggerIdleShowcaseNow(direction: nil, forced: true)
-        wakeToActive(immediateRedraw: true)
     }
 
     private var p: CatPhysics? { physics }
@@ -696,17 +595,8 @@ public final class PetCompanionController: ObservableObject {
     }
 
     func selectKeyboardTheme(_ theme: KeyboardTheme) {
-        customKeyboardID = ""
         keyboardTheme = theme
-        CatSettings.shared.customKeyboard = ""
         CatSettings.shared.keyboardTheme = theme
-        wakeToActive(immediateRedraw: true)
-    }
-
-    public func selectCustomKeyboard(id: String) {
-        guard KeyboardSkinLibrary.shared.skin(id: id) != nil else { return }
-        customKeyboardID = id
-        CatSettings.shared.customKeyboard = id
         wakeToActive(immediateRedraw: true)
     }
 
@@ -841,7 +731,6 @@ public final class PetCompanionController: ObservableObject {
 
     public func refreshActiveCatDisplayName() {
         activeCatDisplayName = CatSettings.shared.activeCatDisplayName
-        activePetSpecies = CatSettings.shared.activeSkin.species == "fish" ? "fish" : "cat"
     }
 
     public func triggerCatNameBubbleNow(mood: String? = nil) {
@@ -849,8 +738,7 @@ public final class PetCompanionController: ObservableObject {
             setEnabled(true)
         }
         refreshActiveCatDisplayName()
-        let effectiveMood = mood ?? (activePetSpecies == "fish" ? "🫧" : "🐾")
-        overlayWindow?.catView.showNameBubble(name: activeCatDisplayName, mood: effectiveMood)
+        overlayWindow?.catView.showNameBubble(name: activeCatDisplayName, mood: mood ?? "🐾")
         scheduleNextAmbientNameBubble()
         wakeToActive(immediateRedraw: true)
     }
@@ -861,93 +749,6 @@ public final class PetCompanionController: ObservableObject {
             : Double(max(1, nameBubbleIntervalMinutes)) * 60.0
         let jitter = Double.random(in: 0.74...1.26)
         nextAmbientNameBubbleTime = CACurrentMediaTime() + baseSec * jitter
-    }
-
-    public func openCustomCatStudio(initialPhotoURL: URL? = nil, editingSkinID: String? = nil, species: String? = nil) {
-        openCustomCatStudio(initialPhotoURLs: initialPhotoURL.map { [$0] } ?? [], editingSkinID: editingSkinID, species: species)
-    }
-
-    public func openCustomCatStudio(initialPhotoURLs: [URL], editingSkinID: String? = nil, species: String? = nil) {
-        pendingStudioPhotoURLs = Array(initialPhotoURLs.prefix(PhotoCatAnalyzer.maxPhotoCount))
-        editingStudioSkinID = editingSkinID
-        if let explicit = species {
-            pendingStudioSpecies = (explicit == "fish") ? "fish" : "cat"
-        } else if let editID = editingSkinID, let sp = SkinLibrary.shared.skin(id: editID) {
-            pendingStudioSpecies = (sp.species == "fish") ? "fish" : "cat"
-        } else {
-            pendingStudioSpecies = activePetSpecies
-        }
-        showCustomCatStudio = true
-    }
-
-    public func adoptCompiledCatSkin(jsonData: Data, replacingSkinID: String?, enableNameBubble: Bool) throws {
-        let newID = try SkinLibrary.shared.saveCompiledData(jsonData, replacingId: replacingSkinID)
-        importedSkins = SkinLibrary.shared.skins
-        overrideSkinIris = false
-        CatSettings.shared.overrideSkinIris = false
-        if enableNameBubble != showOccasionalNameBubble {
-            showOccasionalNameBubble = enableNameBubble
-            CatSettings.shared.showOccasionalNameBubble = enableNameBubble
-        }
-        let adoptedSpec = SkinLibrary.shared.skin(id: newID)
-        let isFish = (adoptedSpec?.species == "fish")
-        let wasAlreadyActiveSame = (customSkinID == newID)
-        if !isEnabled {
-            CatSettings.shared.customSkin = newID
-            customSkinID = newID
-            refreshActiveCatDisplayName()
-            setEnabled(true)
-            overlayWindow?.catView.showNameBubble(name: activeCatDisplayName, mood: isFish ? "🫧" : "✨")
-        } else if wasAlreadyActiveSame || replacingSkinID == customSkinID || isFish {
-            if let spec = adoptedSpec {
-                physics?.clackSim.handover.syncInstant(coat: coatTheme, customSkinID: newID, skin: spec)
-            }
-            CatSettings.shared.customSkin = newID
-            customSkinID = newID
-            isHandoverRunning = false
-            refreshActiveCatDisplayName()
-            overlayWindow?.catView.showNameBubble(name: activeCatDisplayName, mood: isFish ? "🫧" : "✨")
-            wakeToActive(immediateRedraw: true)
-        } else {
-            selectCustomSkin(id: newID)
-        }
-        lastAdoptedSpecies = isFish ? "fish" : "cat"
-        lastAdoptedTick += 1
-        scheduleNextAmbientNameBubble()
-        if let sp = adoptedSpec {
-            statusNotice = isFish ? "🫧 「\(sp.name)」已放到桌面！" : "🐾 「\(sp.name)」已放到桌面！"
-        }
-    }
-
-    public func promptRenameActiveCat() {
-        if !customSkinID.isEmpty, SkinLibrary.shared.skin(id: customSkinID) != nil {
-            renameImportedSkin(id: customSkinID)
-            return
-        }
-        let current = activeCatDisplayName
-        let alert = NSAlert()
-        alert.messageText = "给猫咪起个名字"
-        alert.informativeText = "为当前「\(coatTheme.shortTitle)」设置专属名字（留空恢复默认品种名，名字会偶尔浮现在脑袋上方）："
-        alert.addButton(withTitle: "保存")
-        alert.addButton(withTitle: "取消")
-        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        input.stringValue = CatSettings.shared.builtInNicknames[coatTheme.rawValue] ?? current
-        alert.accessoryView = input
-        alert.window.initialFirstResponder = input
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let trimmed = String(input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).prefix(20))
-        var map = CatSettings.shared.builtInNicknames
-        if trimmed.isEmpty || trimmed == coatTheme.shortTitle {
-            map.removeValue(forKey: coatTheme.rawValue)
-        } else {
-            map[coatTheme.rawValue] = trimmed
-        }
-        CatSettings.shared.builtInNicknames = map
-        refreshActiveCatDisplayName()
-        statusNotice = "✅ 已将小猫名字设为「\(activeCatDisplayName)」"
-        if isEnabled {
-            triggerCatNameBubbleNow(mood: "✨")
-        }
     }
 
     public func setPauseInputSync(_ value: Bool) {
@@ -1027,209 +828,17 @@ public final class PetCompanionController: ObservableObject {
         CatSettings.shared.duelVoiceStyle = style
     }
 
-    public func setDuelVolume(_ volume: Int) {
-        let clamped = max(0, min(100, volume))
-        duelVolume = clamped
-        CatSettings.shared.duelVolume = clamped
-    }
-
-    public func previewDuelVoice() {
-        PetAudioBank.shared.previewDuelVoice(duelVoiceStyle, volume: duelVolume)
-    }
-
-    public func setKeyboardSound(_ value: Bool) {
-        keyboardSound = value
-        CatSettings.shared.keyboardSound = value
-        if !value {
-            PetAudioBank.shared.stopAll()
-        }
-    }
-
-    public func setVoiceTypingSound(_ value: Bool) {
-        voiceTypingSound = value
-        CatSettings.shared.voiceTypingSound = value
-    }
-
-    public func setKeyboardTone(_ tone: PetKeyboardTone) {
-        keyboardTone = tone
-        CatSettings.shared.keyboardTone = tone
-        PetAudioBank.shared.previewKeyboardTone(tone, volume: keyboardVolume)
-    }
-
-    public func setKeyboardVolume(_ volume: Int) {
-        let clamped = max(0, min(100, volume))
-        keyboardVolume = clamped
-        CatSettings.shared.keyboardVolume = clamped
-    }
-
-    public func previewKeyboardTone() {
-        PetAudioBank.shared.previewKeyboardTone(keyboardTone, volume: keyboardVolume)
-    }
-
-    public func setMouseSound(_ value: Bool) {
-        mouseSound = value
-        CatSettings.shared.mouseSound = value
-    }
-
-    public func setMouseTone(_ tone: PetMouseTone) {
-        mouseTone = tone
-        CatSettings.shared.mouseTone = tone
-        PetAudioBank.shared.previewMouseTone(tone, volume: mouseVolume)
-    }
-
-    public func setMouseVolume(_ volume: Int) {
-        let clamped = max(0, min(100, volume))
-        mouseVolume = clamped
-        CatSettings.shared.mouseVolume = clamped
-    }
-
-    public func previewMouseTone() {
-        PetAudioBank.shared.previewMouseTone(mouseTone, volume: mouseVolume)
-    }
-
-    // MARK: - Skin & Keyboard Skin Management (.kurocat & .kurokb, Trash-Safe!)
-
-    public func importSkinViaOpenPanel() {
-        let panel = NSOpenPanel()
-        panel.title = "导入 .kurocat 桌宠皮肤"
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        if let ut = UTType(filenameExtension: "kurocat") {
-            panel.allowedContentTypes = [ut, .json]
-        }
-        if panel.runModal() == .OK, let url = panel.url {
-            importDroppedFile(url)
-        }
-    }
-
-    public func importKeyboardSkinViaOpenPanel() {
-        let panel = NSOpenPanel()
-        panel.title = "导入 .kurokb / .json 键盘皮肤"
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        var types: [UTType] = [.json]
-        if let kbUT = UTType(filenameExtension: "kurokb") {
-            types.insert(kbUT, at: 0)
-        }
-        panel.allowedContentTypes = types
-        if panel.runModal() == .OK, let url = panel.url {
-            importKeyboardSkinFile(url)
-        }
-    }
-
-    public func importDroppedFile(_ url: URL) {
-        if KeyboardSkinSpec.looksLikeKeyboardJSON(url) {
-            importKeyboardSkinFile(url)
-        } else {
-            importSkinFile(url)
-        }
-    }
-
-    public func importSkinFile(_ url: URL) {
-        do {
-            let newID = try SkinLibrary.shared.importFile(url)
-            importedSkins = SkinLibrary.shared.skins
-            selectCustomSkin(id: newID)
-            if let sp = SkinLibrary.shared.skin(id: newID) {
-                statusNotice = "✅ 已导入并切换皮肤「\(sp.name)」"
-            }
-        } catch {
-            statusNotice = "⚠️ \(error.localizedDescription)"
-        }
-    }
-
-    public func importKeyboardSkinFile(_ url: URL) {
-        do {
-            let newID = try KeyboardSkinLibrary.shared.importFile(url)
-            importedKeyboardSkins = KeyboardSkinLibrary.shared.skins
-            selectCustomKeyboard(id: newID)
-            if let kb = KeyboardSkinLibrary.shared.skin(id: newID) {
-                statusNotice = "✅ 已导入键盘皮肤「\(kb.name)」"
-            }
-        } catch {
-            statusNotice = "⚠️ \(error.localizedDescription)"
-        }
-    }
-
-    public func renameImportedSkin(id: String) {
-        guard let skin = SkinLibrary.shared.skin(id: id) else { return }
-        let alert = NSAlert()
-        alert.messageText = "重命名桌宠皮肤"
-        alert.informativeText = "为「\(skin.name)」输入新名称（最多 40 字）："
-        alert.addButton(withTitle: "保存")
-        alert.addButton(withTitle: "取消")
-        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        input.stringValue = skin.name
-        alert.accessoryView = input
-        alert.window.initialFirstResponder = input
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let trimmed = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != skin.name else { return }
-        do {
-            let newID = try SkinLibrary.shared.rename(id: id, newName: trimmed)
-            importedSkins = SkinLibrary.shared.skins
-            if customSkinID == id {
-                CatSettings.shared.customSkin = newID
-                customSkinID = newID
-                physics?.clackSim.handover.syncInstant(coat: coatTheme, customSkinID: newID, skin: SkinLibrary.shared.skin(id: newID))
-            }
-            refreshActiveCatDisplayName()
-            statusNotice = "✅ 已重命名为「\(trimmed)」"
-            if isEnabled && customSkinID == newID {
-                overlayWindow?.catView.showNameBubble(name: trimmed, mood: "✨")
-            }
-            wakeToActive(immediateRedraw: true)
-        } catch {
-            statusNotice = "⚠️ \(error.localizedDescription)"
-        }
-    }
-
-    public func removeImportedSkin(id: String) {
-        if customSkinID == id {
-            CatSettings.shared.customSkin = ""
-            customSkinID = ""
-        }
-        SkinLibrary.shared.remove(id: id)
-        importedSkins = SkinLibrary.shared.skins
-        refreshActiveCatDisplayName()
-        wakeToActive(immediateRedraw: true)
-    }
-
-    public func removeImportedKeyboardSkin(id: String) {
-        if customKeyboardID == id {
-            CatSettings.shared.customKeyboard = ""
-            customKeyboardID = ""
-        }
-        KeyboardSkinLibrary.shared.remove(id: id)
-        importedKeyboardSkins = KeyboardSkinLibrary.shared.skins
-        wakeToActive(immediateRedraw: true)
-    }
-
-    public func openSkinWorkshop() {
-        if let url = URL(string: "https://workshop.kurocat.cc/") {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    public func openKeyboardPlaza() {
-        if let url = URL(string: "https://workshop.kurocat.cc/#keyboards") {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
     public func openInputMonitoringSettings() {
         InputEngine.shared.requestPermissionsAndOpenSettings()
     }
 
-    // MARK: - Right-Click Quick Context Menu on Desktop Cat
+    // MARK: - Minimal Right-Click Context Menu (4 Built-In Cats · Handover · Toggle)
 
     private func buildContextMenu() -> NSMenu {
         let menu = NSMenu(title: "TypeZero 桌面搭子")
 
         let header = NSMenuItem(
-            title: "🐱 桌面搭子 · 今日敲键 \(todayPhysicalKeys + todayVoiceKeys) · KPM \(InputEngine.shared.currentKPM)",
+            title: "🐱 \(activeCatDisplayName) · 今日敲键 \(InputEngine.shared.totalKeystrokesToday + todayVoiceKeys)",
             action: nil,
             keyEquivalent: ""
         )
@@ -1237,121 +846,47 @@ public final class PetCompanionController: ObservableObject {
         menu.addItem(header)
 
         if inputNeedsPermission {
-            let permItem = NSMenuItem(title: "🔑 开启「输入监控」全局跟随权限…", action: #selector(handleOpenInputSettings), keyEquivalent: "")
+            let permItem = NSMenuItem(title: "🔑 开启「输入监控」权限…", action: #selector(handleOpenInputSettings), keyEquivalent: "")
             permItem.target = self
             menu.addItem(permItem)
         }
         menu.addItem(.separator())
 
-        // Style submenu
-        let styleSub = NSMenu()
-        for st in PetVisualStyle.allCases {
-            let item = NSMenuItem(title: st.title, action: #selector(handleStyleMenuPick(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = st.rawValue
-            item.state = (visualStyle == st) ? .on : .off
-            styleSub.addItem(item)
-        }
-        let styleParent = NSMenuItem(title: "🎨 画风引擎（\(visualStyle.title)）", action: nil, keyEquivalent: "")
-        styleParent.submenu = styleSub
-        menu.addItem(styleParent)
-
-        // Breed & Handover submenu
         let breedSub = NSMenu()
         for coat in CatCoatTheme.allCases {
-            let item = NSMenuItem(title: "换班：\(coat.shortTitle)", action: #selector(handleCoatMenuPick(_:)), keyEquivalent: "")
+            let title = coat == .orangeWhite ? "橘白猫 · 黄粽子" : coat.shortTitle
+            let item = NSMenuItem(title: title, action: #selector(handleCoatMenuPick(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = coat.rawValue
-            item.state = (customSkinID.isEmpty && coatTheme == coat) ? .on : .off
+            item.state = (coatTheme == coat) ? .on : .off
             breedSub.addItem(item)
         }
-        if !importedSkins.isEmpty {
-            breedSub.addItem(.separator())
-            for sk in importedSkins {
-                let item = NSMenuItem(title: "皮肤：\(SkinLibrary.shared.displayName(for: sk))", action: #selector(handleCustomSkinMenuPick(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = sk.id
-                item.state = (customSkinID == sk.id) ? .on : .off
-                breedSub.addItem(item)
-            }
-        }
-        let breedParent = NSMenuItem(title: "🐱 猫咪品种换班", action: nil, keyEquivalent: "")
+        let breedParent = NSMenuItem(title: "🐱 切换猫咪换班", action: nil, keyEquivalent: "")
         breedParent.submenu = breedSub
         menu.addItem(breedParent)
 
-        let demoItem = NSMenuItem(title: "🎬 立即演示「顶额头吵架换班」", action: #selector(handleDemoHandoverAction), keyEquivalent: "")
+        let demoItem = NSMenuItem(title: "🎬 立即演示「顶额头换班」", action: #selector(handleDemoHandoverAction), keyEquivalent: "")
         demoItem.target = self
         menu.addItem(demoItem)
 
-        let uploadCatItem = NSMenuItem(title: "📸 上传照片 · 定制我家猫咪…", action: #selector(handleOpenCustomStudioAction), keyEquivalent: "")
-        uploadCatItem.target = self
-        menu.addItem(uploadCatItem)
-
-        let renameCatItem = NSMenuItem(title: "🏷️ 给小猫起名 / 改名（\(activeCatDisplayName)）…", action: #selector(handleRenameActiveCatAction), keyEquivalent: "")
-        renameCatItem.target = self
-        menu.addItem(renameCatItem)
-
-        let popNameItem = NSMenuItem(title: "💬 冒一下头顶名字气泡", action: #selector(handlePopNameBubbleAction), keyEquivalent: "")
-        popNameItem.target = self
-        menu.addItem(popNameItem)
-
         menu.addItem(.separator())
 
-        let marqueeItem = NSMenuItem(title: "✨ 键盘 RGB 流光跑马灯", action: #selector(handleToggleMarquee), keyEquivalent: "")
-        marqueeItem.target = self
-        marqueeItem.state = keyboardMarquee ? .on : .off
-        menu.addItem(marqueeItem)
-
-        let glowItem = NSMenuItem(title: "💡 按键单键背光光晕", action: #selector(handleToggleKeyGlow), keyEquivalent: "")
-        glowItem.target = self
-        glowItem.state = keyboardKeyGlow ? .on : .off
-        menu.addItem(glowItem)
-
-        let kbSoundItem = NSMenuItem(title: "🔊 键盘敲击声（\(keyboardTone.title)）", action: #selector(handleToggleKeyboardSound), keyEquivalent: "")
-        kbSoundItem.target = self
-        kbSoundItem.state = keyboardSound ? .on : .off
-        menu.addItem(kbSoundItem)
-
-        let mouseSoundItem = NSMenuItem(title: "🖱️ 鼠标点击声（\(mouseTone.title)）", action: #selector(handleToggleMouseSound), keyEquivalent: "")
-        mouseSoundItem.target = self
-        mouseSoundItem.state = mouseSound ? .on : .off
-        menu.addItem(mouseSoundItem)
-
-        let levelKbItem = NSMenuItem(title: "⌨️ 键盘水平摆放（平行屏幕）", action: #selector(handleToggleLevelKeyboard), keyEquivalent: "")
-        levelKbItem.target = self
-        levelKbItem.state = levelKeyboard ? .on : .off
-        menu.addItem(levelKbItem)
-
-        menu.addItem(.separator())
-
-        let pauseItem = NSMenuItem(title: "⏸️ 暂停键鼠同步", action: #selector(handleTogglePauseSync), keyEquivalent: "")
-        pauseItem.target = self
-        pauseItem.state = pauseInputSync ? .on : .off
-        menu.addItem(pauseItem)
-
-        let privacyItem = NSMenuItem(title: "🛡️ 隐私模式（隐藏具体键位与键名）", action: #selector(handleTogglePrivacyMode), keyEquivalent: "")
-        privacyItem.target = self
-        privacyItem.state = privacyMode ? .on : .off
-        menu.addItem(privacyItem)
-
-        let clickThroughItem = NSMenuItem(title: "👻 完全鼠标穿透（按住 ⌥ 可拖动）", action: #selector(handleToggleClickThrough), keyEquivalent: "")
+        let clickThroughItem = NSMenuItem(title: "👻 鼠标穿透（按住 ⌥ 可拖动）", action: #selector(handleToggleClickThrough), keyEquivalent: "")
         clickThroughItem.target = self
         clickThroughItem.state = fullClickThrough ? .on : .off
         menu.addItem(clickThroughItem)
 
-        menu.addItem(.separator())
-
-        let resetPosItem = NSMenuItem(title: "📍 重置位置到屏幕右下角", action: #selector(handleResetPositionAction), keyEquivalent: "")
+        let resetPosItem = NSMenuItem(title: "📍 重置到屏幕右下角", action: #selector(handleResetPositionAction), keyEquivalent: "")
         resetPosItem.target = self
         menu.addItem(resetPosItem)
 
-        let openPanelItem = NSMenuItem(title: "⚙️ 打开「桌面搭子」完整设置…", action: #selector(handleOpenSettingsAction), keyEquivalent: ",")
+        let openPanelItem = NSMenuItem(title: "⚙️ 打开「桌面搭子」设置…", action: #selector(handleOpenSettingsAction), keyEquivalent: ",")
         openPanelItem.target = self
         menu.addItem(openPanelItem)
 
         menu.addItem(.separator())
 
-        let hideItem = NSMenuItem(title: "暂时关闭桌面搭子", action: #selector(handleDisablePetAction), keyEquivalent: "")
+        let hideItem = NSMenuItem(title: "关闭桌面搭子", action: #selector(handleDisablePetAction), keyEquivalent: "")
         hideItem.target = self
         menu.addItem(hideItem)
 
@@ -1359,32 +894,11 @@ public final class PetCompanionController: ObservableObject {
     }
 
     @objc private func handleOpenInputSettings() { openInputMonitoringSettings() }
-    @objc private func handleStyleMenuPick(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let st = PetVisualStyle(rawValue: raw) else { return }
-        setVisualStyle(st)
-    }
     @objc private func handleCoatMenuPick(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let coat = CatCoatTheme(rawValue: raw) else { return }
         selectBuiltInCoat(coat)
     }
-    @objc private func handleCustomSkinMenuPick(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-        selectCustomSkin(id: id)
-    }
     @objc private func handleDemoHandoverAction() { playShiftHandoverDemo() }
-    @objc private func handleOpenCustomStudioAction() {
-        openCustomCatStudio()
-        onOpenPetSettingsTab?()
-    }
-    @objc private func handleRenameActiveCatAction() { promptRenameActiveCat() }
-    @objc private func handlePopNameBubbleAction() { triggerCatNameBubbleNow(mood: "🐾") }
-    @objc private func handleToggleMarquee() { setKeyboardMarquee(!keyboardMarquee) }
-    @objc private func handleToggleKeyGlow() { setKeyboardKeyGlow(!keyboardKeyGlow) }
-    @objc private func handleToggleKeyboardSound() { setKeyboardSound(!keyboardSound) }
-    @objc private func handleToggleMouseSound() { setMouseSound(!mouseSound) }
-    @objc private func handleToggleLevelKeyboard() { setLevelKeyboard(!levelKeyboard) }
-    @objc private func handleTogglePauseSync() { setPauseInputSync(!pauseInputSync) }
-    @objc private func handleTogglePrivacyMode() { setPrivacyMode(!privacyMode) }
     @objc private func handleToggleClickThrough() { setFullClickThrough(!fullClickThrough) }
     @objc private func handleResetPositionAction() { resetPosition() }
     @objc private func handleOpenSettingsAction() { onOpenPetSettingsTab?() }
@@ -1595,8 +1109,20 @@ public final class PetCompanionController: ObservableObject {
         }
         lastFullscreenCheckTime = now
         fullscreenCheckInFlight = true
+        // Snapshot AppKit state strictly on @MainActor before dispatching thread-safe CGWindowList query off-main.
+        let frontApp = NSWorkspace.shared.frontmostApplication
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let candidatePID: pid_t? = {
+            guard let front = frontApp,
+                  front.processIdentifier != ownPID,
+                  front.bundleIdentifier != "com.apple.finder" else {
+                return nil
+            }
+            return front.processIdentifier
+        }()
+        let screenSizes: [CGSize] = NSScreen.screens.map { $0.frame.size }
         fullscreenCheckQueue.async { [weak self] in
-            let fs = Self.isOtherAppFullscreen()
+            let fs = Self.isAppFullscreenOnScreens(pid: candidatePID, screenSizes: screenSizes)
             Task { @MainActor in
                 guard let self else { return }
                 self.fullscreenCheckInFlight = false
@@ -1619,23 +1145,18 @@ public final class PetCompanionController: ObservableObject {
         return hiddenByFullscreen
     }
 
-    nonisolated private static func isOtherAppFullscreen() -> Bool {
-        guard let front = NSWorkspace.shared.frontmostApplication,
-              front.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-              front.bundleIdentifier != "com.apple.finder" else {
-            return false
-        }
+    nonisolated private static func isAppFullscreenOnScreens(pid: pid_t?, screenSizes: [CGSize]) -> Bool {
+        guard let pid, !screenSizes.isEmpty else { return false }
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return false
         }
-        let pid = front.processIdentifier
         for w in list {
             guard let ownerPID = w[kCGWindowOwnerPID as String] as? pid_t, ownerPID == pid,
                   let layer = w[kCGWindowLayer as String] as? Int, layer == 0,
                   let boundsDict = w[kCGWindowBounds as String] as? [String: Any],
                   let rect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary) else { continue }
-            for screen in NSScreen.screens {
-                if rect.width >= screen.frame.width - 2 && rect.height >= screen.frame.height - 2 {
+            for size in screenSizes {
+                if rect.width >= size.width - 2 && rect.height >= size.height - 2 {
                     return true
                 }
             }
@@ -1674,9 +1195,16 @@ public final class PetCompanionController: ObservableObject {
         view.tickToast(dt: dt)
         view.tickNameBubble(dt: dt)
 
-        let curKPM = input.currentKPM
-        if currentKPM != curKPM {
-            currentKPM = curKPM
+        if now - lastMetricsPublishTime >= 1.5 {
+            let curKPM = input.currentKPM
+            if currentKPM != curKPM {
+                currentKPM = curKPM
+            }
+            let curPhys = input.totalKeystrokesToday
+            if todayPhysicalKeys != curPhys {
+                todayPhysicalKeys = curPhys
+            }
+            lastMetricsPublishTime = now
         }
         if isHandoverRunning != physics.isHandoverActive {
             isHandoverRunning = physics.isHandoverActive
@@ -1686,25 +1214,13 @@ public final class PetCompanionController: ObservableObject {
         let mouseMoving = !pauseInputSync && (now - input.lastMouseMoveTime < 0.12)
         let mouseStartedMoving = mouseMoving && now - previousMouseMoveTime >= 0.12
         let mouseNearPet = mouseMoving && windowFrame.insetBy(dx: -24, dy: -24).contains(input.lastMouseLocation)
-        let isAsleep = visualStyle == .clackOriginal ? physics.clackSim.pose.sleeping : (physics.sleepiness >= 0.95)
+        let isAsleep = physics.sleepiness >= 0.95
         let hasActiveSparkles = physics.sparkles.contains { !$0.isSleepZ }
-        let clackActive = visualStyle == .clackOriginal && (physics.clackSim.pose.active || !physics.clackSim.pose.bubbles.isEmpty)
-        let fishActiveMotion = activePetSpecies == "fish" && (
-            physics.fishSwim.isShowcaseActive
-            || physics.fishSwim.sideBlend.value > 0.01
-            || physics.fishSwim.puff.value > 0.02
-            || physics.fishSwim.typingFrenzy.value > 0.04
-            || physics.fishSwim.tailTapRippleTimer > 0.01
-            || !physics.fishSwim.droplets.isEmpty
-            || physics.fishSwim.recentKeyTimer > 0.01
-        )
         let hasMotion = physics.isHandoverActive
-            || clackActive
-            || fishActiveMotion
             || physics.isDictationListening
             || !physics.virtualActiveKeys.isEmpty
             || hasActiveSparkles || !physics.floatingKeycaps.isEmpty
-            || !physics.keyGlow.isEmpty || !physics.tabletTrail.isEmpty
+            || !physics.keyGlow.isEmpty
             || physics.kbSparkTimer > 0.005
             || physics.petHeadIntensity > 0.02 || physics.petBodyIntensity > 0.02
             || physics.huntIntensity.value > 0.02
@@ -1731,7 +1247,7 @@ public final class PetCompanionController: ObservableObject {
             }
             configureRenderTimer(for: desiredCadence)
         }
-        if isActive || visualStyle == .clackOriginal || view.poseNeedsDisplay() {
+        if isActive || view.poseNeedsDisplay() {
             view.needsDisplay = true
         }
     }

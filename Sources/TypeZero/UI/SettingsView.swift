@@ -9,6 +9,7 @@ struct SettingsView: View {
     var previewIsMicTestingOverride: Bool? = nil
     var previewMicTestLevelOverride: Float? = nil
     @Environment(\.colorScheme) private var scheme
+    @State private var showResetTCCConfirm: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -229,7 +230,21 @@ struct SettingsView: View {
                 TZHairline(leadingInset: 54)
                 settingsSwitchRow(icon: "textformat.abc", tint: TZTheme.accent, title: L10n.t("settings.switch.pangu.title"), subtitle: L10n.t("settings.switch.pangu.subtitle"), isOn: $appState.llmConfig.enablePanguSpacing)
                 TZHairline(leadingInset: 54)
-                settingsSwitchRow(icon: "brain.head.profile", tint: TZTheme.amber, title: L10n.t("settings.switch.autoLearn.title"), subtitle: L10n.t("settings.switch.autoLearn.subtitle"), isOn: $appState.llmConfig.enableAutoLearn)
+                settingsSwitchRow(
+                    icon: "brain.head.profile",
+                    tint: TZTheme.amber,
+                    title: L10n.t("settings.switch.autoLearn.title"),
+                    subtitle: L10n.t("settings.switch.autoLearn.subtitle"),
+                    isOn: Binding(
+                        get: { appState.llmConfig.enableAutoLearn },
+                        set: { newValue in
+                            var updated = appState.llmConfig
+                            updated.enableAutoLearn = newValue
+                            updated.personalization.enableHabitLearning = newValue
+                            appState.llmConfig = updated
+                        }
+                    )
+                )
                 TZHairline(leadingInset: 54)
                 settingsSwitchRow(icon: "bubble.left.fill", tint: TZTheme.cyan, title: L10n.t("settings.switch.stripPeriod.title"), subtitle: L10n.t("settings.switch.stripPeriod.subtitle"), isOn: $appState.llmConfig.stripTrailingPeriodInChatApps)
                 TZHairline(leadingInset: 54)
@@ -244,8 +259,16 @@ struct SettingsView: View {
                     Spacer()
                     Button(L10n.t("settings.perm.request")) { appState.requestAllPermissions() }
                         .buttonStyle(TZSecondaryButtonStyle(compact: true))
-                    Button(L10n.t("settings.perm.resetTCC")) { appState.resetStaleTCCAndOpenSettings() }
+                    Button(L10n.t("settings.perm.resetTCC")) { showResetTCCConfirm = true }
                         .buttonStyle(TZSecondaryButtonStyle(compact: true))
+                        .alert(L10n.t("settings.perm.resetConfirmTitle"), isPresented: $showResetTCCConfirm) {
+                            Button(L10n.t("common.cancel"), role: .cancel) {}
+                            Button(L10n.t("settings.perm.resetConfirmAction"), role: .destructive) {
+                                appState.resetStaleTCCAndOpenSettings()
+                            }
+                        } message: {
+                            Text(L10n.t("settings.perm.resetConfirmMessage"))
+                        }
                     Button(L10n.t("settings.perm.onboarding")) { appState.showOnboardingSheet = true }
                         .buttonStyle(TZSecondaryButtonStyle(compact: true))
                 }

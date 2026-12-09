@@ -26,7 +26,6 @@ struct LanguageView: View {
         VStack(alignment: .leading, spacing: 18) {
             headerSection(activeLang: activeLang)
             interfaceLanguageSection
-            regionalModelOrderSection(activeLang: activeLang)
             speechRecognitionLocaleSection
         }
     }
@@ -144,95 +143,7 @@ struct LanguageView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - Section 2: Regional Model Order Preview
-
-    private func regionalModelOrderSection(activeLang: ResolvedAppLanguage) -> some View {
-        let orderedASR = appState.orderedASRProviders
-        let orderedLLM = appState.orderedLLMProviders
-
-        return TZGroupedSection(title: L10n.t("language.section.regionalOrder")) {
-            Button {
-                withAnimation(.easeOut(duration: 0.14)) {
-                    appState.selectedTab = .engines
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(L10n.t("language.action.openEngines"))
-                    Image(systemName: "arrow.right")
-                        .font(.system(size: 9.5, weight: .semibold))
-                }
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(TZTheme.accent)
-            }
-            .buttonStyle(.plain)
-        } content: {
-            VStack(alignment: .leading, spacing: 14) {
-                Text(L10n.t("language.regionalOrder.desc"))
-                    .font(.system(size: 12))
-                    .foregroundStyle(TZTheme.inkSecondary)
-
-                // ASR order chips
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(L10n.t("language.regionalOrder.asrLabel"))
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(TZTheme.inkPrimary)
-
-                    HStack(spacing: 8) {
-                        ForEach(Array(orderedASR.enumerated()), id: \.element.id) { index, provider in
-                            orderChip(rank: index + 1, title: provider.shortName, highlighted: index == 0)
-                        }
-                    }
-                }
-
-                TZHairline()
-
-                // LLM order chips (wrapped into 2 neat rows)
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(L10n.t("language.regionalOrder.llmLabel"))
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(TZTheme.inkPrimary)
-
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 118, maximum: 180), spacing: 8)],
-                        alignment: .leading,
-                        spacing: 8
-                    ) {
-                        ForEach(Array(orderedLLM.enumerated()), id: \.element.id) { index, provider in
-                            orderChip(rank: index + 1, title: provider.shortName, highlighted: index < 3)
-                        }
-                    }
-                }
-            }
-            .padding(16)
-        }
-    }
-
-    private func orderChip(rank: Int, title: String, highlighted: Bool) -> some View {
-        HStack(spacing: 6) {
-            Text("\(rank)")
-                .font(TZFont.mono(10, weight: .bold))
-                .foregroundStyle(highlighted ? .white : TZTheme.inkMuted)
-                .frame(width: 17, height: 17)
-                .background(Circle().fill(highlighted ? TZTheme.accent : TZTheme.recessedWell))
-
-            Text(title)
-                .font(.system(size: 11.5, weight: highlighted ? .semibold : .medium))
-                .foregroundStyle(highlighted ? TZTheme.inkPrimary : TZTheme.inkSecondary)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(highlighted ? TZTheme.accentSoft.opacity(0.55) : TZTheme.recessedWell.opacity(0.6))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(highlighted ? TZTheme.accent.opacity(0.32) : TZTheme.cardBorder, lineWidth: 0.85)
-        )
-    }
-
-    // MARK: - Section 3: Dictation Speech Recognition Locale
+    // MARK: - Section 2: Dictation Speech Recognition Locale
 
     private var speechRecognitionLocaleSection: some View {
         TZGroupedSection(title: L10n.t("language.section.speechLocale")) {

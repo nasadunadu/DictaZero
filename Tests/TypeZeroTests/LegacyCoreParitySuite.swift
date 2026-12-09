@@ -928,8 +928,9 @@ public enum SelfTestSuite {
         let sigDefault = PolishEngine.cacheWarmSignature(baseURL: "https://api.deepseek.com/v1", model: "deepseek-flash", formattingStyle: .structured, userStyle: "")
         let sigCustom = PolishEngine.cacheWarmSignature(baseURL: "https://api.deepseek.com/v1", model: "deepseek-flash", formattingStyle: .structured, userStyle: styleCfg.normalizedCustomStylePrompt)
         expect(
-            SidebarTab.allCases == [.home, .history, .dictionary, .style, .translation, .engines, .pet, .language, .settings]
+            SidebarTab.allCases == [.home, .history, .dictionary, .personalization, .style, .translation, .engines, .pet, .language, .settings]
                 && SettingsSectionTab.allCases == [.general, .account]
+                && SidebarTab.personalization.rawValue == "场景增强/习惯学习"
                 && SidebarTab.language.rawValue == "语言"
                 && SidebarTab.style.rawValue == "整理深度"
                 && SidebarTab.translation.rawValue == "双语翻译"
@@ -996,9 +997,6 @@ public enum SelfTestSuite {
         CatSettings.shared.keyboardMarquee = prevMarquee
         CatSettings.shared.keyboardKeyGlow = prevGlow
 
-        if let renderSheetOut = ProcessInfo.processInfo.environment["TZ_RENDER_CLACK_SHEET"], !renderSheetOut.isEmpty {
-            _ = ClackRenderer.renderVerificationContactSheet(to: renderSheetOut)
-        }
 
         expect(
             petKeys.starts(with: [.j, .i, .n, .t, .i, .a, .n])
@@ -1018,132 +1016,9 @@ public enum SelfTestSuite {
                 && ClackKeyboardMap.byCode["KeyJ"] != nil
                 && ClackKeyboardMap.byCode["Space"] != nil
                 && flashOffCheck
-                && PetAudioBank.shared.hasAllSwitchSamples
-                && PetAudioBank.shared.availableClipCount >= 5
+                && PetAudioBank.shared.hasHandoverAudio
                 && SidebarTab.allCases.contains(.pet),
-            "Desktop Pet Pinyin keystroke decomposition, 10.58s Clack-Clack forehead-butting handover, MX Clear/Blue + G502/Crisp + LaoWu audio bank, independent flash toggles, and SidebarTab.pet all pass"
-        )
-
-        // Test: Custom Cat Photo -> CatPhotoDNA -> .kurocat Compiler, Dual-Renderer Offscreen Paint, Heterochromia & Head-Top Name Bubble
-        var allFamiliesCompiled = true
-        var compiledSampleSkins: [SkinSpec] = []
-        let showcaseDNAs: [CatPhotoDNA] = [
-            CatPhotoDNA(name: "小花", breedBadge: "三花小猫", patternFamily: .calico, faceBlaze: .invertedV, blazeWidth: 0.58, chestBib: .fullBib, primaryFurHex: "#F6F2E9", secondaryFurHex: "#DC8E43", tertiaryFurHex: "#232227", irisLeftHex: "#DDA938", irisRightHex: "#DDA938", noseHex: "#EDA2A6"),
-            CatPhotoDNA(name: "布丁", breedBadge: "海双布偶", patternFamily: .ragdollBicolor, faceBlaze: .invertedV, blazeWidth: 0.62, chestBib: .fullBib, primaryFurHex: "#4A3529", secondaryFurHex: "#F7F3EB", irisLeftHex: "#6BC5F8", irisRightHex: "#6BC5F8", noseHex: "#EDA4A8", cheekFullness: 1.16),
-            CatPhotoDNA(name: "警长", breedBadge: "奶牛警长", patternFamily: .tuxedoBicolor, faceBlaze: .skewLeft, chinSpot: true, chestBib: .fullBib, frontLeftSock: .mitten, frontRightSock: .none, hindSocks: true, tailTipDip: true, primaryFurHex: "#1C1C22", secondaryFurHex: "#F5F1E8", irisLeftHex: "#CFE848", irisRightHex: "#CFE848", noseHex: "#ECA2A6"),
-            CatPhotoDNA(name: "糯米", breedBadge: "纯白鸳鸯眼", patternFamily: .solid, faceBlaze: .none, chestBib: .none, frontLeftSock: .none, frontRightSock: .none, hindSocks: false, heterochromia: true, primaryFurHex: "#F7F5F0", secondaryFurHex: "#FFFFFF", irisLeftHex: "#6AC6F8", irisRightHex: "#E5B43B", noseHex: "#F0A8AE"),
-            CatPhotoDNA(name: "泡芙", breedBadge: "金渐层", patternFamily: .shaded, faceBlaze: .whiteMuzzle, foreheadM: true, chestBib: .fullBib, primaryFurHex: "#DFAA67", secondaryFurHex: "#F8F4EC", tertiaryFurHex: "#6B4E35", irisLeftHex: "#5BC282", irisRightHex: "#5BC282", noseHex: "#EA9D9F", cheekFullness: 1.15),
-            CatPhotoDNA(name: "琥珀", breedBadge: "玳瑁小猫", patternFamily: .tortoiseshell, faceBlaze: .none, chestBib: .none, frontLeftSock: .none, frontRightSock: .none, primaryFurHex: "#26201E", secondaryFurHex: "#D68A3E", tertiaryFurHex: "#E6BA7E", irisLeftHex: "#DAB644", irisRightHex: "#DAB644", noseHex: "#362B2A")
-        ]
-
-        for fam in CatPatternFamily.allCases {
-            var d = CatPhotoDNA(name: "测_\(fam.rawValue)", breedBadge: fam.title, patternFamily: fam)
-            d.heterochromia = (fam == .van)
-            d.irisRightHex = "#68C4F6"
-            if let sp = try? CatCoatCompiler.compileSkinSpec(from: d),
-               sp.photoDNA?.patternFamily == fam {
-                // valid
-            } else {
-                allFamiliesCompiled = false
-            }
-        }
-        for sd in showcaseDNAs {
-            if let sp = try? CatCoatCompiler.compileSkinSpec(from: sd) {
-                compiledSampleSkins.append(sp)
-            }
-        }
-
-        // Verify offscreen rendering in BOTH KuroCat & ClackRenderer + Floating Name Badge without crash or empty buffer
-        var dualRenderOK = (compiledSampleSkins.count == showcaseDNAs.count)
-        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        if let testCtx = CGContext(
-            data: nil, width: 420, height: 380, bitsPerComponent: 8, bytesPerRow: 420 * 4,
-            space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ), let firstSkin = compiledSampleSkins.first {
-            testCtx.translateBy(x: 0, y: 380)
-            testCtx.scaleBy(x: 1, y: -1)
-            let p = CatPhysics()
-            CatRenderer.draw(in: testCtx, physics: p, showPermissionPill: false, isPreview: true, customSkinOverride: firstSkin)
-            CatCanvasView.drawCatNameBadgeStatic(
-                in: testCtx, headCenterX: 184, headTopY: 88, minX: 8, maxX: 412, minY: 4,
-                name: firstSkin.name, mood: "🐾", accentColor: .systemYellow, alpha: 1.0, phase: 0.5
-            )
-            ClackRenderer.drawStage(
-                in: testCtx, pose: p.clackSim.pose, breed: .classicBlack, handover: nil, customSkin: firstSkin
-            )
-            if testCtx.makeImage() == nil { dualRenderOK = false }
-        } else {
-            dualRenderOK = false
-        }
-
-        // Test: FishRig Multi-Species Compilation, Round-Trip & 4-Pose Offscreen Render
-        var allFishProfilesOK = true
-        for prof in FishBodyProfile.allCases {
-            var fd = FishPhotoDNA(name: "鱼_\(prof.rawValue)", breedBadge: prof.title, bodyProfile: prof, spotPattern: prof == .pufferTorpedo ? .ringedOcelli : .solidGradient)
-            fd.sanitize()
-            if let sp = try? FishCoatCompiler.compileSkinSpec(from: fd),
-               sp.species == "fish",
-               sp.fishDNA?.bodyProfile == prof {
-                // valid
-            } else {
-                allFishProfilesOK = false
-            }
-        }
-        let pufferSpec = try? FishCoatCompiler.compileSkinSpec(from: FishPhotoDNA.crossRiverPufferPreset)
-        var fishRenderOK = (pufferSpec?.species == "fish" && pufferSpec?.fishDNA?.spotPattern == .ringedOcelli)
-        if let pfSpec = pufferSpec,
-           let fCtx = CGContext(data: nil, width: 360, height: 320, bitsPerComponent: 8, bytesPerRow: 360 * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
-            fCtx.translateBy(x: 0, y: 320)
-            fCtx.scaleBy(x: 1, y: -1)
-            let fp = CatPhysics()
-            fp.forceFishSimulation = true
-            let baseNow = CACurrentMediaTime()
-            // 1. Verify idle showcase -> broom-fan tail-tap triggers keyGlow & instant cancel on real keystroke!
-            fp.fishSwim.triggerIdleShowcaseNow(direction: 1.0, forced: true)
-            var didHitTailTap = false
-            for stepIdx in 0..<210 {
-                let t = baseNow + Double(stepIdx) * 0.016
-                let inp = ScriptedFrameInput(now: t, activeKeys: [], orderedKeys: [], mouseScreenPos: CGPoint(x: 180, y: 180), mouseVelocity: .zero, leftMouseDown: false, rightMouseDown: false, lastMouseMoveTime: 0, lastMouseClickTime: 0, lastKeyActivityTime: 0)
-                fp.step(dt: 0.016, windowFrameInScreen: CGRect(x: 0, y: 0, width: 360, height: 320), scripted: inp)
-                if fp.fishSwim.tailTapRippleTimer > 0.01 { didHitTailTap = true }
-            }
-            let sideActiveDuringPatrol = fp.fishSwim.sideBlend.value > 0.7
-            // 2. Verify frantic typing instantly cancels patrol, escalates frenzy, and auto-pops into derpy puffer balloon!
-            for kIdx in 0..<20 {
-                let t = baseNow + 4.0 + Double(kIdx) * 0.07
-                let key: PhysicalKey = (kIdx % 2 == 0) ? .d : .j
-                fp.triggerVoiceKeyDown(key, at: t)
-                let inp = ScriptedFrameInput(now: t, activeKeys: [key], orderedKeys: [key], mouseScreenPos: CGPoint(x: 180, y: 180), mouseVelocity: .zero, leftMouseDown: false, rightMouseDown: false, lastMouseMoveTime: 0, lastMouseClickTime: 0, lastKeyActivityTime: t)
-                fp.step(dt: 0.07, windowFrameInScreen: CGRect(x: 0, y: 0, width: 360, height: 320), scripted: inp)
-            }
-            let frenzyTriggeredPuff = (!fp.fishSwim.isShowcaseActive && fp.fishSwim.puff.target >= 0.99)
-            CatRenderer.draw(in: fCtx, physics: fp, showPermissionPill: false, isPreview: true, customSkinOverride: pfSpec)
-            fishRenderOK = fishRenderOK && (fCtx.makeImage() != nil) && didHitTailTap && sideActiveDuringPatrol && frenzyTriggeredPuff
-        }
-        expect(
-            allFishProfilesOK && fishRenderOK,
-            "All 6 FishBodyProfile Rigs compile to .kurocat v2 (species=fish), perform idle side-swim + broom-fan tail keycap tap, cancel patrol immediately on typing, escalate frenzy -> derpy puff balloon, and render cleanly"
-        )
-
-        let parsedSample = PhotoCatAnalyzer.parseVisionTextResponse("""
-        ```json
-        {"breedBadge":"海双布偶","patternFamily":"ragdoll_bicolor","faceBlaze":"inverted_v","blazeWidth":0.6,"heterochromia":true,"primaryFurHex":"#4A3529","secondaryFurHex":"#F7F3EB","irisLeftHex":"#6BC5F8","irisRightHex":"#E5B43B"}
-        ```
-        """)
-        let heterochromiaPal = compiledSampleSkins.first(where: { $0.name == "糯米" }).map {
-            ClackBreedPalette.resolve(coat: .classicBlack, customSkin: $0)
-        }
-
-        expect(
-            allFamiliesCompiled
-                && dualRenderOK
-                && parsedSample?.patternFamily == .ragdollBicolor
-                && parsedSample?.faceBlaze == .invertedV
-                && parsedSample?.heterochromia == true
-                && heterochromiaPal != nil
-                && heterochromiaPal!.iris != heterochromiaPal!.effectiveIrisRight
-                && PhotoCatAnalyzer.maxPhotoCount == 4,
-            "All 10 CatPatternFamily Procedural Rigs compile losslessly to .kurocat v2, dual-render (KuroSticker + ClackOriginal + Head-Top Name Bubble) cleanly, support 1-4 multi-photo fusion, and preserve heterochromia eyes"
+            "Desktop Pet Pinyin keystroke decomposition, 10.58s Clack-Clack forehead-butting handover, on-demand handover audio, independent flash toggles, and SidebarTab.pet all pass"
         )
 
         // Test: Pet Overlay Screen-Safe Clamping (External 1920 -> Built-in 1512 disconnect, edge/menubar clip, multi-monitor)

@@ -99,7 +99,11 @@ public final class FloatingPillController: @unchecked Sendable {
     private var cachedTargetOrigin: CGPoint? = nil
     private var currentOrigin: CGPoint = .zero
     private var isRequestedVisible: Bool = false
+    private var allowMouseEvents: Bool = false
+    private var shouldTrackCaretLive: Bool = false
+    private var presentationGeneration: UInt64 = 0
     private let compactPillSize = CGSize(width: 240, height: 64)
+    private let widePillSize = CGSize(width: 340, height: 64)
     private let translatePillSize = CGSize(width: 452, height: 112)
     private var activePillSize = CGSize(width: 240, height: 64)
 
@@ -129,7 +133,7 @@ public final class FloatingPillController: @unchecked Sendable {
         p.backgroundColor = .clear
         p.isOpaque = false
         p.hasShadow = true
-        p.ignoresMouseEvents = true
+        p.ignoresMouseEvents = !allowMouseEvents
         p.hidesOnDeactivate = false
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         p.contentView = hosting
@@ -149,9 +153,35 @@ public final class FloatingPillController: @unchecked Sendable {
                 return false
             }
         }()
-        let targetSize = wantsTranslatePanel ? translatePillSize : compactPillSize
+        let isErrorPhase: Bool = {
+            if case .error = phase { return true }
+            return false
+        }()
+        let wantsWidePill: Bool = {
+            switch phase {
+            case .error, .listening(_, .rewriteSelection):
+                return true
+            default:
+                return false
+            }
+        }()
+        let needsLiveTracking: Bool = {
+            switch phase {
+            case .listening, .polishing:
+                return true
+            default:
+                return false
+            }
+        }()
+        let targetSize = wantsTranslatePanel ? translatePillSize : (wantsWidePill ? widePillSize : compactPillSize)
         let sizeChanged = (activePillSize != targetSize)
         activePillSize = targetSize
+        allowMouseEvents = isErrorPhase
+        shouldTrackCaretLive = needsLiveTracking
+        if phase != .idle {
+            ensurePanelCreated()
+        }
+        panel?.ignoresMouseEvents = !isErrorPhase
 
         if sizeChanged, let panel, panel.isVisible {
             let oldCenterX = currentOrigin.x + panel.frame.width * 0.5
@@ -161,6 +191,11 @@ public final class FloatingPillController: @unchecked Sendable {
             )
             currentOrigin = newOrigin
             panel.setFrame(NSRect(origin: newOrigin, size: targetSize), display: true)
+        }
+
+        if !needsLiveTracking {
+            stopDualLayerCaretTracking()
+        } else if let panel, panel.isVisible, axPollTimer == nil {
             startDualLayerCaretTracking()
         }
 
@@ -170,6 +205,8 @@ public final class FloatingPillController: @unchecked Sendable {
     @MainActor
     public func setVisible(_ visible: Bool) {
         isRequestedVisible = visible
+        presentationGeneration &+= 1
+        let gen = presentationGeneration
         if visible {
             ensurePanelCreated()
             guard let panel else { return }
@@ -178,18 +215,24 @@ public final class FloatingPillController: @unchecked Sendable {
                 let sizeSnapshot = activePillSize
                 var hasShown = false
                 let presentAt: @MainActor (CGPoint) -> Void = { [weak self] pos in
-                    guard let self, self.isRequestedVisible, !hasShown, let panel = self.panel else { return }
+                    guard let self, self.isRequestedVisible, self.presentationGeneration == gen, !hasShown, let panel = self.panel else { return }
                     hasShown = true
-                    let safePos = self.clampedOrigin(pos, for: sizeSnapshot)
+                    let activeSize = self.activePillSize
+                    let safePos = self.clampedOrigin(pos, for: activeSize)
                     self.currentOrigin = safePos
+                    panel.ignoresMouseEvents = !self.allowMouseEvents
                     panel.alphaValue = 0.0
-                    panel.setFrame(NSRect(origin: safePos, size: sizeSnapshot), display: true)
+                    panel.setFrame(NSRect(origin: safePos, size: activeSize), display: true)
                     panel.orderFrontRegardless()
                     NSAnimationContext.runAnimationGroup { ctx in
                         ctx.duration = 0.10
                         panel.animator().alphaValue = 1.0
                     }
-                    self.startDualLayerCaretTracking()
+                    if self.shouldTrackCaretLive {
+                        self.startDualLayerCaretTracking()
+                    } else {
+                        self.stopDualLayerCaretTracking()
+                    }
                 }
 
                 axPollQueue.async { [weak self] in
@@ -524,7 +567,22 @@ struct FloatingPillView: View {
                         ? Color(red: 0.68, green: 0.44, blue: 1.00)
                         : Color(red: 0.48, green: 0.45, blue: 1.00)
 
-                    if appState.llmConfig.enableLiveInlineTyping || mode == .rewriteSelection {
+                    if mode == .rewriteSelection {
+                        HStack(spacing: 8) {
+                            Text("✦ 改写选中文本")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(Color(red: 0.78, green: 0.66, blue: 1.0))
+                                .padding(.horizontal, 7.5)
+                                .padding(.vertical, 2.5)
+                                .background(Color(red: 0.65, green: 0.44, blue: 1.0).opacity(isObsidian ? 0.24 : 0.14))
+                                .clipShape(Capsule())
+                            FluidSineWaveView(accent: accentColor, isDarkSurface: isObsidian)
+                                .frame(width: 62, height: 18)
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(height: 34)
+                        .modifier(FloatingPillSurfaceModifier(isObsidian: isObsidian, cornerRadius: 999, accentRim: true))
+                    } else if appState.llmConfig.enableLiveInlineTyping {
                         HStack(spacing: 9.5) {
                             MobiusMarkView(size: 16, monochromeWhite: false)
                             FluidSineWaveView(accent: accentColor, isDarkSurface: isObsidian)
@@ -622,7 +680,7 @@ struct FloatingPillView: View {
                     Image(systemName: "doc.on.clipboard.fill")
                         .font(.system(size: 11))
                         .foregroundStyle(Color(red: 0.24, green: 0.68, blue: 1.0))
-                    Text(msg)
+                    Text(msg.replacingOccurrences(of: "Cmd+V", with: "⌘V"))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(isObsidian ? Color.white.opacity(0.92) : Color(red: 0.10, green: 0.11, blue: 0.14))
                         .lineLimit(1)
@@ -631,18 +689,59 @@ struct FloatingPillView: View {
                 .frame(height: 30)
                 .modifier(FloatingPillSurfaceModifier(isObsidian: isObsidian, cornerRadius: 999))
 
-            case .error:
-                HStack(spacing: 5) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Color.orange)
+            case .error(let message):
+                let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+                let shortReason = trimmed.isEmpty ? "操作未完成，点击查看详情" : trimmed
+                Button {
+                    handleErrorPillTap(message: shortReason)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.orange)
+                        Text(shortReason)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(isObsidian ? Color.white.opacity(0.92) : Color(red: 0.10, green: 0.11, blue: 0.14))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(Color.orange.opacity(0.9))
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: 320, minHeight: 31, maxHeight: 31)
+                    .modifier(FloatingPillSurfaceModifier(isObsidian: isObsidian, cornerRadius: 999))
                 }
-                .padding(.horizontal, 11)
-                .frame(height: 29)
-                .modifier(FloatingPillSurfaceModifier(isObsidian: isObsidian, cornerRadius: 999))
+                .buttonStyle(.plain)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func handleErrorPillTap(message: String) {
+        let lower = message.lowercased()
+        if lower.contains("权限") || lower.contains("辅助功能") || lower.contains("麦克风")
+            || lower.contains("permission") || lower.contains("accessibility") || lower.contains("microphone")
+            || lower.contains("権限") || lower.contains("アクセシビリティ") || lower.contains("マイク") {
+            appState.selectedSettingsTab = .general
+            appState.selectedTab = .settings
+        } else if lower.contains("额度") || lower.contains("份额") || lower.contains("api") || lower.contains("key")
+            || lower.contains("引擎") || lower.contains("模型") || lower.contains("vip") || lower.contains("翻译")
+            || lower.contains("quota") || lower.contains("engine") || lower.contains("model")
+            || lower.contains("クォータ") || lower.contains("エンジン") || lower.contains("モデル") {
+            appState.selectedTab = .engines
+        } else {
+            appState.selectedTab = .home
+        }
+        appState.phase = .idle
+        if let openMain = TypeZeroAppDelegate.openMainWindowAction {
+            openMain()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            if let win = NSApp.windows.first(where: { $0.canBecomeMain }) {
+                win.makeKeyAndOrderFront(nil)
+            }
+        }
     }
 
     @ViewBuilder

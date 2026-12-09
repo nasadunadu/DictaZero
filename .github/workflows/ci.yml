@@ -26,7 +26,7 @@ jobs:
       - name: Install Gitleaks & ShellCheck
         run: |
           sudo apt-get update && sudo apt-get install -y shellcheck
-          curl -sSfL https://github.com/gitleaks/gitleaks/releases/latest/download/gitleaks_8.30.1_linux_x64.tar.gz | sudo tar -xz -C /usr/local/bin gitleaks
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz | sudo tar -xz -C /usr/local/bin gitleaks
 
       - name: Verify canonical 6-surface VERSION, ShellCheck & Secrets
         run: |
