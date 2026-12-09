@@ -1520,9 +1520,9 @@ public final class PolishEngine {
     public static func recommendedDictateMaxTokens(rawLength: Int, model: String) -> Int {
         let len = max(1, rawLength)
         if isOpenAIReasoningFamilyModel(model) {
-            return min(1200, max(96, Int(Double(len) * 2.0) + 48))
+            return min(4096, max(96, Int(Double(len) * 2.0) + 48))
         }
-        return min(1200, max(64, Int(Double(len) * 1.8) + 24))
+        return min(4096, max(64, Int(Double(len) * 1.8) + 24))
     }
 
     /// Builds provider-optimized OpenAI-compatible payloads for DeepSeek, Volcengine Doubao, OpenAI (GPT-4.1 / GPT-5 / o-series), Google Gemini (2.5 / 3.x), DashScope Qwen, and Custom/Ollama endpoints.

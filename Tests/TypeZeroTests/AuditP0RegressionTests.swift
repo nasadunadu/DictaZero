@@ -143,4 +143,37 @@ struct AuditP0RegressionTests {
         }
         #expect(weakMgr == nil)
     }
+
+    @Test("Live streaming DDC same-frame deletion + new tail never stalls when length is equal or shorter")
+    func liveStreamingDDCSameFrameEqualOrShorterNeverStalls() {
+        let emitted = "我觉得那个嗯就是这个方案" // 12 chars
+        // Same-frame: DDC deletes "那个嗯就是" (-5) while user speaks "非常丝滑" (+4) -> total 11 < 12
+        let shorter = LiveInputSession.reconcileLiveTargetAdvance(
+            emitted: emitted,
+            targetConfirmed: emitted,
+            lastCloudRaw: emitted,
+            newStable: "我觉得这个方案非常丝滑",
+            isCloudStream: true
+        )
+        #expect(shorter.didAdvanceOrRevise == true)
+        #expect(shorter.nextTarget == "我觉得那个嗯就是这个方案非常丝滑")
+
+        // Same-frame: DDC deletes "那个嗯就是" (-5) while user speaks "非常丝滑啊" (+5) -> total 12 == 12
+        let equalLen = LiveInputSession.reconcileLiveTargetAdvance(
+            emitted: emitted,
+            targetConfirmed: emitted,
+            lastCloudRaw: emitted,
+            newStable: "我觉得这个方案非常丝滑啊",
+            isCloudStream: true
+        )
+        #expect(equalLen.didAdvanceOrRevise == true)
+        #expect(equalLen.nextTarget == "我觉得那个嗯就是这个方案非常丝滑啊")
+    }
+
+    @Test("Long-speech max_tokens budget scales up to 4096 while short questions stay tightly capped")
+    func longSpeechMaxTokensBudgetScalesSafely() {
+        #expect(PolishEngine.recommendedDictateMaxTokens(rawLength: 15, model: "deepseek-flash") == 64)
+        #expect(PolishEngine.recommendedDictateMaxTokens(rawLength: 1200, model: "deepseek-flash") > 2000)
+        #expect(PolishEngine.recommendedDictateMaxTokens(rawLength: 3000, model: "deepseek-flash") == 4096)
+    }
 }
