@@ -4,7 +4,7 @@
 >
 > **日本語公式サイト**: [dictazero.mykkai.com/ja/](https://dictazero.mykkai.com/ja/) · **2026 Mac 音声入力比較**: [Typeless / Wispr Flow / Superwhisper と徹底比較](https://dictazero.mykkai.com/ja/best-mac-voice-input/)
 
-[![Release](https://img.shields.io/badge/macOS-v0.7.0%20%7C%20Apple%20Silicon-17161B?style=flat-square)](https://github.com/nasadunadu/DictaZero/releases/tag/v0.7.0)
+[![Release](https://img.shields.io/badge/macOS-v0.7.1%20%7C%20Apple%20Silicon-17161B?style=flat-square)](https://github.com/nasadunadu/DictaZero/releases/tag/v0.7.1)
 [![Windows](https://img.shields.io/badge/Windows-v0.5.7%20%7C%20Win10%2F11%20x64-0078D4?style=flat-square)](https://github.com/nasadunadu/DictaZero/releases/tag/v0.5.7)
 [![Notarized](https://img.shields.io/badge/Gatekeeper-Apple%20Notarized%20%C2%B7%20Developer%20ID-14804A?style=flat-square)](https://github.com/nasadunadu/DictaZero/releases/latest)
 [![ASR](https://img.shields.io/badge/ASR-Seed--ASR%202.0%20%2B%20SenseVoice%20FP32-14804A?style=flat-square)](#デュアルエンジン音声認識アーキテクチャ)
@@ -13,7 +13,7 @@
 
 [English](./README.md) · [简体中文](./README.zh-CN.md) · **日本語** · [한국어](./README.ko.md) · [Français](./README.fr.md)
 
-[**macOS インストーラーをダウンロード (DMG v0.7.0)**](https://github.com/nasadunadu/DictaZero/releases/download/v0.7.0/DictaZero-v0.7.0-macOS-arm64.dmg) · [**Windows セットアップ (.exe v0.5.7)**](https://github.com/nasadunadu/DictaZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-setup.exe) · [アーキテクチャログ](./docs/STATUS_LOG.md)
+[**macOS インストーラーをダウンロード (DMG v0.7.1)**](https://github.com/nasadunadu/DictaZero/releases/download/v0.7.1/DictaZero-v0.7.1-macOS-arm64.dmg) · [**Windows セットアップ (.exe v0.5.7)**](https://github.com/nasadunadu/DictaZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-setup.exe) · [アーキテクチャログ](./docs/STATUS_LOG.md)
 
 ![DictaZero Hero Showcase](./docs/images/hero-showcase-en.svg)
 
@@ -22,7 +22,7 @@
 ## 10 秒でインストール
 
 ### 直接ダウンロード（おすすめ・Apple 公証済み）
-1. [**`DictaZero-v0.7.0-macOS-arm64.dmg`**](https://github.com/nasadunadu/DictaZero/releases/download/v0.7.0/DictaZero-v0.7.0-macOS-arm64.dmg) をダウンロードし、**`TypeZero.app`** を **`Applications`** フォルダにドラッグします。
+1. [**`DictaZero-v0.7.1-macOS-arm64.dmg`**](https://github.com/nasadunadu/DictaZero/releases/download/v0.7.1/DictaZero-v0.7.1-macOS-arm64.dmg) をダウンロードし、**`TypeZero.app`** を **`Applications`** フォルダにドラッグします。
 2. **DictaZero** を起動すると、3 ステップの初期セットアップガイドが表示され、マイク・アクセシビリティ権限、API キー（macOS キーチェーンにのみ暗号化保存）、グローバルショートカットを迷わず設定できます。
 
 ### Homebrew Cask
