@@ -878,3 +878,5 @@
 "pet.minimal.resetPos.desc" = "デスクトップ相棒を画面右下の初期位置に戻します";
 "pet.minimal.resetPos.btn" = "リセット";
 "pet.minimal.inputPermission" = "グローバル入力に連動するにはアクセシビリティ権限が必要です";
+"pet.minimal.action.enable" = "相棒をオンにする";
+"pet.minimal.action.disable" = "オフにする";

@@ -878,3 +878,5 @@
 "pet.minimal.resetPos.desc" = "将桌面搭子归位到屏幕右下角";
 "pet.minimal.resetPos.btn" = "复位";
 "pet.minimal.inputPermission" = "需要辅助功能权限才能响应全局击键动画";
+"pet.minimal.action.enable" = "开启桌面搭子";
+"pet.minimal.action.disable" = "关闭桌面搭子";

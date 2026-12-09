@@ -101,49 +101,92 @@ struct PetCompanionView: View {
     }
 
     private var headerCard: some View {
-        HStack(spacing: 18) {
+        let isOn = pet.isEnabled
+
+        return HStack(spacing: 18) {
             ZStack {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(TZTheme.recessedWell.opacity(0.65))
+                    .fill(isOn ? TZTheme.emeraldSoft.opacity(0.45) : TZTheme.recessedWell.opacity(0.65))
                     .overlay(
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(TZTheme.cardBorder, lineWidth: 1)
+                            .strokeBorder(isOn ? TZTheme.emerald.opacity(0.40) : TZTheme.cardBorder, lineWidth: isOn ? 1.2 : 1)
                     )
                 PetMinimalPreviewStage(coat: pet.coatTheme)
                     .padding(6)
+                    .saturation(isOn ? 1.0 : 0.22)
+                    .opacity(isOn ? 1.0 : 0.58)
             }
             .frame(width: 148, height: 128)
 
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 9) {
                     Text(L10n.t("pet.minimal.title"))
                         .font(.system(size: 18, weight: .bold))
                         .foregroundStyle(TZTheme.inkPrimary)
 
-                    Text(pet.isEnabled ? L10n.t("pet.minimal.status.on") : L10n.t("pet.minimal.status.off"))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(pet.isEnabled ? TZTheme.emerald : TZTheme.inkMuted)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background((pet.isEnabled ? TZTheme.emerald : TZTheme.inkMuted).opacity(0.12))
-                        .clipShape(Capsule())
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(isOn ? TZTheme.emerald : TZTheme.inkMuted.opacity(0.65))
+                            .frame(width: 7, height: 7)
+                        Text(isOn ? L10n.t("pet.minimal.status.on") : L10n.t("pet.minimal.status.off"))
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(isOn ? TZTheme.emerald : TZTheme.inkMuted)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3.5)
+                    .background(isOn ? TZTheme.emeraldSoft : TZTheme.recessedWell)
+                    .clipShape(Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(isOn ? TZTheme.emerald.opacity(0.35) : TZTheme.cardBorder, lineWidth: 0.9)
+                    )
 
                     Spacer()
 
-                    Toggle("", isOn: Binding(
-                        get: { pet.isEnabled },
-                        set: { pet.setEnabled($0) }
-                    ))
-                    .toggleStyle(.switch)
-                    .labelsHidden()
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            pet.setEnabled(!isOn)
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "power")
+                                .font(.system(size: 12, weight: .bold))
+                            Text(isOn ? L10n.t("pet.minimal.action.disable") : L10n.t("pet.minimal.action.enable"))
+                                .font(.system(size: 12.5, weight: .semibold))
+                        }
+                        .foregroundStyle(isOn ? TZTheme.crimson : Color.white)
+                        .padding(.horizontal, 15)
+                        .padding(.vertical, 8)
+                        .background(
+                            Group {
+                                if isOn {
+                                    Capsule().fill(TZTheme.crimson.opacity(0.10))
+                                } else {
+                                    Capsule().fill(
+                                        LinearGradient(
+                                            colors: [TZTheme.accent, Color(red: 0.30, green: 0.42, blue: 0.96)],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                                }
+                            }
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(isOn ? TZTheme.crimson.opacity(0.38) : Color.white.opacity(0.18), lineWidth: 1)
+                        )
+                        .shadow(color: isOn ? Color.clear : TZTheme.accent.opacity(0.30), radius: 7, y: 2.5)
+                    }
+                    .buttonStyle(.plain)
                 }
 
                 Text(L10n.t("pet.minimal.subtitle"))
                     .font(.system(size: 12.5))
-                    .foregroundStyle(TZTheme.inkSecondary)
+                    .foregroundStyle(isOn ? TZTheme.inkSecondary : TZTheme.inkMuted)
                     .fixedSize(horizontal: false, vertical: true)
 
-                if pet.isEnabled && pet.inputNeedsPermission {
+                if isOn && pet.inputNeedsPermission {
                     Button {
                         pet.openInputMonitoringSettings()
                     } label: {
@@ -164,12 +207,21 @@ struct PetCompanionView: View {
             }
         }
         .padding(18)
-        .background(TZTheme.cardBg)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(TZTheme.cardBg)
+                if isOn {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(TZTheme.emerald.opacity(0.045))
+                }
+            }
+        )
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(TZTheme.cardBorder, lineWidth: 1)
+                .strokeBorder(isOn ? TZTheme.emerald.opacity(0.45) : TZTheme.cardBorder, lineWidth: isOn ? 1.4 : 1)
         )
+        .animation(.easeInOut(duration: 0.2), value: isOn)
     }
 
     private var catSelectorCard: some View {
@@ -195,6 +247,7 @@ struct PetCompanionView: View {
                     .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .disabled(!pet.isEnabled)
             }
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
@@ -210,7 +263,9 @@ struct PetCompanionView: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(TZTheme.cardBorder, lineWidth: 1)
         )
-        .opacity(pet.isEnabled ? 1.0 : 0.62)
+        .opacity(pet.isEnabled ? 1.0 : 0.45)
+        .saturation(pet.isEnabled ? 1.0 : 0.18)
+        .animation(.easeInOut(duration: 0.2), value: pet.isEnabled)
     }
 
     private func catCard(_ coat: CatCoatTheme) -> some View {
@@ -314,7 +369,10 @@ struct PetCompanionView: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(TZTheme.cardBorder, lineWidth: 1)
         )
-        .opacity(pet.isEnabled ? 1.0 : 0.62)
+        .opacity(pet.isEnabled ? 1.0 : 0.45)
+        .saturation(pet.isEnabled ? 1.0 : 0.18)
+        .disabled(!pet.isEnabled)
+        .animation(.easeInOut(duration: 0.2), value: pet.isEnabled)
     }
 
     private func toggleRow(title: String, subtitle: String, isOn: Binding<Bool>) -> some View {
@@ -330,6 +388,7 @@ struct PetCompanionView: View {
             Spacer()
             Toggle("", isOn: isOn)
                 .toggleStyle(.switch)
+                .tint(TZTheme.accent)
                 .labelsHidden()
         }
     }

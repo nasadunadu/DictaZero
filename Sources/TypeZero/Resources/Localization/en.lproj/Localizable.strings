@@ -878,3 +878,5 @@
 "pet.minimal.resetPos.desc" = "Move the companion back to the bottom-right corner";
 "pet.minimal.resetPos.btn" = "Reset";
 "pet.minimal.inputPermission" = "Accessibility permission is required to react to global typing";
+"pet.minimal.action.enable" = "Enable Companion";
+"pet.minimal.action.disable" = "Turn Off";
