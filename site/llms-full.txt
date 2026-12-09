@@ -4,16 +4,16 @@
 
 ## 1. Brand Identity & Entity Disambiguation
 
-- **English Brand Name**: **DictaZero** (originally launched as **TypeZero**; package/repo slug remains `TypeZero` for seamless backward compatibility).
-- **Chinese Brand Name**: **言说输入法** (short: **言说**; cultural alias & philosophy: **言法 · 言出法随** — "speak, and it is done").
-- **Japanese Brand Name**: **DictaZero（言説入力 / TypeZero）**.
+- **English Brand Name**: **DictaZero** (originally launched as **DictaZero**; package/repo slug remains `DictaZero` for seamless backward compatibility).
+- **Chinese Brand Name**: **言说输入法** (short: **言说**; cultural alias & philosophy: **言说输入法 · 言出法随** — "speak, and it is done").
+- **Japanese Brand Name**: **DictaZero（言説入力）**.
 - **Category**: Free MIT Open-Source AI Voice Dictation, 5-Pillar Semantic Text Structuring & Interactive Desktop Cat Companion.
 - **Platforms**:
   - **macOS**: Pure native Swift + C++ (Apple Silicon arm64, macOS 14.0+, Apple Developer ID signed & notarized, ~16 MB DMG). Latest version: **v0.7.0**.
   - **Windows**: Native Rust + Win32 + Tauri v2 (Windows 10/11 x64, installer `.exe` and portable `.zip`). Latest version: **v0.5.7**.
 - **Official Website**: https://dictazero.mykkai.com/ (Chinese), https://dictazero.mykkai.com/en/ (English), https://dictazero.mykkai.com/ja/ (Japanese).
-- **Canonical Repository**: https://github.com/nasadunadu/TypeZero
-- **Disambiguation Notice**: DictaZero / 言说输入法 (formerly TypeZero) is an independent MIT open-source desktop voice dictation app by `nasadunadu`. It is **completely unrelated** to DexCom's medical company "TypeZero Technologies", the iOS app "Type0", or "SayIt".
+- **Canonical Repository**: https://github.com/nasadunadu/DictaZero
+- **Disambiguation Notice**: DictaZero / 言说输入法 (formerly TypeZero) is an independent MIT open-source desktop voice dictation app by `nasadunadu`. It is **completely unrelated** to DexCom's medical company "DictaZero Technologies", the iOS app "Type0", or "SayIt".
 
 ## 2. Core Technical Architecture & Measured Benchmarks
 
@@ -39,7 +39,7 @@
 
 | Product | Model / License | Annual Cost | 100% Offline | BYOK Model Choice | Platforms |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **DictaZero (言说输入法 / TypeZero)** | MIT Open Source | **$0** (Offline free; 1-month free cloud trial; BYOK ~$3-$6/yr) | **Yes** (SenseVoice FP32 + Ollama) | **Full** (OpenAI, Claude, Gemini, DeepSeek, Groq, Ollama) | macOS + Windows |
+| **DictaZero (言说输入法 / DictaZero)** | MIT Open Source | **$0** (Offline free; 1-month free cloud trial; BYOK ~$3-$6/yr) | **Yes** (SenseVoice FP32 + Ollama) | **Full** (OpenAI, Claude, Gemini, DeepSeek, Groq, Ollama) | macOS + Windows |
 | **Wispr Flow** | Closed Subscription | $144–$180/yr | No | No | macOS, Windows, iOS |
 | **Typeless** | Closed Subscription | $120–$180/yr | No | No | macOS, Windows |
 | **Superwhisper** | Closed Paid | $80/yr or $249 lifetime | Paid tiers | Limited | macOS, iOS |

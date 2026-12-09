@@ -40,7 +40,7 @@ public enum AppUpdaterError: LocalizedError, Sendable {
         case .mountFailed(let msg):
             return "挂载安装包失败：\(msg)"
         case .appNotFoundInDMG:
-            return "安装包内未找到 TypeZero.app"
+            return "安装包内未找到应用主程序"
         case .installFailed(let msg):
             return "替换安装失败：\(msg)"
         }
@@ -152,7 +152,7 @@ public enum AppUpdater {
             .appendingPathComponent("TypeZero-Update-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
 
-        let fileName = macAsset.fileName ?? "TypeZero-\(manifest.tag)-macOS-arm64.dmg"
+        let fileName = macAsset.fileName ?? "DictaZero-\(manifest.tag)-macOS-arm64.dmg"
         let dmgURL = workDir.appendingPathComponent(fileName)
 
         onProgress(0.04, "正在连接高速下载节点…")

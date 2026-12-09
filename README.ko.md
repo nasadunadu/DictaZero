@@ -1,34 +1,34 @@
-# DictaZero (구 TypeZero) — 최고의 무료 오픈소스 AI 음성 입력기 (macOS & Windows)
+# DictaZero (구 DictaZero) — 최고의 무료 오픈소스 AI 음성 입력기 (macOS & Windows)
 
 > **말하면, 그대로 완성본.** — 네이티브 **macOS (Swift + C++) & Windows 10/11 (Rust + Win32 + Tauri v2)** 초저지연 AI 음성 입력 및 구조화 텍스트 정리 앱. MIT 오픈소스, BYOK 구독료 0원, `121ms` 초저지연, 100% 로컬 프라이버시.
 >
 > **공식 웹사이트**: [dictazero.mykkai.com/en/](https://dictazero.mykkai.com/en/)
 
-[![Release](https://img.shields.io/badge/macOS-v0.6.20%20%7C%20Apple%20Silicon-17161B?style=flat-square)](https://github.com/nasadunadu/TypeZero/releases/tag/v0.6.20)
-[![Windows](https://img.shields.io/badge/Windows-v0.5.7%20%7C%20Win10%2F11%20x64-0078D4?style=flat-square)](https://github.com/nasadunadu/TypeZero/releases/tag/v0.5.7)
-[![Notarized](https://img.shields.io/badge/Gatekeeper-Apple%20Notarized%20%C2%B7%20Developer%20ID-14804A?style=flat-square)](https://github.com/nasadunadu/TypeZero/releases/latest)
+[![Release](https://img.shields.io/badge/macOS-v0.7.0%20%7C%20Apple%20Silicon-17161B?style=flat-square)](https://github.com/nasadunadu/DictaZero/releases/tag/v0.7.0)
+[![Windows](https://img.shields.io/badge/Windows-v0.5.7%20%7C%20Win10%2F11%20x64-0078D4?style=flat-square)](https://github.com/nasadunadu/DictaZero/releases/tag/v0.5.7)
+[![Notarized](https://img.shields.io/badge/Gatekeeper-Apple%20Notarized%20%C2%B7%20Developer%20ID-14804A?style=flat-square)](https://github.com/nasadunadu/DictaZero/releases/latest)
 [![ASR](https://img.shields.io/badge/ASR-Seed--ASR%202.0%20%2B%20SenseVoice%20FP32-14804A?style=flat-square)](#듀얼-엔진-음성-인식-아키텍처)
 [![Privacy](https://img.shields.io/badge/Security-BYOK%20%C2%B7%20macOS%20Keychain-5A46E8?style=flat-square)](./SECURITY.md)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](./LICENSE)
 
 [English](./README.md) · [简体中文](./README.zh-CN.md) · [日本語](./README.ja.md) · **한국어** · [Français](./README.fr.md)
 
-[**macOS 설치 파일 다운로드 (DMG v0.6.20)**](https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg) · [**Windows 설치 파일 (.exe v0.5.7)**](https://github.com/nasadunadu/TypeZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-setup.exe) · [아키텍처 로그](./docs/STATUS_LOG.md)
+[**macOS 설치 파일 다운로드 (DMG v0.7.0)**](https://github.com/nasadunadu/DictaZero/releases/download/v0.7.0/DictaZero-v0.7.0-macOS-arm64.dmg) · [**Windows 설치 파일 (.exe v0.5.7)**](https://github.com/nasadunadu/DictaZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-setup.exe) · [아키텍처 로그](./docs/STATUS_LOG.md)
 
-![TypeZero Hero Showcase](./docs/images/hero-showcase-en.svg)
+![DictaZero Hero Showcase](./docs/images/hero-showcase-en.svg)
 
 ---
 
 ## 10초 만에 설치하기
 
 ### 직접 다운로드 (권장 · Apple 공증 완료)
-1. [**`TypeZero-v0.6.20-macOS-arm64.dmg`**](https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg)를 다운로드한 뒤 **`TypeZero.app`**을 **`Applications`** 폴더로 드래그하세요.
-2. **TypeZero**를 실행하면 3단계 온보딩 마법사가 마이크/손쉬운 사용 권한, API 키(macOS 시스템 키체인에만 암호화 저장), 전역 단축키 설정을 안내합니다.
+1. [**`DictaZero-v0.7.0-macOS-arm64.dmg`**](https://github.com/nasadunadu/DictaZero/releases/download/v0.7.0/DictaZero-v0.7.0-macOS-arm64.dmg)를 다운로드한 뒤 **`TypeZero.app`**을 **`Applications`** 폴더로 드래그하세요.
+2. **DictaZero**를 실행하면 3단계 온보딩 마법사가 마이크/손쉬운 사용 권한, API 키(macOS 시스템 키체인에만 암호화 저장), 전역 단축키 설정을 안내합니다.
 
 ### Homebrew Cask
 ```bash
-brew tap nasadunadu/typezero https://github.com/nasadunadu/TypeZero
-brew install --cask typezero
+brew tap nasadunadu/dictazero https://github.com/nasadunadu/DictaZero
+brew install --cask dictazero
 ```
 
 ---
@@ -37,7 +37,7 @@ brew install --cask typezero
 
 대부분의 AI 음성 입력 앱은 월 \$10–\$15의 유료 구독과 단어 수 제한이 있거나, 발화 종료 후 `1.5–3.0초`의 대기 지연이 발생하며, 개인 고유명사나 기술 약어를 자주 잘못 인식합니다.
 
-**TypeZero**는 **100% 오픈소스(MIT 라이선스) · 무구독 · 무제한** 네이티브 macOS 앱으로 다음 경험을 제공합니다:
+**DictaZero**는 **100% 오픈소스(MIT 라이선스) · 무구독 · 무제한** 네이티브 macOS 앱으로 다음 경험을 제공합니다:
 
 - **듀얼 음성 인식 엔진 (클라우드 `121ms` + 오프라인 누락 0% 페일오버)**: 평소에는 네이티브 Binary WebSocket으로 **Volcengine Seed-ASR 2.0**에 실시간 스트리밍(문맥 기반 상위 65개 핫워드 동적 주입)하며, 오프라인이나 기내에서는 내장 C++ **`sherpa-onnx` 886MB SenseVoice FP32** 로컬 모델로 단 한 음절의 손실 없이 자동 전환됩니다(앱 내 원클릭 다운로드 지원).
 - **깜빡임 없는 캡슐 모드 + 선택형 실시간 타이핑**: 기본 모드에서는 입력창을 깨끗하게 유지한 채 120Hz 사인파 캡슐 위에 리듬 기호(`• · ✦`)와 글자 수를 표시하고, 발화가 끝나면 기존 클립보드를 보존하면서 약 **`8ms`** 만에 완성 문장을 붙여넣습니다. 실시간 한 글자씩 입력 모드(`11–18ms`/글자 + 발화 중 실시간 꼬리 자동 수정)도 원클릭으로 전환할 수 있습니다.
@@ -51,7 +51,7 @@ brew install --cask typezero
 
 ## 주요 음성 입력 도구 비교
 
-| 핵심 기능 | macOS 기본 받아쓰기 | 부분 유료 (闪电说 등) | 구독형 (Typeless / Wispr Flow) | **TypeZero (MIT 오픈소스)** |
+| 핵심 기능 | macOS 기본 받아쓰기 | 부분 유료 (闪电说 등) | 구독형 (Typeless / Wispr Flow) | **DictaZero (MIT 오픈소스)** |
 | :--- | :--- | :--- | :--- | :--- |
 | **가격 및 사용량** | 무료 | 무료 티어 + 유료 플랜 | 월 \$10–\$15 (무료 단어 제한) | **100% 무료 · 무제한 · MIT 라이선스** |
 | **음성 인식 엔진** | Apple 기본 | 로컬 / 클라우드 | 클라우드 일괄 업로드 | **Seed-ASR 2.0 (`121ms`) + 886MB FP32 오프라인 페일오버** |
@@ -87,8 +87,8 @@ brew install --cask typezero
 요구 사항: Apple Silicon Mac (`arm64`), macOS 14.0+, Xcode Command Line Tools (`swift` 5.10+ / Swift 6).
 
 ```bash
-git clone https://github.com/nasadunadu/TypeZero.git
-cd TypeZero
+git clone https://github.com/nasadunadu/DictaZero.git
+cd DictaZero
 
 # 1. sherpa-onnx macOS arm64 C++ 런타임 다운로드
 ./scripts/setup-vendor.sh

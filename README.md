@@ -4,44 +4,44 @@
 >
 > **Official Website**: [dictazero.mykkai.com/en/](https://dictazero.mykkai.com/en/) · **中文官网（言说输入法）**: [dictazero.mykkai.com/](https://dictazero.mykkai.com/) · **2026 Mac Dictation Benchmark**: [Compare vs Wispr Flow / Typeless / Superwhisper / VoiceInk](https://dictazero.mykkai.com/en/best-mac-voice-dictation/)
 
-[![macOS Release](https://img.shields.io/badge/macOS-v0.6.20%20%7C%20Apple%20Silicon-17161B?style=flat-square)](https://github.com/nasadunadu/TypeZero/releases/tag/v0.6.20)
-[![Windows Release](https://img.shields.io/badge/Windows-v0.5.7%20%7C%20Win10%2F11%20x64-0078D4?style=flat-square)](https://github.com/nasadunadu/TypeZero/releases/tag/v0.5.7)
-[![Notarized](https://img.shields.io/badge/Gatekeeper-Apple%20Notarized%20%C2%B7%20Developer%20ID-14804A?style=flat-square)](https://github.com/nasadunadu/TypeZero/releases/latest)
+[![macOS Release](https://img.shields.io/badge/macOS-v0.7.0%20%7C%20Apple%20Silicon-17161B?style=flat-square)](https://github.com/nasadunadu/DictaZero/releases/tag/v0.7.0)
+[![Windows Release](https://img.shields.io/badge/Windows-v0.5.7%20%7C%20Win10%2F11%20x64-0078D4?style=flat-square)](https://github.com/nasadunadu/DictaZero/releases/tag/v0.5.7)
+[![Notarized](https://img.shields.io/badge/Gatekeeper-Apple%20Notarized%20%C2%B7%20Developer%20ID-14804A?style=flat-square)](https://github.com/nasadunadu/DictaZero/releases/latest)
 [![ASR](https://img.shields.io/badge/ASR-Seed--ASR%202.0%20%2B%20SenseVoice%20FP32-14804A?style=flat-square)](#dual-engine-architecture)
 [![Privacy](https://img.shields.io/badge/Security-BYOK%20%C2%B7%20Keychain%20%2F%20CredMan-5A46E8?style=flat-square)](./SECURITY.md)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](./LICENSE)
 
 **English** · [简体中文](./README.zh-CN.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md) · [Français](./README.fr.md)
 
-[**Download macOS DMG (v0.6.20)**](https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg) · [**Download Windows Setup .exe (v0.5.7)**](https://github.com/nasadunadu/TypeZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-setup.exe) · [**Windows Portable .zip**](https://github.com/nasadunadu/TypeZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-portable.zip) · [Architecture Log](./docs/STATUS_LOG.md)
+[**Download macOS DMG (v0.7.0)**](https://github.com/nasadunadu/DictaZero/releases/download/v0.7.0/DictaZero-v0.7.0-macOS-arm64.dmg) · [**Download Windows Setup .exe (v0.5.7)**](https://github.com/nasadunadu/DictaZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-setup.exe) · [**Windows Portable .zip**](https://github.com/nasadunadu/DictaZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-portable.zip) · [Architecture Log](./docs/STATUS_LOG.md)
 
-![TypeZero Hero Showcase](./docs/images/hero-showcase-en.svg)
+![DictaZero Hero Showcase](./docs/images/hero-showcase-en.svg)
 
 ---
 
 ## Install in 10 Seconds
 
 ### Direct Download (Recommended)
-1. Download [**`TypeZero-v0.6.20-macOS-arm64.dmg`**](https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg) and drag **`TypeZero.app`** into **`Applications`**.
-2. Open **TypeZero** — the built-in 3-step onboarding wizard guides you through Microphone & Accessibility permissions, API keys (stored solely in your macOS Keychain), and your preferred global hotkey.
+1. Download [**`DictaZero-v0.7.0-macOS-arm64.dmg`**](https://github.com/nasadunadu/DictaZero/releases/download/v0.7.0/DictaZero-v0.7.0-macOS-arm64.dmg) and drag **`TypeZero.app`** into **`Applications`**.
+2. Open **DictaZero** — the built-in 3-step onboarding wizard guides you through Microphone & Accessibility permissions, API keys (stored solely in your macOS Keychain), and your preferred global hotkey.
 
 ### Homebrew Cask (macOS)
 ```bash
-brew tap nasadunadu/typezero https://github.com/nasadunadu/TypeZero
-brew install --cask typezero
+brew tap nasadunadu/dictazero https://github.com/nasadunadu/DictaZero
+brew install --cask dictazero
 ```
 
 ### Windows 10 / 11 (x64)
-1. Download [**`TypeZero-v0.5.7-Windows-x64-setup.exe`**](https://github.com/nasadunadu/TypeZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-setup.exe) (per-user installer, no Admin UAC prompt) or the [**Portable `.zip`**](https://github.com/nasadunadu/TypeZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-portable.zip).
+1. Download [**`TypeZero-v0.5.7-Windows-x64-setup.exe`**](https://github.com/nasadunadu/DictaZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-setup.exe) (per-user installer, no Admin UAC prompt) or the [**Portable `.zip`**](https://github.com/nasadunadu/DictaZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-portable.zip).
 2. If Windows SmartScreen appears on first launch (unsigned open-source build), click **More info → Run anyway**. Default trigger key is **`Right Alt`** (with Alt menu-bar focus suppression), credentials are encrypted in Windows Credential Manager, and it works across WeChat, Feishu, Word, Chrome, VS Code, and Windows Terminal. See [windows/README.md](./windows/README.md).
 
 ---
 
-## Why TypeZero?
+## Why DictaZero?
 
 Most voice dictation apps lock you into \$10–\$15/month word-capped subscriptions, introduce `1.5s–3.0s` upload lag, or lose your personal names and technical acronyms.
 
-**TypeZero** brings Typeless-level intelligence and Doubao-grade responsiveness to an **open-source, MIT-licensed, zero-subscription** native macOS app:
+**DictaZero** brings Typeless-level intelligence and Doubao-grade responsiveness to an **open-source, MIT-licensed, zero-subscription** native macOS app:
 
 - **Tri-Engine Acoustic Recognition (Volcengine Seed-ASR 2.0 · OpenAI / Groq Cloud Speech · `0`-Drop Offline Failover)**: Choose between native binary WebSocket streaming (**Volcengine Seed-ASR 2.0**, `121ms` tail), **OpenAI (`gpt-4o-mini-transcribe` / `gpt-4o-transcribe`) & Groq (`whisper-large-v3-turbo`)** cloud speech APIs (auto-reusing your OpenAI key with personal lexicon prompt injection), or pure offline C++ **`sherpa-onnx` 886MB SenseVoice FP32** — with automatic zero-dropped-syllable local failover when offline.
 - **Live Inline Typewriter (Default) + Optional Zero-Flicker Capsule Mode**: By default, streams words directly into your focused text field at `11ms–18ms` latency with live `<=6`-char self-correction. Prefer keeping the input box untouched until release? Flip one toggle for Capsule Mode, which displays rhythmic micro-symbols (`• · ✦`) and character count above the 120Hz sine-wave capsule and lands the final structured text atomically in **`~8ms`** via clipboard-preserving paste.
@@ -55,7 +55,7 @@ Most voice dictation apps lock you into \$10–\$15/month word-capped subscripti
 
 ## Competitor Comparison Matrix
 
-| Capability | macOS Built-in Dictation | Freemium (`闪电说`) | Subscription (`Typeless` / `Wispr Flow`) | **TypeZero (MIT Open Source)** |
+| Capability | macOS Built-in Dictation | Freemium (`闪电说`) | Subscription (`Typeless` / `Wispr Flow`) | **DictaZero (MIT Open Source)** |
 | :--- | :--- | :--- | :--- | :--- |
 | **Pricing & Quota** | Free | Free tier + Paid plans | \$10–\$15/mo (word cap on free) | **100% Free · Unlimited · MIT License** |
 | **Acoustic Engine** | Apple Dictation | Local / Cloud | Cloud batch upload | **Seed-ASR 2.0 / OpenAI & Groq ASR + 886MB FP32 Failover** |
@@ -94,8 +94,8 @@ Mic Audio (CoreAudio AVAudioConverter Polyphase 48kHz -> 16kHz Int16 + 25dB Whis
 Requires macOS 14.0+ on Apple Silicon (`arm64`) and Xcode Command Line Tools (`swift` >= 5.10).
 
 ```bash
-git clone https://github.com/nasadunadu/TypeZero.git
-cd TypeZero
+git clone https://github.com/nasadunadu/DictaZero.git
+cd DictaZero
 
 # 1. Fetch sherpa-onnx macOS arm64 shared C runtime
 ./scripts/setup-vendor.sh

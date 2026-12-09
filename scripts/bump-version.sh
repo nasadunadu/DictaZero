@@ -30,13 +30,14 @@ up_txt = up_path.read_text(encoding="utf-8")
 up_txt = re.sub(r'(compiledVersion\s*=\s*")[^"]+(")', rf'\g<1>{new_ver}\2', up_txt)
 up_path.write_text(up_txt, encoding="utf-8")
 
-cask_path = root / "Casks/typezero.rb"
-if cask_path.exists():
-    cask_txt = cask_path.read_text(encoding="utf-8")
-    cask_txt = re.sub(r'(version\s+")[^"]+(")', rf'\g<1>{new_ver}\2', cask_txt)
-    cask_path.write_text(cask_txt, encoding="utf-8")
+for cask_name in ("dictazero.rb", "typezero.rb"):
+    cask_path = root / "Casks" / cask_name
+    if cask_path.exists():
+        cask_txt = cask_path.read_text(encoding="utf-8")
+        cask_txt = re.sub(r'(version\s+")[^"]+(")', rf'\g<1>{new_ver}\2', cask_txt)
+        cask_path.write_text(cask_txt, encoding="utf-8")
 
-for p in list((root / "site").rglob("*.html")) + [
+for p in list((root / "site").rglob("*.html")) + list(root.glob("README*.md")) + [
     root / "site/llms.txt",
     root / "site/llms-full.txt",
 ]:

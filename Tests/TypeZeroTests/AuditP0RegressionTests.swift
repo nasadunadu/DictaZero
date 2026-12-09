@@ -84,7 +84,7 @@ struct AuditP0RegressionTests {
         #expect(weakClient == nil)
     }
 
-    @Test("P0-11: Newly added trilingual L10n keys resolve cleanly and English brand is unified as TypeZero")
+    @Test("P0-11: Newly added trilingual L10n keys resolve cleanly and trilingual brand is unified (言说输入法 / DictaZero / 言説入力)")
     func trilingualNewKeysAndUnifiedEnglishBrand() {
         let original = L10n.currentLanguage
         defer { L10n.setLanguage(original) }
@@ -110,11 +110,21 @@ struct AuditP0RegressionTests {
             }
         }
 
+        L10n.setLanguage(.zhHans)
+        #expect(L10n.t("brand.name") == "言说输入法")
+        #expect(L10n.t("brand.shortName") == "言说")
+
         L10n.setLanguage(.en)
-        #expect(L10n.t("brand.name") == "TypeZero")
-        #expect(L10n.t("brand.shortName") == "TypeZero")
-        #expect(!L10n.t("engines.vip.cardTitle").contains("DictaZero"))
-        #expect(!L10n.t("menubar.openMainWindow").contains("DictaZero"))
+        #expect(L10n.t("brand.name") == "DictaZero")
+        #expect(L10n.t("brand.shortName") == "DictaZero")
+        #expect(L10n.t("engines.vip.cardTitle").contains("DictaZero"))
+        #expect(L10n.t("menubar.openMainWindow").contains("DictaZero"))
+        #expect(!L10n.t("engines.vip.cardTitle").contains("TypeZero"))
+        #expect(!L10n.t("menubar.openMainWindow").contains("TypeZero"))
+
+        L10n.setLanguage(.ja)
+        #expect(L10n.t("brand.name") == "言説入力")
+        #expect(L10n.t("brand.shortName") == "言説")
     }
 
     @Test("PolishEngine circuit breaker requires 2 consecutive failures and resets on success")

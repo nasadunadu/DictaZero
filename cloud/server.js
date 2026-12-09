@@ -31,7 +31,7 @@ const SMTP_HOST = (process.env.SMTP_HOST || "").trim();
 const SMTP_PORT = Number(process.env.SMTP_PORT || 465);
 const SMTP_USER = (process.env.SMTP_USER || "").trim();
 const SMTP_PASS = (process.env.SMTP_PASS || "").trim();
-const SMTP_FROM = (process.env.SMTP_FROM || SMTP_USER || "TypeZero <noreply@mykkai.com>").trim();
+const SMTP_FROM = (process.env.SMTP_FROM || SMTP_USER || "DictaZero <noreply@mykkai.com>").trim();
 
 // Feishu Alert Channels (supports both Feishu App Bot Open API AND Custom Bot Webhook!)
 const FEISHU_APP_ID = (process.env.FEISHU_APP_ID || process.env.FEISHU_BOT_APP_ID || "").trim();
@@ -136,7 +136,7 @@ function hashOtp(email, code) {
 }
 
 // GitHub Release Auto-Update Feed (Stale-While-Revalidate + SQLite persisted for <50ms instant checks in CN & globally)
-const GITHUB_REPO = (process.env.GITHUB_REPO || "nasadunadu/TypeZero").trim();
+const GITHUB_REPO = (process.env.GITHUB_REPO || "nasadunadu/DictaZero").trim();
 const SITE_DOWNLOADS_DIR = process.env.TYPEZERO_DOWNLOADS_DIR || "/srv/typezero-site/downloads";
 const VERSION_CACHE_TTL_MS = 5 * 60 * 1000;
 let cachedVersionManifest = null;
@@ -160,9 +160,9 @@ function resolveLocalWindowsFallback(downloadsDir, publicBaseUrl, githubRepo) {
     const entries = fs.readdirSync(downloadsDir);
     const candidates = [];
     for (const name of entries) {
-      const m = /^TypeZero-v(\d+\.\d+\.\d+)-Windows-x64-setup\.exe$/i.exec(name);
+      const m = /^(DictaZero|TypeZero)-v(\d+\.\d+\.\d+)-Windows-x64-setup\.exe$/i.exec(name);
       if (m) {
-        candidates.push({ version: m[1], tag: `v${m[1]}`, fileName: name });
+        candidates.push({ prefix: m[1], version: m[2], tag: `v${m[2]}`, fileName: name });
       }
     }
     if (candidates.length === 0) return null;
@@ -175,7 +175,7 @@ function resolveLocalWindowsFallback(downloadsDir, publicBaseUrl, githubRepo) {
     const fallbackSetupUrl = githubRepo
       ? `https://github.com/${githubRepo}/releases/download/${best.tag}/${best.fileName}`
       : setupUrl;
-    const portableName = `TypeZero-${best.tag}-Windows-x64-portable.zip`;
+    const portableName = `${best.prefix || "DictaZero"}-${best.tag}-Windows-x64-portable.zip`;
     const portableUrl = fs.existsSync(path.join(downloadsDir, portableName))
       ? `${base}/downloads/${portableName}`
       : "";
@@ -336,7 +336,7 @@ async function refreshReleaseManifestFromGitHub(db) {
           tag: macTag,
           dmgUrl: ecsMacUrl || macDmg.browser_download_url || "",
           fallbackDmgUrl: macDmg.browser_download_url || ecsMacUrl || "",
-          fileName: macDmg.name || `TypeZero-${macTag}-macOS-arm64.dmg`,
+          fileName: macDmg.name || `DictaZero-${macTag}-macOS-arm64.dmg`,
           sizeBytes: Number(macDmg.size || 0),
           sha256: macSha || macBodySha,
         }
@@ -347,7 +347,7 @@ async function refreshReleaseManifestFromGitHub(db) {
             tag: macTag,
             dmgUrl: "",
             fallbackDmgUrl: "",
-            fileName: `TypeZero-${macTag}-macOS-arm64.dmg`,
+            fileName: `DictaZero-${macTag}-macOS-arm64.dmg`,
             sizeBytes: 0,
             sha256: "",
           };
@@ -384,7 +384,7 @@ async function refreshReleaseManifestFromGitHub(db) {
       ok: true,
       version,
       tag,
-      name: String(rel.name || `TypeZero ${tag}`),
+      name: String(rel.name || `DictaZero ${tag}`),
       publishedAt: rel.published_at || "",
       releaseNotes: String(rel.body || "").slice(0, 2400),
       releaseUrl: String(rel.html_url || `https://github.com/${GITHUB_REPO}/releases/tag/${tag}`),
@@ -854,7 +854,7 @@ async function createApp(customDbPath, options = {}) {
   async function notifyFeishuVoucherExhausted(voucherRow) {
     const v = formatVoucherPublic(voucherRow);
     const cfg = resolveFeishuConfig();
-    const title = `⏰ TypeZero 豆包语音兑换码时长已用完`;
+    const title = `⏰ 言说输入法（DictaZero）豆包语音兑换码时长已用完`;
     const markdown = [
       `**兑换码**：\`${v.code}\``,
       `**备注/朋友**：${v.note || "未填写"}`,
@@ -881,8 +881,8 @@ async function createApp(customDbPath, options = {}) {
     const isTotal = alert.kind.startsWith("total_");
     const is100 = alert.kind.endsWith("_100");
     const title = is100
-      ? `🚨 TypeZero ${isTotal ? "总预算" : "今日预算"}已触达 100% 熔断`
-      : `⚠️ TypeZero ${isTotal ? "总预算" : "今日预算"}已消耗达 80%`;
+      ? `🚨 言说输入法（DictaZero）${isTotal ? "总预算" : "今日预算"}已触达 100% 熔断`
+      : `⚠️ 言说输入法（DictaZero）${isTotal ? "总预算" : "今日预算"}已消耗达 80%`;
     const markdown = [
       `**今日消耗**：¥${(b.todaySpentMicroCny / MICRO_PER_CNY).toFixed(3)} / ¥${(b.dailyBudgetMicroCny / MICRO_PER_CNY).toFixed(2)}`,
       `**累计总消耗**：¥${(b.totalSpentMicroCny / MICRO_PER_CNY).toFixed(3)} / ¥${(b.totalBudgetMicroCny / MICRO_PER_CNY).toFixed(2)}`,
@@ -985,12 +985,12 @@ async function createApp(customDbPath, options = {}) {
       await mailer.sendMail({
         from: SMTP_FROM,
         to: email,
-        subject: `TypeZero 登录验证码：${code}`,
-        text: `您的 TypeZero 登录验证码为：${code}（10 分钟内有效）。如非本人操作请忽略。`,
+        subject: `言说输入法（DictaZero）登录验证码：${code}`,
+        text: `您的言说输入法（DictaZero）登录验证码为：${code}（10 分钟内有效）。如非本人操作请忽略。`,
         html: `
           <div style="font-family: -apple-system, 'Segoe UI', sans-serif; max-width: 460px; margin: 0 auto; padding: 28px; background: #F6F5F0; border-radius: 14px; color: #17161B;">
-            <h2 style="margin: 0 0 8px; font-size: 20px;">TypeZero 登录验证码</h2>
-            <p style="margin: 0 0 18px; color: #66646D; font-size: 14px;">欢迎使用 TypeZero！新用户首次登录即可免费领取 1 个月 TypeZero 自研云端引擎体验（30 天 · 300 分钟语音 + 1,500 次智能成文）。</p>
+            <h2 style="margin: 0 0 8px; font-size: 20px;">言说输入法（DictaZero）登录验证码</h2>
+            <p style="margin: 0 0 18px; color: #66646D; font-size: 14px;">欢迎使用言说输入法（DictaZero）！新用户首次登录即可免费领取 1 个月言说自研云端引擎体验（30 天 · 300 分钟语音 + 1,500 次智能成文）。</p>
             <div style="background: #FDFCF9; border: 1px solid rgba(23,22,27,0.1); border-radius: 10px; padding: 18px; text-align: center; font-size: 32px; font-weight: 700; letter-spacing: 8px; color: #5A46E8; font-family: monospace;">
               ${code}
             </div>
@@ -1111,7 +1111,7 @@ async function createApp(customDbPath, options = {}) {
     const state = String(req.query.state || "");
     const sess = googleSessions.get(state);
     if (!code || !sess || sess.expiresAt < Date.now()) {
-      return res.status(400).send("登录会话已过期，请返回 TypeZero 客户端重新点击 Google 登录。");
+      return res.status(400).send("登录会话已过期，请返回言说输入法（DictaZero）客户端重新点击 Google 登录。");
     }
 
     try {
@@ -1157,13 +1157,13 @@ async function createApp(customDbPath, options = {}) {
       sess.user = formatUserPublic(user);
       sess.grantedTrial = grantedTrial;
 
-      res.send(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>TypeZero 登录成功</title>
+      res.send(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>言说输入法（DictaZero）登录成功</title>
         <style>body{font-family:-apple-system,"Segoe UI",sans-serif;background:#F6F5F0;color:#17161B;display:grid;place-items:center;height:100vh;margin:0}
         .card{background:#FDFCF9;border:1px solid rgba(23,22,27,.1);border-radius:16px;padding:32px 36px;text-align:center;max-width:420px;box-shadow:0 12px 32px rgba(0,0,0,.06)}
         h1{margin:0 0 8px;font-size:22px;color:#14804A}p{margin:0;color:#66646D;font-size:14px;line-height:1.6}</style></head>
-        <body><div class="card"><h1>✅ Google 登录成功</h1><p>账号 <strong>${info.email}</strong> 已连接 TypeZero。<br>${
+        <body><div class="card"><h1>✅ Google 登录成功</h1><p>账号 <strong>${info.email}</strong> 已连接言说输入法（DictaZero）。<br>${
           grantedTrial ? "🎁 已为您自动发放免费体验额度！" : ""
-        }<br>请直接切回 TypeZero 客户端，可安全关闭此页面。</p></div></body></html>`);
+        }<br>请直接切回言说输入法客户端，可安全关闭此页面。</p></div></body></html>`);
     } catch (err) {
       sess.status = "error";
       sess.error = err.message;
@@ -1199,7 +1199,7 @@ async function createApp(customDbPath, options = {}) {
     const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
     const claims = verifyJwt(token);
     if (!claims || !claims.uid) {
-      return res.status(401).json({ error: "登录凭证无效或已过期，请重新登录 TypeZero 账号" });
+      return res.status(401).json({ error: "登录凭证无效或已过期，请重新登录言说输入法账号" });
     }
     const user = db.findUserById(claims.uid);
     if (!user) return res.status(401).json({ error: "账号不存在" });
@@ -1480,7 +1480,7 @@ async function createApp(customDbPath, options = {}) {
       return res.status(503).json({
         error: {
           code: "GLOBAL_BUDGET_CAP",
-          message: "TypeZero 云端引擎今日配额已达上限，请在「设置 → 语音与引擎」切换为自定义引擎继续无限使用",
+          message: "言说自研云端引擎今日配额已达上限，请在「设置 → 语音与引擎」切换为自定义引擎继续无限使用",
         },
       });
     }
@@ -1495,8 +1495,8 @@ async function createApp(customDbPath, options = {}) {
         error: {
           code: isExpired ? "TRIAL_EXPIRED" : "TRIAL_EXHAUSTED",
           message: isExpired
-            ? "你的 TypeZero 官方自研体验已到期，输入兑换码即可续充永久额度，或切换自定义引擎"
-            : "你的 TypeZero 官方自研额度已用完，输入新兑换码即可继续充值，或切换自定义引擎",
+            ? "你的言说自研体验已到期，输入兑换码即可续充永久额度，或切换自定义引擎"
+            : "你的言说自研额度已用完，输入新兑换码即可继续充值，或切换自定义引擎",
         },
       });
     }
@@ -1520,7 +1520,7 @@ async function createApp(customDbPath, options = {}) {
       const messages = Array.isArray(req.body?.messages) ? req.body.messages : [];
       const totalChars = messages.reduce((acc, m) => acc + String(m?.content || "").length, 0);
       if (messages.length === 0 || messages.length > 4 || totalChars > 14_000) {
-        return res.status(400).json({ error: { code: "INVALID_SCOPE", message: "仅限 TypeZero 语音成文场景使用" } });
+        return res.status(400).json({ error: { code: "INVALID_SCOPE", message: "仅限言说输入法语音成文场景使用" } });
       }
       // Purpose lock: ensure user message contains TypeZero speech/rewrite tags
       const userText = messages.map((m) => String(m?.content || "")).join("\n");
@@ -1530,11 +1530,11 @@ async function createApp(customDbPath, options = {}) {
         userText.includes("个人词库");
       if (!isTypeZeroPrompt) {
         return res.status(403).json({
-          error: { code: "PURPOSE_LOCKED", message: "TypeZero 云端引擎仅限语音成文调用，不支持通用对话" },
+          error: { code: "PURPOSE_LOCKED", message: "言说自研云端引擎仅限语音成文调用，不支持通用对话" },
         });
       }
       if (!effectiveDeepseekKey) {
-        return res.status(503).json({ error: { code: "ENGINE_UNAVAILABLE", message: "TypeZero 云端成文引擎暂不可用，请稍后重试或切换自定义引擎" } });
+        return res.status(503).json({ error: { code: "ENGINE_UNAVAILABLE", message: "言说自研云端成文引擎暂不可用，请稍后重试或切换自定义引擎" } });
       }
 
       const wantStream = req.body?.stream !== false;
@@ -1570,7 +1570,7 @@ async function createApp(customDbPath, options = {}) {
 
       if (!upstreamResp.ok) {
         return res.status(502).json({
-          error: { code: "UPSTREAM_ERROR", message: "TypeZero 云端成文引擎响应异常，请稍候重试" },
+          error: { code: "UPSTREAM_ERROR", message: "言说自研云端成文引擎响应异常，请稍候重试" },
         });
       }
 
@@ -1647,7 +1647,7 @@ async function createApp(customDbPath, options = {}) {
       }
     } catch (err) {
       if (!res.headersSent) {
-        res.status(502).json({ error: { code: "RELAY_ERROR", message: "TypeZero 云端连接异常，请稍候重试" } });
+        res.status(502).json({ error: { code: "RELAY_ERROR", message: "言说自研云端连接异常，请稍候重试" } });
       } else {
         res.end();
       }
@@ -1735,10 +1735,10 @@ async function createApp(customDbPath, options = {}) {
     }
     try {
       const result = await sendFeishuNotification({
-        title: "✅ TypeZero 飞书提醒通道已连通",
+        title: "✅ 言说输入法（DictaZero）飞书提醒通道已连通",
         template: "green",
         markdown: [
-          "TypeZero 预算水位与兑换码到期提醒已成功接入飞书！",
+          "言说输入法（DictaZero）预算水位与兑换码到期提醒已成功接入飞书！",
           "当日预算/总预算达到 80%/100% 或兑换码用完时，系统会自动推送卡片通知。",
           `[免密打开管理后台](${buildFeishuAdminUrl()})`,
         ].join("\n"),
@@ -1816,7 +1816,7 @@ async function createApp(customDbPath, options = {}) {
         creditedAccount: existingCodeRow?.redeemed_by_email || "",
         vipCode: existingCodeRow ? formatVipRedeemPublic(existingCodeRow) : { code: appRow.issued_code },
         application: appRow,
-        shareText: `你的言说输入法（TypeZero）VIP 兑换码：${appRow.issued_code}`,
+        shareText: `你的言说输入法（DictaZero）VIP 兑换码：${appRow.issued_code}`,
         message: `该申请已处理（编号 ${appRow.issued_code}），未重复发码。`,
       });
     }

@@ -22,12 +22,12 @@ async function run() {
       ok: true,
       version: "0.5.6",
       tag: "v0.5.6",
-      name: "TypeZero v0.5.6",
+      name: "DictaZero v0.5.6",
       publishedAt: "2026-11-23T06:00:00Z",
       releaseNotes: "Auto-update + Doubao vouchers",
-      releaseUrl: "https://github.com/nasadunadu/TypeZero/releases/tag/v0.5.6",
-      macos: { dmgUrl: "https://typezero.mykkai.com/downloads/TypeZero-v0.5.6-macOS-arm64.dmg", sha256: "" },
-      windows: { setupUrl: "https://typezero.mykkai.com/downloads/TypeZero-v0.5.6-Windows-x64-setup.exe", sha256: "" },
+      releaseUrl: "https://github.com/nasadunadu/DictaZero/releases/tag/v0.5.6",
+      macos: { dmgUrl: "https://dictazero.mykkai.com/downloads/DictaZero-v0.5.6-macOS-arm64.dmg", sha256: "" },
+      windows: { setupUrl: "https://dictazero.mykkai.com/downloads/TypeZero-v0.5.6-Windows-x64-setup.exe", sha256: "" },
     }),
   });
 
@@ -287,7 +287,7 @@ async function run() {
     const verBody = await verRes.json();
     assert.equal(verBody.ok, true);
     assert.equal(verBody.version, "0.5.6");
-    assert.ok(verBody.macos.dmgUrl.includes("TypeZero-v0.5.6"));
+    assert.ok(verBody.macos.dmgUrl.includes("DictaZero-v0.5.6"));
     assert.ok(verBody.windows.setupUrl.includes("TypeZero-v0.5.6"));
 
     // 12. Progress bar consistency & budget alert dedup check

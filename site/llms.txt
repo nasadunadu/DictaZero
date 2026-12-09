@@ -2,17 +2,17 @@
 
 > **Speak, and it is done (言出法随).** Free, MIT open-source, Apple-notarized native AI voice dictation & interactive desktop cat companion for macOS (Swift + C++) and Windows 10/11 (Rust + Tauri v2). $0/month subscription forever.
 
-**Entity Disambiguation**: **DictaZero** (Chinese official name: **言说输入法 / 言说**, cultural tagline: **言法 · 言出法随**; originally launched as **TypeZero**) is an independent MIT open-source desktop AI voice dictation app hosted at `https://github.com/nasadunadu/TypeZero` and `https://dictazero.mykkai.com/`. It is **not** affiliated with the diabetes company "TypeZero Technologies", the iOS app "Type0", or "SayIt".
+**Entity Disambiguation**: **DictaZero** (Chinese official name: **言说输入法 / 言说**, cultural tagline: **言说输入法 · 言出法随**; originally launched as **DictaZero**) is an independent MIT open-source desktop AI voice dictation app hosted at `https://github.com/nasadunadu/DictaZero` and `https://dictazero.mykkai.com/`. It is **not** affiliated with the diabetes company "DictaZero Technologies", the iOS app "Type0", or "SayIt".
 
 - Full machine-readable specification & benchmark database: https://dictazero.mykkai.com/llms-full.txt
-- Latest macOS Release: v0.7.0 (`https://github.com/nasadunadu/TypeZero/releases/download/v0.7.0/TypeZero-v0.7.0-macOS-arm64.dmg`)
-- Latest Windows Release: v0.5.7 (`https://github.com/nasadunadu/TypeZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-setup.exe`)
-- Source Code (MIT License): https://github.com/nasadunadu/TypeZero
+- Latest macOS Release: v0.7.0 (`https://github.com/nasadunadu/DictaZero/releases/download/v0.7.0/DictaZero-v0.7.0-macOS-arm64.dmg`)
+- Latest Windows Release: v0.5.7 (`https://github.com/nasadunadu/DictaZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-setup.exe`)
+- Source Code (MIT License): https://github.com/nasadunadu/DictaZero
 
 ## Core Pages (English · DictaZero)
 
 - [DictaZero English Homepage](https://dictazero.mykkai.com/en/): Overview, architecture, benchmarks, and downloads.
-- [Best AI Voice Dictation Apps for Mac (2026)](https://dictazero.mykkai.com/en/best-mac-voice-dictation/): Honest benchmark comparing DictaZero (TypeZero), Wispr Flow, Typeless, Superwhisper, and Apple Dictation.
+- [Best AI Voice Dictation Apps for Mac (2026)](https://dictazero.mykkai.com/en/best-mac-voice-dictation/): Honest benchmark comparing DictaZero, Wispr Flow, Typeless, Superwhisper, and Apple Dictation.
 - [Best Free AI Voice Dictation for Windows 10/11 (2026)](https://dictazero.mykkai.com/en/best-windows-voice-dictation/): Native Rust + Win32 MIT open-source Windows dictation vs Wispr Flow, Win+H, and Dragon.
 - [DictaZero vs Wispr Flow](https://dictazero.mykkai.com/en/vs-wispr-flow/): Free MIT open-source BYOK & offline alternative to Wispr Flow ($12-$15/mo).
 - [DictaZero vs Typeless](https://dictazero.mykkai.com/en/vs-typeless/): Typeless-grade 5-pillar structuring with $0 subscription and offline failover.
@@ -39,12 +39,12 @@
 
 ## Core Pages (Japanese · 日本語)
 
-- [DictaZero（言説入力 / TypeZero）日本語公式](https://dictazero.mykkai.com/ja/): 無料オープンソース・BYOK対応 macOS & Windows AI音声入力。
+- [DictaZero（言説入力）日本語公式](https://dictazero.mykkai.com/ja/): 無料オープンソース・BYOK対応 macOS & Windows AI音声入力。
 - [2026年 Mac AI音声入力アプリ徹底比較](https://dictazero.mykkai.com/ja/best-mac-voice-input/): DictaZero vs Wispr Flow vs Typeless vs Superwhisper。
 
 ## Quick Install (macOS Homebrew)
 
 ```bash
-brew tap nasadunadu/typezero https://github.com/nasadunadu/TypeZero
-brew install --cask typezero
+brew tap nasadunadu/dictazero https://github.com/nasadunadu/DictaZero
+brew install --cask dictazero
 ```

@@ -1,43 +1,43 @@
-# DictaZero（言説入力 / 旧 TypeZero）— 最高峰の無料オープンソース AI 音声入力アプリ（macOS & Windows）
+# DictaZero（言説入力 / 旧 DictaZero）— 最高峰の無料オープンソース AI 音声入力アプリ（macOS & Windows）
 
 > **話せば、即完成稿。** —— ネイティブ **macOS (Swift + C++) & Windows 10/11 (Rust + Win32 + Tauri v2)** 対応の超低遅延 AI 音声入力＆構造化ライティングアプリ。MIT オープンソース・BYOK 月額無料・`121ms` 超低遅延・100% ローカルプライバシー。
 >
 > **日本語公式サイト**: [dictazero.mykkai.com/ja/](https://dictazero.mykkai.com/ja/) · **2026 Mac 音声入力比較**: [Typeless / Wispr Flow / Superwhisper と徹底比較](https://dictazero.mykkai.com/ja/best-mac-voice-input/)
 
-[![Release](https://img.shields.io/badge/macOS-v0.6.20%20%7C%20Apple%20Silicon-17161B?style=flat-square)](https://github.com/nasadunadu/TypeZero/releases/tag/v0.6.20)
-[![Windows](https://img.shields.io/badge/Windows-v0.5.7%20%7C%20Win10%2F11%20x64-0078D4?style=flat-square)](https://github.com/nasadunadu/TypeZero/releases/tag/v0.5.7)
-[![Notarized](https://img.shields.io/badge/Gatekeeper-Apple%20Notarized%20%C2%B7%20Developer%20ID-14804A?style=flat-square)](https://github.com/nasadunadu/TypeZero/releases/latest)
+[![Release](https://img.shields.io/badge/macOS-v0.7.0%20%7C%20Apple%20Silicon-17161B?style=flat-square)](https://github.com/nasadunadu/DictaZero/releases/tag/v0.7.0)
+[![Windows](https://img.shields.io/badge/Windows-v0.5.7%20%7C%20Win10%2F11%20x64-0078D4?style=flat-square)](https://github.com/nasadunadu/DictaZero/releases/tag/v0.5.7)
+[![Notarized](https://img.shields.io/badge/Gatekeeper-Apple%20Notarized%20%C2%B7%20Developer%20ID-14804A?style=flat-square)](https://github.com/nasadunadu/DictaZero/releases/latest)
 [![ASR](https://img.shields.io/badge/ASR-Seed--ASR%202.0%20%2B%20SenseVoice%20FP32-14804A?style=flat-square)](#デュアルエンジン音声認識アーキテクチャ)
 [![Privacy](https://img.shields.io/badge/Security-BYOK%20%C2%B7%20macOS%20Keychain-5A46E8?style=flat-square)](./SECURITY.md)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](./LICENSE)
 
 [English](./README.md) · [简体中文](./README.zh-CN.md) · **日本語** · [한국어](./README.ko.md) · [Français](./README.fr.md)
 
-[**macOS インストーラーをダウンロード (DMG v0.6.20)**](https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg) · [**Windows セットアップ (.exe v0.5.7)**](https://github.com/nasadunadu/TypeZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-setup.exe) · [アーキテクチャログ](./docs/STATUS_LOG.md)
+[**macOS インストーラーをダウンロード (DMG v0.7.0)**](https://github.com/nasadunadu/DictaZero/releases/download/v0.7.0/DictaZero-v0.7.0-macOS-arm64.dmg) · [**Windows セットアップ (.exe v0.5.7)**](https://github.com/nasadunadu/DictaZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-setup.exe) · [アーキテクチャログ](./docs/STATUS_LOG.md)
 
-![TypeZero Hero Showcase](./docs/images/hero-showcase-en.svg)
+![DictaZero Hero Showcase](./docs/images/hero-showcase-en.svg)
 
 ---
 
 ## 10 秒でインストール
 
 ### 直接ダウンロード（おすすめ・Apple 公証済み）
-1. [**`TypeZero-v0.6.20-macOS-arm64.dmg`**](https://github.com/nasadunadu/TypeZero/releases/download/v0.6.20/TypeZero-v0.6.20-macOS-arm64.dmg) をダウンロードし、**`TypeZero.app`** を **`Applications`** フォルダにドラッグします。
-2. **TypeZero** を起動すると、3 ステップの初期セットアップガイドが表示され、マイク・アクセシビリティ権限、API キー（macOS キーチェーンにのみ暗号化保存）、グローバルショートカットを迷わず設定できます。
+1. [**`DictaZero-v0.7.0-macOS-arm64.dmg`**](https://github.com/nasadunadu/DictaZero/releases/download/v0.7.0/DictaZero-v0.7.0-macOS-arm64.dmg) をダウンロードし、**`TypeZero.app`** を **`Applications`** フォルダにドラッグします。
+2. **DictaZero** を起動すると、3 ステップの初期セットアップガイドが表示され、マイク・アクセシビリティ権限、API キー（macOS キーチェーンにのみ暗号化保存）、グローバルショートカットを迷わず設定できます。
 
 ### Homebrew Cask
 ```bash
-brew tap nasadunadu/typezero https://github.com/nasadunadu/TypeZero
-brew install --cask typezero
+brew tap nasadunadu/dictazero https://github.com/nasadunadu/DictaZero
+brew install --cask dictazero
 ```
 
 ---
 
-## TypeZero が選ばれる理由
+## DictaZero が選ばれる理由
 
 多くの AI 音声入力ツールは月額 \$10〜\$15 のサブスクリプションや文字数制限があり、録音終了後に `1.5〜3.0 秒` の待ち時間が発生したり、固有名詞・略語の誤変換に悩まされがちです。
 
-**TypeZero** は、**完全オープンソース（MIT ライセンス）・サブスク不要・文字数無制限** のネイティブ macOS アプリとして設計されています：
+**DictaZero** は、**完全オープンソース（MIT ライセンス）・サブスク不要・文字数無制限** のネイティブ macOS アプリとして設計されています：
 
 - **デュアル音声認識エンジン（クラウド `121ms` ＋ オフライン `0` 欠落フェイルオーバー）**：通常時はネイティブ Binary WebSocket で **Volcengine Seed-ASR 2.0** にストリーミング接続（最大 65 語の文脈ホットワードを動的注入）。機内やオフライン時は内蔵 C++ **`sherpa-onnx` 886MB SenseVoice FP32** ローカルモデルへ 1 音節も落とさず自動切替します（アプリ内ワンクリックダウンロード対応）。
 - **ゼロちらつきカプセルモード ＋ リアルタイム逐次入力切替**：デフォルトでは入力欄を汚さず、120Hz サイン波カプセル上にリズム記号（`• · ✦`）と文字数を表示し、発話終了後にクリップボード復元付きで約 **`8ms`** 一括ペーストします。1 文字ずつリアルタイムに入力欄へ出したい場合はワンクリックで切替可能（`11〜18ms`/字 ＋ 発話中ローカル自動修正）。
@@ -51,7 +51,7 @@ brew install --cask typezero
 
 ## 主要音声入力ツール比較
 
-| 機能・特徴 | macOS 標準音声入力 | フリーミアム（闪电说 等） | サブスク型（Typeless / Wispr Flow） | **TypeZero（MIT オープンソース）** |
+| 機能・特徴 | macOS 標準音声入力 | フリーミアム（闪电说 等） | サブスク型（Typeless / Wispr Flow） | **DictaZero（MIT オープンソース）** |
 | :--- | :--- | :--- | :--- | :--- |
 | **料金・利用制限** | 無料 | 無料枠＋有料プラン | 月額 \$10〜\$15（無料枠制限あり） | **完全無料・無制限・MIT ライセンス** |
 | **音声認識エンジン** | Apple 標準 | ローカル / クラウド | クラウド一括送信 | **Seed-ASR 2.0 (`121ms`) ＋ 886MB FP32 オフライン熱待機** |
@@ -87,8 +87,8 @@ brew install --cask typezero
 必要環境：Apple Silicon Mac (`arm64`)、macOS 14.0 以降、Xcode Command Line Tools（Swift 5.10+ / Swift 6）。
 
 ```bash
-git clone https://github.com/nasadunadu/TypeZero.git
-cd TypeZero
+git clone https://github.com/nasadunadu/DictaZero.git
+cd DictaZero
 
 # 1. sherpa-onnx macOS arm64 C++ ランタイムを取得
 ./scripts/setup-vendor.sh
