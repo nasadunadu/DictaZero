@@ -1016,10 +1016,9 @@ public enum SelfTestSuite {
                 && ClackKeyboardMap.byCode["KeyJ"] != nil
                 && ClackKeyboardMap.byCode["Space"] != nil
                 && flashOffCheck
-                && PetAudioBank.shared.hasAllSwitchSamples
-                && PetAudioBank.shared.availableClipCount >= 5
+                && PetAudioBank.shared.hasHandoverAudio
                 && SidebarTab.allCases.contains(.pet),
-            "Desktop Pet Pinyin keystroke decomposition, 10.58s Clack-Clack forehead-butting handover, MX Clear/Blue + G502/Crisp + LaoWu audio bank, independent flash toggles, and SidebarTab.pet all pass"
+            "Desktop Pet Pinyin keystroke decomposition, 10.58s Clack-Clack forehead-butting handover, on-demand handover audio, independent flash toggles, and SidebarTab.pet all pass"
         )
 
         // Test: Pet Overlay Screen-Safe Clamping (External 1920 -> Built-in 1512 disconnect, edge/menubar clip, multi-monitor)

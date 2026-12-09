@@ -80,17 +80,6 @@ struct EnginesView: View {
 
     // MARK: - Derived State
 
-    private var hasPendingChanges: Bool {
-        Self.hasPendingSelection(
-            activeOfficial: appState.isOfficialCloudTrialActive,
-            activeASR: appState.llmConfig.asrProvider,
-            activeLLM: appState.llmConfig.selectedProvider,
-            draftOfficial: draftMode == .official,
-            draftASR: draftASR,
-            draftLLM: draftLLM
-        )
-    }
-
     private var hasPersonalASRConfigured: Bool {
         appState.hasPersonalBYOKASRReady || appState.senseVoiceLoaded
     }

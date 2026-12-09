@@ -33,7 +33,7 @@ final class InputEngine {
     private(set) var activeKeys = Set<PhysicalKey>()
     private(set) var pressedOrder: [PhysicalKey] = []
 
-    // Mouse & Graphics Tablet / Stylus state
+    // Mouse state (graphics tablet hardware monitoring removed in streamlined 4-cat mode)
     private(set) var leftMouseDown = false
     private(set) var rightMouseDown = false
     private(set) var otherMouseDown = false
@@ -42,24 +42,9 @@ final class InputEngine {
     private(set) var lastKeyActivityTime: CFTimeInterval = 0
     private(set) var lastMouseLocation: CGPoint = NSEvent.mouseLocation
     private(set) var mouseVelocity: CGVector = .zero
-    private(set) var penPressure: CGFloat = 0.0
-    private(set) var isPenInProximity = false
-    private var tabletHardwareDevices = Set<UInt>()
-    private var lastTabletEventTime: CFTimeInterval = 0
-    private var lastRegularMouseEventTime: CFTimeInterval = 0
-    private var tabletHIDManager: IOHIDManager?
-
-    var isTabletConnected: Bool {
-        if !tabletHardwareDevices.isEmpty { return true }
-        guard lastTabletEventTime > 0 else { return false }
-        let now = CACurrentMediaTime()
-        let sincePen = now - lastTabletEventTime
-        let timeout: CFTimeInterval = isPenInProximity ? 25.0 : 15.0
-        if sincePen >= timeout { return false }
-        // If no external tablet hardware is plugged in and regular mouse/trackpad input resumed, fall back cleanly to mouse
-        if lastRegularMouseEventTime > lastTabletEventTime + 1.2 { return false }
-        return true
-    }
+    let penPressure: CGFloat = 0.0
+    let isPenInProximity = false
+    var isTabletConnected: Bool { false }
 
     // Stats
     private(set) var totalKeystrokesToday: Int = 0
@@ -146,7 +131,6 @@ final class InputEngine {
 
     func start() {
         startLocalFallbackMonitor()
-        startTabletHardwareMonitor()
         refreshPermissions()
         tryStartHID()
         tryStartEventTap()
@@ -237,7 +221,6 @@ final class InputEngine {
         }
         workspaceObservers.removeAll()
         stopHID()
-        stopTabletHardwareMonitor()
         stopEventTap()
         if let m = localMonitor {
             NSEvent.removeMonitor(m)
@@ -368,129 +351,6 @@ final class InputEngine {
         if leftMouseDown { updateMouseButton(0, isDown: false) }
         if rightMouseDown { updateMouseButton(1, isDown: false) }
         if otherMouseDown { updateMouseButton(2, isDown: false) }
-    }
-
-    // MARK: - Graphics Tablet / Stylus Detection (Strict External USB/BT HID + Verified Pen Events)
-
-    private static let knownTabletVendorIDs: Set<Int> = [
-        0x056A, // Wacom
-        0x256C, // Huion / Gaomon
-        0x28BD, // XP-Pen / UGEE / Xencelabs
-        0x5543, // UC-Logic / UGEE
-        0x2FEB, // Veikk
-        0x2179, // Hanvon
-        0x33F8, // Xencelabs
-        0x2FBB  // Parblo
-    ]
-
-    private func isDrawingTabletDevice(_ device: IOHIDDevice) -> Bool {
-        let vid = (IOHIDDeviceGetProperty(device, kIOHIDVendorIDKey as CFString) as? NSNumber)?.intValue ?? 0
-        let usagePage = (IOHIDDeviceGetProperty(device, kIOHIDPrimaryUsagePageKey as CFString) as? NSNumber)?.intValue ?? 0
-        let usage = (IOHIDDeviceGetProperty(device, kIOHIDPrimaryUsageKey as CFString) as? NSNumber)?.intValue ?? 0
-        let builtIn = (IOHIDDeviceGetProperty(device, kIOHIDBuiltInKey as CFString) as? NSNumber)?.boolValue ?? false
-        let transport = (IOHIDDeviceGetProperty(device, kIOHIDTransportKey as CFString) as? String ?? "").lowercased()
-        let product = (IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String ?? "").lowercased()
-
-        // 1. Reject built-in laptop hardware, Apple trackpads/mice (USB 0x05AC & Bluetooth 0x004C), and virtual/residual driver stubs
-        if builtIn || vid == 0x05AC || vid == 0x004C || vid == 0x1B96 { return false }
-        let isPhysicalExternal = transport == "usb" || transport == "bluetooth" || transport == "bluetoothlowenergy"
-        if !isPhysicalExternal { return false }
-
-        // 2. Reject touchpads, touchscreens, virtual displays, remotes, and plain mice/keyboards by product name
-        let excludedKeywords = ["touchpad", "trackpad", "touchscreen", "touch screen", "virtual", "sidecar", "remote", "mouse", "keyboard"]
-        for kw in excludedKeywords where product.contains(kw) { return false }
-
-        // 3. Dedicated graphics tablet vendors: must expose a Digitizer (0x0D) or vendor-specific (>= 0xFF00) tablet interface
-        if Self.knownTabletVendorIDs.contains(vid) {
-            return usagePage == kHIDPage_Digitizer || usagePage >= 0xFF00
-        }
-
-        // 4. Other USB/BT vendors: require EXPLICIT Pen usage (0x02) — never generic Digitizer (0x01) / TouchScreen (0x04) / TouchPad (0x05)
-        return usagePage == kHIDPage_Digitizer && usage == kHIDUsage_Dig_Pen
-    }
-
-    private func startTabletHardwareMonitor() {
-        guard tabletHIDManager == nil else { return }
-        // Avoid unsolicited Input Monitoring TCC prompt when running purely on TypeZero's Accessibility permission
-        guard inputMonitoringAllowed else { return }
-        let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
-        var matches: [[String: Any]] = [
-            [
-                kIOHIDDeviceUsagePageKey as String: kHIDPage_Digitizer,
-                kIOHIDDeviceUsageKey as String: kHIDUsage_Dig_Pen
-            ]
-        ]
-        for vid in Self.knownTabletVendorIDs {
-            matches.append([kIOHIDVendorIDKey as String: vid])
-        }
-        IOHIDManagerSetDeviceMatchingMultiple(manager, matches as CFArray)
-        let context = Unmanaged.passUnretained(self).toOpaque()
-        IOHIDManagerRegisterDeviceMatchingCallback(manager, { ctx, _, _, device in
-            guard let ctx else { return }
-            let engine = Unmanaged<InputEngine>.fromOpaque(ctx).takeUnretainedValue()
-            if engine.isDrawingTabletDevice(device) {
-                engine.tabletHardwareDevices.insert(UInt(bitPattern: Unmanaged.passUnretained(device).toOpaque()))
-            }
-        }, context)
-        IOHIDManagerRegisterDeviceRemovalCallback(manager, { ctx, _, _, device in
-            guard let ctx else { return }
-            let engine = Unmanaged<InputEngine>.fromOpaque(ctx).takeUnretainedValue()
-            engine.tabletHardwareDevices.remove(UInt(bitPattern: Unmanaged.passUnretained(device).toOpaque()))
-        }, context)
-        IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
-        let res = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
-        if res == kIOReturnSuccess {
-            tabletHIDManager = manager
-            if let set = IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice> {
-                for dev in set where isDrawingTabletDevice(dev) {
-                    tabletHardwareDevices.insert(UInt(bitPattern: Unmanaged.passUnretained(dev).toOpaque()))
-                }
-            }
-        } else {
-            IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
-        }
-    }
-
-    private func stopTabletHardwareMonitor() {
-        if let manager = tabletHIDManager {
-            IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
-            IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
-            tabletHIDManager = nil
-        }
-        tabletHardwareDevices.removeAll()
-    }
-
-    private func checkTabletEvent(_ event: CGEvent) {
-        let now = CACurrentMediaTime()
-        let subtype = event.getIntegerValueField(.mouseEventSubtype)
-        if subtype == 2 {
-            // TabletProximity: only accept real Pen (1) or Eraser (3) entering proximity
-            let entering = event.getIntegerValueField(.tabletProximityEventEnterProximity) != 0
-            let devType = event.getIntegerValueField(.tabletProximityEventPointerType)
-            if devType == 1 || devType == 3 {
-                isPenInProximity = entering
-                if entering {
-                    lastTabletEventTime = now
-                } else {
-                    penPressure = 0.0
-                }
-            }
-        } else if subtype == 1 {
-            // TabletPoint: require confirmed pen proximity, real tablet deviceID, or non-zero pen pressure
-            let devId = event.getIntegerValueField(.tabletEventDeviceID)
-            let p = CGFloat(event.getDoubleValueField(.tabletEventPointPressure))
-            if isPenInProximity || devId != 0 || p > 0.001 {
-                lastTabletEventTime = now
-                isPenInProximity = true
-                if p > 0.001 { penPressure = p }
-            }
-        } else {
-            // Regular mouse / trackpad event
-            lastRegularMouseEventTime = now
-            if tabletHardwareDevices.isEmpty {
-                isPenInProximity = false
-            }
-        }
     }
 
     // MARK: - Layer 1: IOHIDManager (Raw Kernel HID — Best for Games + IME)
@@ -722,40 +582,14 @@ final class InputEngine {
             }
             lastModifierFlags = flags
         case .leftMouseDown:
-            checkTabletEvent(event)
             updateMouseButton(0, isDown: true)
         case .leftMouseUp:
-            checkTabletEvent(event)
-            penPressure = 0.0
             updateMouseButton(0, isDown: false)
         case .leftMouseDragged:
-            checkTabletEvent(event)
             lastMouseMoveTime = CACurrentMediaTime()
-        case .tabletPointer:
-            let devId = event.getIntegerValueField(.tabletEventDeviceID)
-            let p = CGFloat(event.getDoubleValueField(.tabletEventPointPressure))
-            if isPenInProximity || devId != 0 || p > 0.001 {
-                lastTabletEventTime = CACurrentMediaTime()
-                isPenInProximity = true
-                penPressure = p
-                lastMouseMoveTime = CACurrentMediaTime()
-            }
-        case .tabletProximity:
-            let entering = event.getIntegerValueField(.tabletProximityEventEnterProximity) != 0
-            let devType = event.getIntegerValueField(.tabletProximityEventPointerType)
-            if devType == 1 || devType == 3 {
-                isPenInProximity = entering
-                if entering {
-                    lastTabletEventTime = CACurrentMediaTime()
-                } else {
-                    penPressure = 0.0
-                }
-            }
         case .rightMouseDown:
-            checkTabletEvent(event)
             updateMouseButton(1, isDown: true)
         case .rightMouseUp:
-            checkTabletEvent(event)
             updateMouseButton(1, isDown: false)
         case .otherMouseDown:
             updateMouseButton(2, isDown: true)

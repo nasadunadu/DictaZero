@@ -180,8 +180,26 @@ class CloudDB {
       this.db.run("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", [k, v]);
     }
 
+    this.pruneExpiredRecords();
     this.flushSync();
     return this;
+  }
+
+  /**
+   * Prunes expired ephemeral rows so sql.js export/flushSync never grows unboundedly.
+   * - email_otps: older than 24h
+   * - ip_trial_claims: older than 35 days
+   * - usage_logs: older than 90 days
+   */
+  pruneExpiredRecords(nowMs = Date.now()) {
+    if (!this.db) return { pruned: 0 };
+    const otpCutoffMs = nowMs - 24 * 3600 * 1000;
+    const ipCutoffIso = new Date(nowMs - 35 * 86400 * 1000).toISOString();
+    const usageCutoffIso = new Date(nowMs - 90 * 86400 * 1000).toISOString();
+    this.db.run("DELETE FROM email_otps WHERE created_at < ? OR expires_at < ?", [otpCutoffMs, otpCutoffMs]);
+    this.db.run("DELETE FROM ip_trial_claims WHERE created_at < ?", [ipCutoffIso]);
+    this.db.run("DELETE FROM usage_logs WHERE created_at < ?", [usageCutoffIso]);
+    return { otpCutoffMs, ipCutoffIso, usageCutoffIso };
   }
 
   scheduleSave() {

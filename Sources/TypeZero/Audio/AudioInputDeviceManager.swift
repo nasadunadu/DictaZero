@@ -127,15 +127,16 @@ public final class AudioInputDeviceManager: ObservableObject {
     @Published public private(set) var isTestingMic: Bool = false
     @Published public private(set) var testLevel: Float = 0.0
 
-    private var devicesListenerBlock: AudioObjectPropertyListenerBlock?
-    private var defaultInputListenerBlock: AudioObjectPropertyListenerBlock?
+    nonisolated(unsafe) private var devicesListenerBlock: AudioObjectPropertyListenerBlock?
+    nonisolated(unsafe) private var defaultInputListenerBlock: AudioObjectPropertyListenerBlock?
     private let listenerQueue = DispatchQueue(label: "io.github.typezero.audiodevices.listener", qos: .utility)
     private var pendingRefreshWorkItem: DispatchWorkItem?
 
     private let testAudioQueue = DispatchQueue(label: "io.github.typezero.audiodevices.mictest", qos: .userInitiated)
     private var activeTestCapture: DirectAUHALMicCapture?
     private var testAutoStopWorkItem: DispatchWorkItem?
-    private var lastMeterEmitTime: TimeInterval = 0
+    /// Checked directly on the serial AUHAL capture callback thread before allocating any Task (zero realtime Task storm).
+    nonisolated(unsafe) private var lastMeterEmitTime: TimeInterval = 0
 
     public init() {
         refreshDevices()
@@ -396,6 +397,9 @@ public final class AudioInputDeviceManager: ObservableObject {
             do {
                 let capture = try DirectAUHALMicCapture(deviceID: targetDeviceID) { [weak self] ptr, count in
                     guard let self, count > 0 else { return }
+                    let now = CFAbsoluteTimeGetCurrent()
+                    guard now - self.lastMeterEmitTime >= 0.045 else { return }
+                    self.lastMeterEmitTime = now
                     var sumSq: Float = 0
                     for i in 0..<count {
                         let s = ptr[i]
@@ -404,11 +408,8 @@ public final class AudioInputDeviceManager: ObservableObject {
                     let rms = sqrt(sumSq / Float(count))
                     let db = 20.0 * log10(max(rms, 1e-6))
                     let normalized = max(0.03, min(1.0, (db + 52.0) / 42.0))
-                    let now = CFAbsoluteTimeGetCurrent()
                     Task { @MainActor [weak self] in
                         guard let self, self.isTestingMic else { return }
-                        guard now - self.lastMeterEmitTime >= 0.045 else { return }
-                        self.lastMeterEmitTime = now
                         self.testLevel = self.testLevel * 0.40 + normalized * 0.60
                     }
                 }
@@ -495,37 +496,34 @@ public final class AudioInputDeviceManager: ObservableObject {
     }
 
     nonisolated private func removeCoreAudioListeners() {
-        // Listeners are attached for app lifetime alongside AppState; best-effort cleanup if deallocated.
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            if let devBlock = self.devicesListenerBlock {
-                var devicesAddr = AudioObjectPropertyAddress(
-                    mSelector: kAudioHardwarePropertyDevices,
-                    mScope: kAudioObjectPropertyScopeGlobal,
-                    mElement: kAudioObjectPropertyElementMain
-                )
-                _ = AudioObjectRemovePropertyListenerBlock(
-                    AudioObjectID(kAudioObjectSystemObject),
-                    &devicesAddr,
-                    self.listenerQueue,
-                    devBlock
-                )
-                self.devicesListenerBlock = nil
-            }
-            if let defBlock = self.defaultInputListenerBlock {
-                var defaultAddr = AudioObjectPropertyAddress(
-                    mSelector: kAudioHardwarePropertyDefaultInputDevice,
-                    mScope: kAudioObjectPropertyScopeGlobal,
-                    mElement: kAudioObjectPropertyElementMain
-                )
-                _ = AudioObjectRemovePropertyListenerBlock(
-                    AudioObjectID(kAudioObjectSystemObject),
-                    &defaultAddr,
-                    self.listenerQueue,
-                    defBlock
-                )
-                self.defaultInputListenerBlock = nil
-            }
+        // Synchronously unregister CoreAudio property listeners (safe from deinit; avoids [weak self] nil leak).
+        if let devBlock = devicesListenerBlock {
+            var devicesAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioHardwarePropertyDevices,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            _ = AudioObjectRemovePropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject),
+                &devicesAddr,
+                listenerQueue,
+                devBlock
+            )
+            devicesListenerBlock = nil
+        }
+        if let defBlock = defaultInputListenerBlock {
+            var defaultAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioHardwarePropertyDefaultInputDevice,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            _ = AudioObjectRemovePropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject),
+                &defaultAddr,
+                listenerQueue,
+                defBlock
+            )
+            defaultInputListenerBlock = nil
         }
     }
 

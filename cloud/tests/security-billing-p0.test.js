@@ -173,4 +173,20 @@ test("TypeZero Cloud P0 Security, Billing & Admin Contract Regression", async (t
     assert.equal(secondApprove.idempotent, true);
     assert.equal(secondApprove.vipCode.code, firstApprove.vipCode.code);
   });
+
+  await t.test("TTL pruning clears stale OTPs, IP claims & >90d usage logs without touching fresh records", () => {
+    const now = Date.now();
+    const staleMs = now - 48 * 3600 * 1000;
+    const staleIso = new Date(now - 100 * 86400 * 1000).toISOString();
+    const freshIso = new Date(now - 60_000).toISOString();
+    db.exec("INSERT INTO email_otps (email, code_hash, ip, expires_at, used, created_at) VALUES (?, ?, ?, ?, 0, ?)", ["old@x.com", "h", "1.1.1.1", staleMs, staleMs]);
+    db.exec("INSERT INTO email_otps (email, code_hash, ip, expires_at, used, created_at) VALUES (?, ?, ?, ?, 0, ?)", ["new@x.com", "h", "1.1.1.1", now + 600_000, now]);
+    db.exec("INSERT INTO usage_logs (user_id, email, service, model, units, cost_micro_cny, day_key, created_at) VALUES (?, ?, 'llm', 'm', 1, 1, '2025-01-01', ?)", ["u-old", "old@x.com", staleIso]);
+    db.exec("INSERT INTO usage_logs (user_id, email, service, model, units, cost_micro_cny, day_key, created_at) VALUES (?, ?, 'llm', 'm', 1, 1, '2026-12-09', ?)", ["u-new", "new@x.com", freshIso]);
+    db.pruneExpiredRecords(now);
+    assert.equal(db.queryOne("SELECT COUNT(*) AS c FROM email_otps WHERE email = 'old@x.com'").c, 0);
+    assert.equal(db.queryOne("SELECT COUNT(*) AS c FROM email_otps WHERE email = 'new@x.com'").c, 1);
+    assert.equal(db.queryOne("SELECT COUNT(*) AS c FROM usage_logs WHERE user_id = 'u-old'").c, 0);
+    assert.equal(db.queryOne("SELECT COUNT(*) AS c FROM usage_logs WHERE user_id = 'u-new'").c, 1);
+  });
 });

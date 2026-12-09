@@ -387,7 +387,8 @@ extension PersonalLexiconStore {
         frequency: Int = 1,
         rescueCount: Int = 0,
         source: LexiconSource = .historyMined,
-        now: Date = Date()
+        now: Date = Date(),
+        deferSave: Bool = false
     ) -> Bool {
         let cleanTerm = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard cleanTerm.count >= 2, cleanTerm.count <= 24 else { return false }
@@ -408,7 +409,7 @@ extension PersonalLexiconStore {
                 entries[idx].domains.append(domain)
                 if entries[idx].domains.count >= 3 { entries[idx].domains = [] }
             }
-            save()
+            if !deferSave { save() }
             return false
         }
 
@@ -438,7 +439,7 @@ extension PersonalLexiconStore {
             ),
             at: 0
         )
-        save()
+        if !deferSave { save() }
         return true
     }
 

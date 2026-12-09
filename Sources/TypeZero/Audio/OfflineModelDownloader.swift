@@ -4,8 +4,7 @@ import Foundation
 /// Allows non-technical colleagues receiving `TypeZero.app` to install the full offline acoustic pack in 1 click!
 public final class OfflineModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private static let mirrorURLStrings: [String] = [
-        "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2025-09-09.tar.bz2",
-        "https://ghfast.top/https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2025-09-09.tar.bz2"
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2025-09-09.tar.bz2"
     ]
 
     private let lock = NSLock()

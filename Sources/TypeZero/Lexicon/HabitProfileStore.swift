@@ -116,7 +116,8 @@ public final class HabitProfileStore: ObservableObject {
                 frequency: enrichment.frequency,
                 rescueCount: enrichment.rescueCount,
                 source: .historyMined,
-                now: now
+                now: now,
+                deferSave: true
             )
         }
 
@@ -128,10 +129,14 @@ public final class HabitProfileStore: ObservableObject {
                 frequency: promo.frequency,
                 rescueCount: promo.rescueCount,
                 source: .historyMined,
-                now: now
+                now: now,
+                deferSave: true
             ) {
                 newlyPromoted += 1
             }
+        }
+        if !output.existingEnrichments.isEmpty || !output.autoPromotions.isEmpty {
+            lexiconStore.save()
         }
 
         let currentLexiconLower = Set(lexiconStore.entries.map { $0.term.lowercased() })
@@ -184,11 +189,13 @@ public final class HabitProfileStore: ObservableObject {
                 domain: cand.domain,
                 frequency: max(2, cand.frequency),
                 rescueCount: cand.rescueCount,
-                source: .historyMined
+                source: .historyMined,
+                deferSave: true
             ) {
                 added += 1
             }
         }
+        lexiconStore.save()
         pendingCandidates.removeAll()
         save()
         return added

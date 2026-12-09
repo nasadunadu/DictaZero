@@ -5,6 +5,7 @@ import AppKit
 
 private final class PetMinimalPreviewNSView: NSView {
     let physics = CatPhysics()
+    var coat: CatCoatTheme = .orangeWhite
     private var timer: Timer?
     private var lastTick: CFTimeInterval = CACurrentMediaTime()
 
@@ -63,7 +64,13 @@ private final class PetMinimalPreviewNSView: NSView {
         ctx.saveGState()
         ctx.translateBy(x: ox, y: oy)
         ctx.scaleBy(x: scale, y: scale)
-        CatRenderer.draw(in: ctx, physics: physics, showPermissionPill: false, isPreview: true)
+        CatRenderer.draw(
+            in: ctx,
+            physics: physics,
+            showPermissionPill: false,
+            isPreview: true,
+            customSkinOverride: SkinSpec.builtIn(coat)
+        )
         ctx.restoreGState()
     }
 }
@@ -72,10 +79,13 @@ private struct PetMinimalPreviewStage: NSViewRepresentable {
     let coat: CatCoatTheme
 
     func makeNSView(context: Context) -> PetMinimalPreviewNSView {
-        PetMinimalPreviewNSView(frame: .zero)
+        let view = PetMinimalPreviewNSView(frame: .zero)
+        view.coat = coat
+        return view
     }
 
     func updateNSView(_ nsView: PetMinimalPreviewNSView, context: Context) {
+        nsView.coat = coat
         nsView.needsDisplay = true
     }
 }

@@ -116,4 +116,31 @@ struct AuditP0RegressionTests {
         #expect(!L10n.t("engines.vip.cardTitle").contains("DictaZero"))
         #expect(!L10n.t("menubar.openMainWindow").contains("DictaZero"))
     }
+
+    @Test("PolishEngine circuit breaker requires 2 consecutive failures and resets on success")
+    func polishEngineCircuitBreakerRequiresTwoFailures() {
+        let engine = PolishEngine()
+        #expect(engine.isCloudRelayTemporarilyDegraded == false)
+        // Single transient blip must NOT trip the circuit breaker
+        engine.markCloudRelayDegraded(seconds: 180)
+        #expect(engine.isCloudRelayTemporarilyDegraded == false)
+        // Second consecutive failure opens the short-lived circuit
+        engine.markCloudRelayDegraded(seconds: 180)
+        #expect(engine.isCloudRelayTemporarilyDegraded == true)
+        // Recovery clears immediately
+        engine.recordCloudRelaySuccess()
+        #expect(engine.isCloudRelayTemporarilyDegraded == false)
+    }
+
+    @Test("AudioInputDeviceManager deallocates cleanly with synchronous CoreAudio listener cleanup")
+    @MainActor
+    func audioInputDeviceManagerDeallocatesCleanly() {
+        weak var weakMgr: AudioInputDeviceManager?
+        do {
+            let mgr = AudioInputDeviceManager()
+            weakMgr = mgr
+            #expect(weakMgr != nil)
+        }
+        #expect(weakMgr == nil)
+    }
 }

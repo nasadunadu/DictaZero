@@ -2,195 +2,45 @@ import Foundation
 import AppKit
 import AVFoundation
 
-// MARK: - Low-Latency Polyphonic Mechanical Switch, Mouse & Shift-Handover Audio Engine
+// MARK: - On-Demand Shift-Handover Audio Engine (Zero Idle AVAudioPlayers)
 
 final class PetAudioBank {
     static let shared = PetAudioBank()
 
-    private final class SamplePool {
-        private var players: [AVAudioPlayer] = []
-        private var cursor: Int = 0
-
-        init?(wavData: Data, poolSize: Int = 8) {
-            var built: [AVAudioPlayer] = []
-            built.reserveCapacity(poolSize)
-            for _ in 0..<poolSize {
-                if let p = try? AVAudioPlayer(data: wavData) {
-                    p.prepareToPlay()
-                    built.append(p)
-                }
-            }
-            guard !built.isEmpty else { return nil }
-            self.players = built
-        }
-
-        func play(volume: Float) {
-            guard !players.isEmpty, volume > 0.001 else { return }
-            let p = players[cursor % players.count]
-            cursor = (cursor + 1) % players.count
-            if p.isPlaying {
-                p.stop()
-            }
-            p.currentTime = 0
-            p.volume = min(1.0, max(0.0, volume))
-            p.play()
-        }
-
-        func stopAll() {
-            for p in players where p.isPlaying {
-                p.stop()
-                p.currentTime = 0
-            }
-        }
-    }
-
-    private static let bickerClipNames = [
-        "cat_bicker_01",
-        "cat_bicker_02",
-        "cat_bicker_03",
-        "cat_bicker_04"
-    ]
-
-    private var keyboardPools: [PetKeyboardTone: SamplePool] = [:]
-    private var mousePools: [PetMouseTone: SamplePool] = [:]
     private var duelLaoWuURL: URL?
-    private var bickerURLs: [URL] = []
-    private var bickerCursor: Int = 0
     private var duelPlayer: AVAudioPlayer?
     private(set) var lastOwnAudioDeadline: CFTimeInterval = 0
 
-    private init() {
-        reloadAssets()
-    }
+    private init() {}
 
     func reloadAssets() {
-        if keyboardPools.isEmpty {
-            if let url = Self.locateResource(name: "kb_mx_clear", ext: "wav"),
-               let data = try? Data(contentsOf: url),
-               let pool = SamplePool(wavData: data) {
-                keyboardPools[.mxClear] = pool
-            }
-            if let url = Self.locateResource(name: "kb_mx_blue", ext: "wav"),
-               let data = try? Data(contentsOf: url),
-               let pool = SamplePool(wavData: data) {
-                keyboardPools[.mxBlue] = pool
-            }
-        }
-        if mousePools.isEmpty {
-            if let url = Self.locateResource(name: "mouse_crisp", ext: "wav"),
-               let data = try? Data(contentsOf: url),
-               let pool = SamplePool(wavData: data) {
-                mousePools[.crisp] = pool
-            }
-            if let url = Self.locateResource(name: "mouse_g502", ext: "wav"),
-               let data = try? Data(contentsOf: url),
-               let pool = SamplePool(wavData: data) {
-                mousePools[.g502] = pool
-            }
-        }
         if duelLaoWuURL == nil {
             duelLaoWuURL = Self.locateResource(name: "clack_duel", ext: "m4a")
         }
-        if bickerURLs.isEmpty {
-            bickerURLs = Self.bickerClipNames.compactMap { Self.locateResource(name: $0, ext: "m4a") }
-        }
     }
 
-    /// Used by `PetCompanionController.pollMusicStateIfNeeded` so our own keyboard clicks or duel audio
-    /// never falsely trigger "sustained external music -> put on headphones".
     var isRecentlyPlayingOwnSound: Bool {
         CACurrentMediaTime() < lastOwnAudioDeadline
     }
 
-    var availableClipCount: Int {
+    var hasHandoverAudio: Bool {
         reloadAssets()
-        return (duelLaoWuURL != nil ? 1 : 0) + bickerURLs.count
+        return duelLaoWuURL != nil
     }
 
-    var hasAllSwitchSamples: Bool {
-        reloadAssets()
-        return keyboardPools[.mxClear] != nil
-            && keyboardPools[.mxBlue] != nil
-            && mousePools[.crisp] != nil
-            && mousePools[.g502] != nil
-            && duelLaoWuURL != nil
-    }
-
-    func playKeyboardClick(isVoice: Bool = false) {
-        let s = CatSettings.shared
-        guard s.keyboardSound, !s.pauseInputSync, !s.isEffectivePrivacyActive else { return }
-        if isVoice && !s.voiceTypingSound { return }
-        let vol = Float(s.keyboardVolume) / 100.0
-        guard vol > 0.005 else { return }
-        reloadAssets()
-        keyboardPools[s.keyboardTone]?.play(volume: vol)
-        lastOwnAudioDeadline = max(lastOwnAudioDeadline, CACurrentMediaTime() + 0.35)
-    }
-
-    func playMouseClick() {
-        let s = CatSettings.shared
-        guard s.mouseSound, !s.pauseInputSync, !s.isEffectivePrivacyActive else { return }
-        let vol = Float(s.mouseVolume) / 100.0
-        guard vol > 0.005 else { return }
-        reloadAssets()
-        mousePools[s.mouseTone]?.play(volume: vol)
-        lastOwnAudioDeadline = max(lastOwnAudioDeadline, CACurrentMediaTime() + 0.35)
-    }
+    func playKeyboardClick(isVoice: Bool = false) {}
+    func playMouseClick() {}
 
     func playHandoverDuelSound() {
         let s = CatSettings.shared
         guard s.enableHandoverSound else { return }
         let vol = Float(s.duelVolume) / 100.0
         guard vol > 0.005 else { return }
-        playDuelClip(style: s.duelVoiceStyle, volume: vol)
-    }
-
-    func previewKeyboardTone(_ tone: PetKeyboardTone, volume: Int) {
         reloadAssets()
-        let vol = max(0.08, Float(volume) / 100.0)
-        keyboardPools[tone]?.play(volume: vol)
-        lastOwnAudioDeadline = max(lastOwnAudioDeadline, CACurrentMediaTime() + 0.35)
-    }
-
-    func previewMouseTone(_ tone: PetMouseTone, volume: Int) {
-        reloadAssets()
-        let vol = max(0.08, Float(volume) / 100.0)
-        mousePools[tone]?.play(volume: vol)
-        lastOwnAudioDeadline = max(lastOwnAudioDeadline, CACurrentMediaTime() + 0.35)
-    }
-
-    func previewDuelVoice(_ style: PetDuelVoiceStyle, volume: Int) {
-        let vol = max(0.10, Float(volume) / 100.0)
-        playDuelClip(style: style, volume: vol)
-    }
-
-    func stopAll() {
-        for pool in keyboardPools.values { pool.stopAll() }
-        for pool in mousePools.values { pool.stopAll() }
-        if duelPlayer?.isPlaying == true {
-            duelPlayer?.stop()
-        }
-        duelPlayer = nil
-    }
-
-    private func playDuelClip(style: PetDuelVoiceStyle, volume: Float) {
-        reloadAssets()
-        let chosenURL: URL?
-        switch style {
-        case .clackLaoWu:
-            chosenURL = duelLaoWuURL ?? bickerURLs.first
-        case .douyinBicker:
-            if !bickerURLs.isEmpty {
-                chosenURL = bickerURLs[bickerCursor % bickerURLs.count]
-                bickerCursor += 1
-            } else {
-                chosenURL = duelLaoWuURL
-            }
-        }
-        guard let url = chosenURL else { return }
+        guard let url = duelLaoWuURL else { return }
         do {
             let p = try AVAudioPlayer(contentsOf: url)
-            p.volume = min(1.0, max(0.0, volume))
+            p.volume = min(1.0, max(0.0, vol))
             p.prepareToPlay()
             p.play()
             duelPlayer = p
@@ -198,6 +48,13 @@ final class PetAudioBank {
         } catch {
             // Non-fatal if output audio device is unavailable
         }
+    }
+
+    func stopAll() {
+        if duelPlayer?.isPlaying == true {
+            duelPlayer?.stop()
+        }
+        duelPlayer = nil
     }
 
     private static func locateResource(name: String, ext: String) -> URL? {

@@ -1237,7 +1237,8 @@ final class CatPhysics {
         let curLastMouseClick = paused ? 0 : (scripted?.lastMouseClickTime ?? engine.lastMouseClickTime)
         let curLastKeyTime = paused ? 0 : (scripted?.lastKeyActivityTime ?? max(engine.lastKeyActivityTime, lastVirtualKeyTime))
 
-        if scripted == nil {
+        // Only step duplicate ClackSimulation during active 10.58s shift handover (0 CPU overhead during normal typing).
+        if scripted == nil && (clackSim.handover.isPlaying || clackSim.currentHandoverFrame != nil) {
             clackSim.step(
                 dt: dt,
                 cursorStagePt: clackHoverStagePoint,

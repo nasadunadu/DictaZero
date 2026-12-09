@@ -540,11 +540,11 @@ function buildFeishuCardObject({ title, template = "orange", markdown }) {
 }
 
 async function postFeishuAppBotCard({ appId, appSecret, receiveId, title, template = "orange", markdown }) {
-  const tokResp = await fetch(`${FEISHU_API_BASE}/open-apis/auth/v3/tenant_access_token/internal`, {
+  const tokResp = await fetchWithTimeout(`${FEISHU_API_BASE}/open-apis/auth/v3/tenant_access_token/internal`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ app_id: appId, app_secret: appSecret }),
-  });
+  }, 10_000);
   const tokJson = await tokResp.json();
   if (!tokResp.ok || Number(tokJson.code) !== 0 || !tokJson.tenant_access_token) {
     throw new Error(`Feishu auth failed: ${tokJson.msg || tokResp.status}`);
@@ -552,7 +552,7 @@ async function postFeishuAppBotCard({ appId, appSecret, receiveId, title, templa
 
   const receiveIdType = feishuReceiveIdType(receiveId);
   const card = buildFeishuCardObject({ title, template, markdown });
-  const msgResp = await fetch(
+  const msgResp = await fetchWithTimeout(
     `${FEISHU_API_BASE}/open-apis/im/v1/messages?receive_id_type=${encodeURIComponent(receiveIdType)}`,
     {
       method: "POST",
@@ -566,6 +566,7 @@ async function postFeishuAppBotCard({ appId, appSecret, receiveId, title, templa
         content: JSON.stringify(card),
       }),
     },
+    10_000,
   );
   const msgJson = await msgResp.json();
   if (!msgResp.ok || Number(msgJson.code) !== 0) {
@@ -593,11 +594,11 @@ async function postFeishuCard({ webhookUrl, secret = "", title, template = "oran
     payload.timestamp = timestamp;
     payload.sign = sign;
   }
-  const resp = await fetch(url, {
+  const resp = await fetchWithTimeout(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
-  });
+  }, 10_000);
   const text = await resp.text();
   if (!resp.ok) {
     throw new Error(`Feishu HTTP ${resp.status}: ${text.slice(0, 160)}`);
@@ -797,7 +798,6 @@ async function createApp(customDbPath, options = {}) {
   const effectiveUpstreamAsrWsUrl = String(options.upstreamAsrWsUrl || "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async");
   const app = express();
   app.set("trust proxy", 1);
-  app.use("/api/pet/analyze-photo", express.json({ limit: "1536kb" }));
   app.use(express.json({ limit: "256kb" }));
 
   function resolveFeishuConfig() {
@@ -1116,7 +1116,7 @@ async function createApp(customDbPath, options = {}) {
 
     try {
       const redirectUri = `${PUBLIC_BASE_URL}/api/auth/google/callback`;
-      const tokenResp = await fetch("https://oauth2.googleapis.com/token", {
+      const tokenResp = await fetchWithTimeout("https://oauth2.googleapis.com/token", {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
@@ -1126,15 +1126,15 @@ async function createApp(customDbPath, options = {}) {
           redirect_uri: redirectUri,
           grant_type: "authorization_code",
         }),
-      });
+      }, 10_000);
       const tokenJson = await tokenResp.json();
       if (!tokenResp.ok || !tokenJson.access_token) {
         throw new Error(tokenJson.error_description || "Google 令牌交换失败");
       }
 
-      const infoResp = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+      const infoResp = await fetchWithTimeout("https://openidconnect.googleapis.com/v1/userinfo", {
         headers: { Authorization: `Bearer ${tokenJson.access_token}` },
-      });
+      }, 10_000);
       const info = await infoResp.json();
       if (!info.email || !info.email_verified) {
         throw new Error("未获取到已验证的 Google 邮箱");
@@ -1551,16 +1551,22 @@ async function createApp(customDbPath, options = {}) {
       }
 
       const upstreamAbort = new AbortController();
-      const upstreamResp = await fetch(`${effectiveDeepseekBaseUrl}/chat/completions`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${effectiveDeepseekKey}`,
-          ...(wantStream ? { Accept: "text/event-stream" } : {}),
-        },
-        body: JSON.stringify(upstreamPayload),
-        signal: upstreamAbort.signal,
-      });
+      const upstreamTimeout = setTimeout(() => upstreamAbort.abort(), 45_000);
+      let upstreamResp;
+      try {
+        upstreamResp = await fetch(`${effectiveDeepseekBaseUrl}/chat/completions`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${effectiveDeepseekKey}`,
+            ...(wantStream ? { Accept: "text/event-stream" } : {}),
+          },
+          body: JSON.stringify(upstreamPayload),
+          signal: upstreamAbort.signal,
+        });
+      } finally {
+        clearTimeout(upstreamTimeout);
+      }
 
       if (!upstreamResp.ok) {
         return res.status(502).json({
@@ -1649,133 +1655,6 @@ async function createApp(customDbPath, options = {}) {
       const cur = activeLlmConcurrency.get(req.user.id) || 1;
       if (cur <= 1) activeLlmConcurrency.delete(req.user.id);
       else activeLlmConcurrency.set(req.user.id, cur - 1);
-    }
-  });
-
-  // ---------- 5b. Custom Pet Photo Vision DNA Extraction (`/api/pet/analyze-photo`) ----------
-  const PET_PHOTO_SYSTEM_PROMPT = [
-    "你是顶级猫咪品种、毛色遗传学与写实插画美术总监。请极其仔细地观察照片里猫咪的真实细节，仅输出一个纯 JSON 对象：",
-    '{"breedBadge":"如 黑狸花白领巾/海双布偶/三花小猫/奶牛警长/金渐层英短","patternFamily":"solid|tuxedo_bicolor|tabby|tabby_bicolor|calico|tortoiseshell|colorpoint|ragdoll_bicolor|shaded|van","faceBlaze":"none|nose_bridge_blaze|inverted_v|skew_left|skew_right|helmet_cap|split_half|eye_patch_left|eye_patch_right|white_muzzle|seal_mask","blazeWidth":0.45,"foreheadM":false,"cheekStripes":false,"chinSpot":false,"chestBib":"none|locket|triangle_collar|full_bib","frontLeftSock":"none|mitten|high_sock","frontRightSock":"none|mitten|high_sock","hindSocks":false,"tailRings":false,"tailTipDip":false,"heterochromia":false,"primaryFurHex":"#RRGGBB","secondaryFurHex":"#RRGGBB","tertiaryFurHex":"#RRGGBB","irisLeftHex":"#RRGGBB","irisRightHex":"#RRGGBB","noseHex":"#RRGGBB","earInnerHex":"#RRGGBB","isSleekBuild":false,"cheekFullness":1.06,"earSize":1.0}',
-    "关键铁律：1.只要额头有M纹或身上/腿上有条纹，哪怕带白胸也必须选 tabby 或 tabby_bicolor(foreheadM=true,cheekStripes=true,tailRings=true,tailTipDip=false)，严禁选成无条纹的 tuxedo_bicolor；2.偏黑的深色狸花猫 primaryFurHex 必须填深炭黑褐色(#38312B~#443B33)，tertiaryFurHex 填纯墨黑(#141314)，绝不能填成浅灰；3.两眼四周都是深色虎斑、白色仅顺鼻梁中间窄窄向下包住嘴套时必须选 nose_bridge_blaze；4.白毛只到脖子下方倒三角白领巾、往下胸膛仍是虎斑横纹时必须选 triangle_collar；5.前腿虎斑纹一直延伸到深色脚掌无白袜时 frontLeftSock/frontRightSock 必须填 none。"
-  ].join("\n");
-
-  const FISH_PHOTO_SYSTEM_PROMPT = [
-    "你是顶级观赏鱼分类学家、水族摄影白平衡专家与 2D 矢量角色美术总监。请自动剥离紫粉/蓝水族灯色偏并忽略缸底配鱼，只提取画面主角鱼的真实特征，仅输出一个纯 JSON 对象：",
-    '{"species":"fish","breedBadge":"如 红斑狗头河豚/泰狮金鱼/半月斗鱼/红白锦鲤/小丑鱼","bodyProfile":"puffer_torpedo|goldfish_round|betta_flow|koi_stream|angelfish_disc|clownfish_oval","spotPattern":"ringed_ocelli|spotted|striped_vertical|calico_blotch|solid_gradient|saddle_back","primaryBodyHex":"#EFE4C4","bellyHex":"#F7F3E7","dorsalHex":"#A86C52","spotOuterHex":"#4A2A24","spotInnerHex":"#DF3B36","finHex":"#C5B268","irisHex":"#E24E24","hasBuckTeeth":true,"canPuffUp":true,"finLength":1.0,"plumpness":1.12}',
-    "关键铁律：1.河豚/狗头必须填 puffer_torpedo、hasBuckTeeth=true、canPuffUp=true；2.体侧深褐黑环+鲜红芯圆斑填 ringed_ocelli；3.剥离紫粉/蓝鱼缸灯色偏，还原真实奶油香槟底色与白肚皮；4.忽略缸底异形鱼等配鱼。"
-  ].join("\n");
-
-  app.post("/api/pet/analyze-photo", requireUser, async (req, res) => {
-    const budget = db.getBudgetSnapshot();
-    if (!budget.withinBudget) {
-      return res.status(503).json({ error: { code: "GLOBAL_BUDGET_CAP", message: "云端配额已满，客户端将自动使用本机 Vision 提取" } });
-    }
-    const trial = evaluateUserTrial(req.user);
-    if (!trial.canUseLlm) {
-      return res.status(402).json({ error: { code: "TRIAL_ENDED", message: "云端体验已结束，客户端将自动使用本机 Vision 提取" } });
-    }
-    if (!checkRateLimit(`pet_photo:${req.user.id}`, 6, 60_000)) {
-      return res.status(429).json({ error: { code: "RATE_LIMITED", message: "猫咪照片分析过于频繁，请稍候再试" } });
-    }
-
-    const rawList = Array.isArray(req.body?.imageDataUrls) && req.body.imageDataUrls.length > 0
-      ? req.body.imageDataUrls.slice(0, 4)
-      : [req.body?.imageDataUrl];
-    const imageDataUrls = rawList
-      .map((item) => String(item || "").trim())
-      .filter((u) => u.startsWith("data:image/") && u.includes(";base64,") && u.length >= 64 && u.length <= 1_400_000);
-    if (imageDataUrls.length === 0) {
-      return res.status(400).json({ error: { code: "INVALID_IMAGE", message: "请上传有效的 base64 压缩猫咪图片" } });
-    }
-
-    if (typeof options.mockPetVisionHandler === "function") {
-      const mockDna = await options.mockPetVisionHandler(imageDataUrls[0], req.user, imageDataUrls);
-      db.deductUsage({
-        userId: req.user.id,
-        email: req.user.email,
-        service: "llm",
-        model: "deepseek-flash",
-        units: 550 + imageDataUrls.length * 150,
-        costMicroCny: 60,
-      });
-      return res.json({ ok: true, dna: mockDna, photoCount: imageDataUrls.length });
-    }
-
-    if (!effectiveDeepseekKey) {
-      return res.status(503).json({ error: { code: "ENGINE_UNAVAILABLE", message: "云端视觉模型未就绪" } });
-    }
-
-    const rawSpeciesMode = String(req.body?.species || "cat").trim().toLowerCase();
-    const speciesMode = (rawSpeciesMode === "fish" || rawSpeciesMode === "auto") ? rawSpeciesMode : "cat";
-    const AUTO_PET_PHOTO_SYSTEM_PROMPT = [
-      "请先判断图片主体宠物是猫(cat)还是观赏鱼(fish)，严禁混淆！仅输出一个纯 JSON 对象：",
-      '- 如果是观赏鱼，输出 {"species":"fish","breedBadge":"...","bodyProfile":"puffer_torpedo|goldfish_round|betta_flow|koi_stream|angelfish_disc|clownfish_oval","spotPattern":"ringed_ocelli|spotted|striped_vertical|calico_blotch|solid_gradient|saddle_back","primaryBodyHex":"#EFE4C4","bellyHex":"#F7F3E7","dorsalHex":"#A86C52","spotOuterHex":"#4A2A24","spotInnerHex":"#DF3B36","finHex":"#C5B268","irisHex":"#E24E24","hasBuckTeeth":true,"canPuffUp":true,"finLength":1.0,"plumpness":1.12}',
-      '- 如果是猫咪，输出 {"species":"cat","breedBadge":"...","patternFamily":"solid|tuxedo_bicolor|tabby|tabby_bicolor|calico|tortoiseshell|colorpoint|ragdoll_bicolor|shaded|van","faceBlaze":"none|nose_bridge_blaze|inverted_v|skew_left|skew_right|helmet_cap|split_half|eye_patch_left|eye_patch_right|white_muzzle|seal_mask","blazeWidth":0.45,"foreheadM":false,"cheekStripes":false,"chinSpot":false,"chestBib":"none|locket|triangle_collar|full_bib","frontLeftSock":"none|mitten|high_sock","frontRightSock":"none|mitten|high_sock","hindSocks":false,"tailRings":false,"tailTipDip":false,"heterochromia":false,"primaryFurHex":"#RRGGBB","secondaryFurHex":"#RRGGBB","tertiaryFurHex":"#RRGGBB","irisLeftHex":"#RRGGBB","irisRightHex":"#RRGGBB","noseHex":"#RRGGBB","earInnerHex":"#RRGGBB","isSleekBuild":false,"cheekFullness":1.06,"earSize":1.0}'
-    ].join("\n");
-
-    const activeSystemPrompt = speciesMode === "fish"
-      ? FISH_PHOTO_SYSTEM_PROMPT
-      : (speciesMode === "auto" ? AUTO_PET_PHOTO_SYSTEM_PROMPT : PET_PHOTO_SYSTEM_PROMPT);
-    const userBlocks = [
-      {
-        type: "text",
-        text: speciesMode === "fish"
-          ? (imageDataUrls.length > 1
-            ? `以上 ${imageDataUrls.length} 张照片是同一条观赏鱼的不同角度或不同灯光，请剥离紫粉/蓝水族灯色偏并忽略配鱼，综合还原唯一鱼类特征 JSON。`
-            : "请剥离鱼缸灯光色偏并忽略配鱼，分析画面主角鱼的品种、体色、斑纹与五官 JSON。")
-          : (speciesMode === "auto"
-            ? "请先识别照片主体是猫咪(cat)还是观赏鱼(fish)，再输出对应物种的精准特征 JSON。"
-            : (imageDataUrls.length > 1
-              ? `以上 ${imageDataUrls.length} 张照片是同一只猫咪的不同角度，请综合所有照片互补观察，输出最完整准确的唯一 JSON。`
-              : "请分析这张猫咪照片的花色、开脸、五官与毛色 JSON。")),
-      },
-      ...imageDataUrls.map((url) => ({ type: "image_url", image_url: { url } })),
-    ];
-
-    try {
-      const upstreamResp = await fetch(`${effectiveDeepseekBaseUrl}/chat/completions`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${effectiveDeepseekKey}`,
-        },
-        body: JSON.stringify({
-          model: "deepseek-flash",
-          stream: false,
-          max_tokens: 520,
-          thinking: { type: "disabled" },
-          messages: [
-            { role: "system", content: activeSystemPrompt },
-            { role: "user", content: userBlocks },
-          ],
-        }),
-      });
-      if (!upstreamResp.ok) {
-        return res.status(502).json({ error: { code: "UPSTREAM_ERROR", message: "云端视觉识别响应异常" } });
-      }
-      const json = await upstreamResp.json();
-      const content = String(json?.choices?.[0]?.message?.content || "").trim();
-      const firstBrace = content.indexOf("{");
-      const lastBrace = content.lastIndexOf("}");
-      if (firstBrace < 0 || lastBrace <= firstBrace) {
-        return res.status(502).json({ error: { code: "PARSE_ERROR", message: "视觉特征解析失败" } });
-      }
-      const dna = JSON.parse(content.slice(firstBrace, lastBrace + 1));
-      const detectedSpecies = String(dna?.species || (speciesMode === "fish" ? "fish" : "cat")).toLowerCase() === "fish" ? "fish" : "cat";
-      const totalToks = Number(json?.usage?.total_tokens || 850);
-      const costMicro = Math.max(LLM_MIN_MICRO_CNY_PER_REQ, Math.round(totalToks * 0.06));
-      db.deductUsage({
-        userId: req.user.id,
-        email: req.user.email,
-        service: "llm",
-        model: "deepseek-flash",
-        units: totalToks,
-        costMicroCny: costMicro,
-      });
-      checkAndDispatchBudgetAlerts();
-      return res.json({ ok: true, species: detectedSpecies, dna });
-    } catch (_err) {
-      return res.status(502).json({ error: { code: "RELAY_ERROR", message: "云端视觉连接异常" } });
     }
   });
 
@@ -2061,7 +1940,7 @@ async function createApp(customDbPath, options = {}) {
 
   // ---------- 7. Volcengine Seed-ASR 2.0 Binary WebSocket Relay ----------
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
 
   function rejectWsUpgrade(socket, code, reason) {
     socket.end(`HTTP/1.1 ${code} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
@@ -2130,6 +2009,12 @@ async function createApp(customDbPath, options = {}) {
         rejectWsUpgrade(socket, 429, "Too Many Requests");
         return;
       }
+      const balRemSec = Math.ceil(Math.max(0, Number(user.balance_micro_cny || 0)) / Math.max(1, ASR_MICRO_CNY_PER_SEC));
+      const quotaSecLimit = Number(user.trial_asr_quota_sec || 0) > 0
+        ? Math.max(0, Number(user.trial_asr_quota_sec) - Number(user.asr_seconds_used || 0))
+        : Infinity;
+      const effectiveRemSec = Math.min(balRemSec, quotaSecLimit);
+      maxSessionMs = Math.min(180_000, Math.max(5_000, Math.ceil(effectiveRemSec * 1000) + 3_000));
       sessionPrincipal = { kind: "user", user };
     }
 
@@ -2139,7 +2024,22 @@ async function createApp(customDbPath, options = {}) {
       const startedAt = Date.now();
       let billed = false;
       let clientFrameCount = 0;
+      let clientAlive = true;
+      let pendingBytes = 0;
       const pendingFrames = [];
+
+      clientWs.on("pong", () => { clientAlive = true; });
+      const heartbeatTimer = setInterval(() => {
+        if (!clientAlive) {
+          clientWs.terminate();
+          return;
+        }
+        clientAlive = false;
+        try {
+          if (clientWs.readyState === WebSocket.OPEN) clientWs.ping();
+        } catch {}
+      }, 25_000);
+      if (typeof heartbeatTimer.unref === "function") heartbeatTimer.unref();
 
       const upstreamWs = new WebSocket(effectiveUpstreamAsrWsUrl, {
         headers: {
@@ -2150,7 +2050,7 @@ async function createApp(customDbPath, options = {}) {
         },
       });
 
-      // Hard max session duration (180s or remaining voucher duration)
+      // Hard max session duration (180s or remaining balance/voucher duration)
       const maxTimer = setTimeout(() => {
         try {
           clientWs.close(1000, "Max session duration reached");
@@ -2162,6 +2062,7 @@ async function createApp(customDbPath, options = {}) {
         if (billed) return;
         billed = true;
         clearTimeout(maxTimer);
+        clearInterval(heartbeatTimer);
         const cur = activeAsrConcurrency.get(concurrencyKey) || 1;
         if (cur <= 1) activeAsrConcurrency.delete(concurrencyKey);
         else activeAsrConcurrency.set(concurrencyKey, cur - 1);
@@ -2226,11 +2127,16 @@ async function createApp(customDbPath, options = {}) {
       });
 
       clientWs.on("message", (data) => {
+        clientAlive = true;
         clientFrameCount += 1;
         if (upstreamWs.readyState === WebSocket.OPEN) {
           upstreamWs.send(data, { binary: true });
         } else if (upstreamWs.readyState === WebSocket.CONNECTING && pendingFrames.length < 100) {
-          pendingFrames.push(data);
+          const byteLen = Buffer.isBuffer(data) ? data.length : Buffer.byteLength(String(data));
+          if (pendingBytes + byteLen <= 512 * 1024) {
+            pendingBytes += byteLen;
+            pendingFrames.push(data);
+          }
         }
       });
 
@@ -2261,6 +2167,10 @@ if (require.main === module) {
         setInterval(() => {
           refreshReleaseManifestFromGitHub(db).catch(() => {});
         }, 10 * 60 * 1000).unref();
+        setInterval(() => {
+          db.pruneExpiredRecords();
+          db.scheduleSave();
+        }, 6 * 3600 * 1000).unref();
       });
       const shutdown = () => {
         db.flushSync();

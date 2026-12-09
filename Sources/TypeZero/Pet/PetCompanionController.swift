@@ -828,66 +828,6 @@ public final class PetCompanionController: ObservableObject {
         CatSettings.shared.duelVoiceStyle = style
     }
 
-    public func setDuelVolume(_ volume: Int) {
-        let clamped = max(0, min(100, volume))
-        duelVolume = clamped
-        CatSettings.shared.duelVolume = clamped
-    }
-
-    public func previewDuelVoice() {
-        PetAudioBank.shared.previewDuelVoice(duelVoiceStyle, volume: duelVolume)
-    }
-
-    public func setKeyboardSound(_ value: Bool) {
-        keyboardSound = value
-        CatSettings.shared.keyboardSound = value
-        if !value {
-            PetAudioBank.shared.stopAll()
-        }
-    }
-
-    public func setVoiceTypingSound(_ value: Bool) {
-        voiceTypingSound = value
-        CatSettings.shared.voiceTypingSound = value
-    }
-
-    public func setKeyboardTone(_ tone: PetKeyboardTone) {
-        keyboardTone = tone
-        CatSettings.shared.keyboardTone = tone
-        PetAudioBank.shared.previewKeyboardTone(tone, volume: keyboardVolume)
-    }
-
-    public func setKeyboardVolume(_ volume: Int) {
-        let clamped = max(0, min(100, volume))
-        keyboardVolume = clamped
-        CatSettings.shared.keyboardVolume = clamped
-    }
-
-    public func previewKeyboardTone() {
-        PetAudioBank.shared.previewKeyboardTone(keyboardTone, volume: keyboardVolume)
-    }
-
-    public func setMouseSound(_ value: Bool) {
-        mouseSound = value
-        CatSettings.shared.mouseSound = value
-    }
-
-    public func setMouseTone(_ tone: PetMouseTone) {
-        mouseTone = tone
-        CatSettings.shared.mouseTone = tone
-        PetAudioBank.shared.previewMouseTone(tone, volume: mouseVolume)
-    }
-
-    public func setMouseVolume(_ volume: Int) {
-        let clamped = max(0, min(100, volume))
-        mouseVolume = clamped
-        CatSettings.shared.mouseVolume = clamped
-    }
-
-    public func previewMouseTone() {
-        PetAudioBank.shared.previewMouseTone(mouseTone, volume: mouseVolume)
-    }
-
     public func openInputMonitoringSettings() {
         InputEngine.shared.requestPermissionsAndOpenSettings()
     }
@@ -1169,8 +1109,20 @@ public final class PetCompanionController: ObservableObject {
         }
         lastFullscreenCheckTime = now
         fullscreenCheckInFlight = true
+        // Snapshot AppKit state strictly on @MainActor before dispatching thread-safe CGWindowList query off-main.
+        let frontApp = NSWorkspace.shared.frontmostApplication
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let candidatePID: pid_t? = {
+            guard let front = frontApp,
+                  front.processIdentifier != ownPID,
+                  front.bundleIdentifier != "com.apple.finder" else {
+                return nil
+            }
+            return front.processIdentifier
+        }()
+        let screenSizes: [CGSize] = NSScreen.screens.map { $0.frame.size }
         fullscreenCheckQueue.async { [weak self] in
-            let fs = Self.isOtherAppFullscreen()
+            let fs = Self.isAppFullscreenOnScreens(pid: candidatePID, screenSizes: screenSizes)
             Task { @MainActor in
                 guard let self else { return }
                 self.fullscreenCheckInFlight = false
@@ -1193,23 +1145,18 @@ public final class PetCompanionController: ObservableObject {
         return hiddenByFullscreen
     }
 
-    nonisolated private static func isOtherAppFullscreen() -> Bool {
-        guard let front = NSWorkspace.shared.frontmostApplication,
-              front.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-              front.bundleIdentifier != "com.apple.finder" else {
-            return false
-        }
+    nonisolated private static func isAppFullscreenOnScreens(pid: pid_t?, screenSizes: [CGSize]) -> Bool {
+        guard let pid, !screenSizes.isEmpty else { return false }
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return false
         }
-        let pid = front.processIdentifier
         for w in list {
             guard let ownerPID = w[kCGWindowOwnerPID as String] as? pid_t, ownerPID == pid,
                   let layer = w[kCGWindowLayer as String] as? Int, layer == 0,
                   let boundsDict = w[kCGWindowBounds as String] as? [String: Any],
                   let rect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary) else { continue }
-            for screen in NSScreen.screens {
-                if rect.width >= screen.frame.width - 2 && rect.height >= screen.frame.height - 2 {
+            for size in screenSizes {
+                if rect.width >= size.width - 2 && rect.height >= size.height - 2 {
                     return true
                 }
             }

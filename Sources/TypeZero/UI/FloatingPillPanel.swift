@@ -101,6 +101,7 @@ public final class FloatingPillController: @unchecked Sendable {
     private var isRequestedVisible: Bool = false
     private var allowMouseEvents: Bool = false
     private var shouldTrackCaretLive: Bool = false
+    private var presentationGeneration: UInt64 = 0
     private let compactPillSize = CGSize(width: 240, height: 64)
     private let widePillSize = CGSize(width: 340, height: 64)
     private let translatePillSize = CGSize(width: 452, height: 112)
@@ -204,6 +205,8 @@ public final class FloatingPillController: @unchecked Sendable {
     @MainActor
     public func setVisible(_ visible: Bool) {
         isRequestedVisible = visible
+        presentationGeneration &+= 1
+        let gen = presentationGeneration
         if visible {
             ensurePanelCreated()
             guard let panel else { return }
@@ -212,13 +215,14 @@ public final class FloatingPillController: @unchecked Sendable {
                 let sizeSnapshot = activePillSize
                 var hasShown = false
                 let presentAt: @MainActor (CGPoint) -> Void = { [weak self] pos in
-                    guard let self, self.isRequestedVisible, !hasShown, let panel = self.panel else { return }
+                    guard let self, self.isRequestedVisible, self.presentationGeneration == gen, !hasShown, let panel = self.panel else { return }
                     hasShown = true
-                    let safePos = self.clampedOrigin(pos, for: sizeSnapshot)
+                    let activeSize = self.activePillSize
+                    let safePos = self.clampedOrigin(pos, for: activeSize)
                     self.currentOrigin = safePos
                     panel.ignoresMouseEvents = !self.allowMouseEvents
                     panel.alphaValue = 0.0
-                    panel.setFrame(NSRect(origin: safePos, size: sizeSnapshot), display: true)
+                    panel.setFrame(NSRect(origin: safePos, size: activeSize), display: true)
                     panel.orderFrontRegardless()
                     NSAnimationContext.runAnimationGroup { ctx in
                         ctx.duration = 0.10
