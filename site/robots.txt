@@ -1,4 +1,4 @@
-# TypeZero (言法) — Robots & AI Search Crawler Policy
+# DictaZero (言说输入法) — Robots & AI Search Crawler Policy
 User-agent: *
 Allow: /
 Disallow: /downloads/*.sha256

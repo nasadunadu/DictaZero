@@ -52,4 +52,4 @@ deploy-site dmg="":
 
 # Push main/tag, upload GitHub Release & ECS DMG concurrently, restart cloud cache, and probe HTTP 200
 publish notes="":
-    if [ -n "{{notes}}" ]; then ./scripts/publish-release.sh --notes "{{notes}}"; else ./scripts/publish-release.sh; fi
+    ./scripts/publish-release.sh {{ if notes != "" { "--notes " + quote(notes) } else { "" } }}

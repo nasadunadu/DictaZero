@@ -33,14 +33,15 @@ m_up = re.search(r'compiledVersion\s*=\s*"([^"]+)"', updater)
 if not m_up or m_up.group(1) != ver:
     errors.append(f"AppUpdater.swift compiledVersion={m_up.group(1) if m_up else 'missing'} != VERSION ({ver})")
 
-cask_path = root / "Casks/typezero.rb"
-if cask_path.exists():
-    cask = cask_path.read_text(encoding="utf-8")
-    m_cask = re.search(r'version\s+"([^"]+)"', cask)
-    if not m_cask or m_cask.group(1) != ver:
-        errors.append(f"Casks/typezero.rb version={m_cask.group(1) if m_cask else 'missing'} != VERSION ({ver})")
-    if not re.search(r'sha256\s+"([a-f0-9]{64})"', cask):
-        errors.append("Casks/typezero.rb missing valid 64-hex sha256")
+for cask_name in ("dictazero.rb", "typezero.rb"):
+    cask_path = root / "Casks" / cask_name
+    if cask_path.exists():
+        cask = cask_path.read_text(encoding="utf-8")
+        m_cask = re.search(r'version\s+"([^"]+)"', cask)
+        if not m_cask or m_cask.group(1) != ver:
+            errors.append(f"Casks/{cask_name} version={m_cask.group(1) if m_cask else 'missing'} != VERSION ({ver})")
+        if not re.search(r'sha256\s+"([a-f0-9]{64})"', cask):
+            errors.append(f"Casks/{cask_name} missing valid 64-hex sha256")
 
 site_pages = [
     ("site/index.html", True),
@@ -49,9 +50,9 @@ site_pages = [
     ("site/vs-typeless/index.html", False),
     ("site/vs-shandianshuo/index.html", False),
 ]
-dmg_re = re.compile(r"TypeZero-v([0-9]+\.[0-9]+\.[0-9]+)-macOS-arm64\.dmg")
+dmg_re = re.compile(r"(?:DictaZero|TypeZero)-v([0-9]+\.[0-9]+\.[0-9]+)-macOS-arm64\.dmg")
 jsonld_re = re.compile(r'"softwareVersion"\s*:\s*"([^"]+)"')
-reltag_re = re.compile(r"github\.com/nasadunadu/TypeZero/releases/tag/v([0-9]+\.[0-9]+\.[0-9]+)")
+reltag_re = re.compile(r"github\.com/nasadunadu/DictaZero/releases/tag/v([0-9]+\.[0-9]+\.[0-9]+)")
 
 for rel, check_schema in site_pages:
     p = root / rel

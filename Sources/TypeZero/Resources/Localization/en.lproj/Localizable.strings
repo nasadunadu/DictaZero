@@ -43,9 +43,9 @@
 "sidebar.vip.daysLeft" = "%d days left";
 "sidebar.vip.active" = "Active";
 "sidebar.vip.tooltip" = "Super VIP (Managed Cloud) · %@";
-"brand.name" = "TypeZero";
-"brand.shortName" = "TypeZero";
-"sidebar.badge.superVIP" = "TypeZero AI";
+"brand.name" = "DictaZero";
+"brand.shortName" = "DictaZero";
+"sidebar.badge.superVIP" = "DictaZero AI";
 "sidebar.badge.offline" = "Local";
 "sidebar.badge.offline.tooltip" = "100% on-device offline engine active (Free forever)";
 "sidebar.badge.byok" = "BYOK";
@@ -63,8 +63,8 @@
 "update.checking" = "Checking…";
 "update.check" = "Check Updates";
 "update.tooltip.install" = "Download and install the latest version";
-"update.tooltip.check" = "Check for a newer TypeZero release";
-"update.banner.title" = "TypeZero %@ is available";
+"update.tooltip.check" = "Check for a newer DictaZero release";
+"update.banner.title" = "DictaZero %@ is available";
 "update.banner.subtitle" = "In-app SHA-256 verified update — preserves all settings and dictionary entries";
 "update.banner.action" = "Update Now";
 
@@ -231,7 +231,7 @@
 "engines.vip.signedInManage" = "Signed in · Manage";
 "engines.vip.quotaEnded" = "Trial ended";
 "engines.vip.signInFree" = "Sign in for 1-month free";
-"engines.vip.cardTitle" = "TypeZero Official AI";
+"engines.vip.cardTitle" = "DictaZero Official AI";
 "engines.section.asrProviders" = "Speech Recognition Providers";
 "engines.section.llmProviders" = "Text Refinement Providers";
 "engines.badge.official" = "Official";
@@ -257,7 +257,7 @@
 "menubar.stat.today" = "Today";
 "menubar.stat.total" = "All-Time";
 "menubar.updateAvailable" = "Update %@ available · Install";
-"menubar.openMainWindow" = "Open TypeZero";
+"menubar.openMainWindow" = "Open DictaZero";
 "menubar.quick.history" = "History";
 "menubar.quick.historyCount" = "%d items";
 "menubar.quick.dictionary" = "Dictionary";
@@ -317,7 +317,7 @@
 /* Lexicon Quick Fix */
 "lexicon.quickFix.title" = "Add Dictionary Correction";
 "lexicon.quickFix.termLabel" = "Correct Term";
-"lexicon.quickFix.termPlaceholder" = "e.g. TypeZero / Kubernetes / Anthropic";
+"lexicon.quickFix.termPlaceholder" = "e.g. DictaZero / Kubernetes / Anthropic";
 "lexicon.quickFix.aliasLabel" = "Misheard Variants (Optional)";
 "lexicon.quickFix.aliasPlaceholder" = "e.g. type zero, cooper netties";
 "lexicon.quickFix.save" = "Save Term";
@@ -377,7 +377,7 @@
 "dict.field.aliasesPlaceholder" = "variant 1, variant 2…";
 "dict.field.category" = "Category";
 "dict.add.termLabel" = "Standard Term (Name / Product / Jargon)";
-"dict.add.termPlaceholder" = "e.g. TypeZero / DeepSeek / Claude";
+"dict.add.termPlaceholder" = "e.g. DictaZero / DeepSeek / Claude";
 "dict.add.aliasLabel" = "Common Mishearings (Optional, comma-separated)";
 "dict.add.aliasPlaceholder" = "e.g. type zero, deep seek";
 "dict.add.pinCore" = "★ Pin Core";
@@ -468,11 +468,11 @@
 /* Trial Exhausted Sheet */
 "trial.ended.expiredTitle" = "Your 1-Month Free Cloud Trial Has Ended";
 "trial.ended.quotaTitle" = "Your Free Cloud Quota Is Exhausted";
-"trial.ended.subtitle" = "TypeZero itself is free forever — your dictionary and writing style remain 100% intact";
+"trial.ended.subtitle" = "DictaZero itself is free forever — your dictionary and writing style remain 100% intact";
 "trial.stat.chars" = "Chars Dictated";
 "trial.stat.timeSaved" = "Typing Saved";
 "trial.stat.sessions" = "Total Sessions";
-"trial.howToContinue.title" = "Continue Using TypeZero";
+"trial.howToContinue.title" = "Continue Using DictaZero";
 "trial.howToContinue.body" = "Your dictionary and style preferences are preserved. Request more official cloud quota, connect your own API key, or switch to free local offline speech.";
 "trial.action.bindKey" = "Connect Own API Key";
 "trial.action.guide" = "View BYOK Setup Guide ↗";
@@ -535,7 +535,7 @@
 "settings.mic.test" = "Test Mic";
 "settings.mic.bluetoothNotice" = "Note: Bluetooth headsets briefly switch to call mode during recording and restore stereo audio immediately afterward.";
 "settings.mic.testingHint" = "Testing mic · Speak to check level";
-"settings.account.sectionTitle" = "TypeZero Account";
+"settings.account.sectionTitle" = "DictaZero Account";
 "settings.account.usageSummary" = "Dictated %d chars · ~%.1f hrs saved";
 "settings.account.expired" = "Expired";
 "settings.account.exhausted" = "Used Up";
@@ -545,7 +545,7 @@
 "settings.account.apiGuide" = "API Guide ↗";
 "settings.account.refresh" = "Refresh";
 "settings.account.signOut" = "Sign Out";
-"settings.account.guestTitle" = "Sign in to activate TypeZero AI";
+"settings.account.guestTitle" = "Sign in to activate DictaZero AI";
 "settings.account.guestSubtitle" = "Includes 30 days (300 min speech + 1,500 AI polishes), zero setup required";
 "settings.account.claimNow" = "Claim Free →";
 "settings.voucher.sectionTitle" = "Voucher / Referral Code";
@@ -600,10 +600,10 @@
 "onboarding.ready.title" = "Final Step: Press \"%@\" to Speak";
 "onboarding.ready.subtitle" = "Press in Slack, Notion, Mail, VS Code, or any input box to insert clean text";
 "onboarding.ready.permsGranted" = "Microphone & Accessibility permissions ready";
-"onboarding.ready.permsNeeded" = "Grant Microphone & Accessibility so TypeZero can type at your cursor";
+"onboarding.ready.permsNeeded" = "Grant Microphone & Accessibility so DictaZero can type at your cursor";
 "onboarding.ready.accessibility" = "Accessibility";
 "onboarding.ready.grantAll" = "Grant Access";
-"onboarding.ready.finish" = "Start Using TypeZero";
+"onboarding.ready.finish" = "Start Using DictaZero";
 
 /* Audio Input Categories & Engines Sheets */
 "mic.cat.builtIn" = "Built-in Microphone";
@@ -649,7 +649,7 @@
 "engines.vip.monthlyAsrUsed" = "Active · %.1f min used";
 "engines.vip.monthlyLlmUsed" = "Polish %d runs";
 "engines.action.enableNow" = "Enable Now";
-"engines.vip.justClaimed" = "TypeZero AI has been activated.";
+"engines.vip.justClaimed" = "DictaZero AI has been activated.";
 "engines.vip.emailPlaceholder" = "Enter your email";
 "engines.vip.sending" = "Sending…";
 "engines.vip.codeSentTo" = "6-digit code sent to %@";
@@ -795,7 +795,7 @@
 "engines.vip.nearLimitTag" = "Over 90% Used";
 "engines.vip.nearLimitDesc" = "Request a top-up code early to avoid interruptions";
 "engines.vip.exhaustedDesc" = "Request a free top-up code to continue";
-"engines.vip.registerTitle" = "Sign up for free TypeZero AI quota";
+"engines.vip.registerTitle" = "Sign up for free DictaZero AI quota";
 "engines.vip.registerSubtitle" = "Passwordless email sign-up (or sign in) to claim or request free official AI quota";
 "engines.vip.registerLoginBtn" = "Sign Up / Sign In";
 "engines.vip.codeSentSubtitle" = "Check your inbox and enter the 6-digit code to continue";
@@ -823,7 +823,7 @@
 "engines.vip.field.useCasePlaceholder" = "e.g. Writing docs, messaging, coding, meeting notes";
 "engines.vip.field.occupation" = "Your Role *";
 "engines.vip.field.occupationPlaceholder" = "e.g. Product Manager / Developer / Founder / Student";
-"engines.vip.field.reason" = "Why TypeZero *";
+"engines.vip.field.reason" = "Why DictaZero *";
 "engines.vip.field.reasonPlaceholder" = "e.g. Daily high-frequency dictation with zero-config AI";
 "engines.vip.field.contact" = "Contact (for receiving your code)";
 "engines.vip.field.contactPlaceholder" = "Email or handle (optional)";
@@ -841,7 +841,7 @@
 "engines.vip.errLoginFirst" = "Please sign in with your email and claim quota before activating";
 "engines.vip.errNoQuota" = "No active quota yet. Redeem a code or request free quota first";
 "home.action.switchEngine" = "Switch Engine";
-"home.banner.nearLimitTitle" = "TypeZero AI quota %d%% used (running low)";
+"home.banner.nearLimitTitle" = "DictaZero AI quota %d%% used (running low)";
 "home.banner.nearLimitSubtitle" = "Request a free top-up code early to avoid interruptions";
 "home.banner.applyNewCode" = "Request Code";
 "home.recent.title" = "Recent Dictations";
@@ -852,7 +852,7 @@
 "style.custom.enableNow" = "Enable Now";
 "settings.perm.resetConfirmTitle" = "Reset System Permissions?";
 "settings.perm.resetConfirmAction" = "Reset & Open System Settings";
-"settings.perm.resetConfirmMessage" = "This clears macOS Microphone and Accessibility permissions for TypeZero and opens System Settings so you can re-grant them (use only if permissions are stuck).";
+"settings.perm.resetConfirmMessage" = "This clears macOS Microphone and Accessibility permissions for DictaZero and opens System Settings so you can re-grant them (use only if permissions are stuck).";
 "trial.action.reapplyOrRedeem" = "Request Free AI Quota / Redeem Code";
 "pet.cat.classicBlack" = "Classic Black";
 "pet.cat.classicBlack.desc" = "Calm desk guardian with crisp keystrokes";

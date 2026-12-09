@@ -32,7 +32,7 @@ done
 VERSION="${VERSION:?VERSION missing in root VERSION file}"
 BUILD="${BUILD:?BUILD missing in root VERSION file}"
 TAG="v${VERSION}"
-DMG_NAME="TypeZero-${TAG}-macOS-arm64.dmg"
+DMG_NAME="DictaZero-${TAG}-macOS-arm64.dmg"
 DMG_PATH="$ROOT_DIR/dist/${DMG_NAME}"
 SHA_SIDECAR="$ROOT_DIR/site/downloads/${DMG_NAME}.sha256"
 
@@ -61,14 +61,16 @@ if [ "$DRY_RUN" -eq 0 ]; then
 fi
 
 DMG_SHA="$(shasum -a 256 "$DMG_PATH" | awk '{print $1}')"
-if [ -f "$ROOT_DIR/Casks/typezero.rb" ]; then
-    cask_ver="$(awk -F'"' '/version "/ {print $2; exit}' "$ROOT_DIR/Casks/typezero.rb")"
-    cask_sha="$(awk -F'"' '/sha256 "/ {print $2; exit}' "$ROOT_DIR/Casks/typezero.rb")"
-    if [ "$cask_ver" != "$VERSION" ] || [ "$cask_sha" != "$DMG_SHA" ]; then
-        echo "✗ Casks/typezero.rb mismatch (version=${cask_ver} sha=${cask_sha}) vs DMG (${VERSION} ${DMG_SHA}). Re-run 'just package-dmg'." >&2
-        exit 1
+for cask_file in "$ROOT_DIR/Casks/dictazero.rb" "$ROOT_DIR/Casks/typezero.rb"; do
+    if [ -f "$cask_file" ]; then
+        cask_ver="$(awk -F'"' '/version "/ {print $2; exit}' "$cask_file")"
+        cask_sha="$(awk -F'"' '/sha256 "/ {print $2; exit}' "$cask_file")"
+        if [ "$cask_ver" != "$VERSION" ] || [ "$cask_sha" != "$DMG_SHA" ]; then
+            echo "✗ $(basename "$cask_file") mismatch (version=${cask_ver} sha=${cask_sha}) vs DMG (${VERSION} ${DMG_SHA}). Re-run 'just package-dmg'." >&2
+            exit 1
+        fi
     fi
-fi
+done
 
 if [ ! -f "$SHA_SIDECAR" ]; then
     mkdir -p "$ROOT_DIR/site/downloads"
@@ -111,7 +113,7 @@ run_gh_release() {
         echo "  -> GitHub Release ${TAG} exists; refreshing assets with --clobber..."
         gh release upload "$TAG" "$DMG_PATH" "$SHA_SIDECAR" --clobber
     else
-        local args=(release create "$TAG" "$DMG_PATH" "$SHA_SIDECAR" --title "TypeZero ${TAG} (Build ${BUILD})")
+        local args=(release create "$TAG" "$DMG_PATH" "$SHA_SIDECAR" --title "DictaZero ${TAG} (Build ${BUILD})")
         if [ -n "$NOTES_FILE" ]; then
             args+=(--notes-file "$NOTES_FILE")
         elif [ -n "$NOTES" ]; then

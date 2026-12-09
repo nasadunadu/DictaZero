@@ -346,7 +346,7 @@ public enum AppLaunchGuard {
             let errAlert = NSAlert()
             errAlert.alertStyle = .warning
             errAlert.messageText = "自动移动到“应用程序”失败"
-            errAlert.informativeText = "\(error.localizedDescription)\n\n请手动将安装包中的 TypeZero.app 拖入“应用程序”文件夹后再打开。"
+            errAlert.informativeText = "\(error.localizedDescription)\n\n请手动将安装包中的应用拖入“应用程序”文件夹后再打开。"
             errAlert.addButton(withTitle: "继续运行")
             errAlert.runModal()
             return false
