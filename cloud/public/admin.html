@@ -633,11 +633,12 @@
         ].map(([name, ok]) => `<span class="pill ${ok ? "ok" : "warn"}">${ok ? "✓" : "○"} ${name}</span>`).join("");
 
         document.getElementById("feishuStatusHint").textContent = d.feishuWebhookMasked ? `已配置：${d.feishuWebhookMasked}` : "";
-        document.getElementById("trialBonus").value = (d.settings.trialBonusMicroCny / 100000).toFixed(2);
-        document.getElementById("dailyBudget").value = (d.settings.dailyBudgetMicroCny / 100000).toFixed(2);
-        document.getElementById("totalBudget").value = (d.settings.totalBudgetMicroCny / 100000).toFixed(2);
-        document.getElementById("signupEnabled").checked = d.settings.trialSignupEnabled;
-        document.getElementById("relayEnabled").checked = d.settings.relayEnabled;
+        const settings = d.settings || d.budget || {};
+        document.getElementById("trialBonus").value = (Number(settings.trialBonusMicroCny || 0) / 100000).toFixed(2);
+        document.getElementById("dailyBudget").value = (Number(settings.dailyBudgetMicroCny || 0) / 100000).toFixed(2);
+        document.getElementById("totalBudget").value = (Number(settings.totalBudgetMicroCny || 0) / 100000).toFixed(2);
+        document.getElementById("signupEnabled").checked = Boolean(settings.trialSignupEnabled);
+        document.getElementById("relayEnabled").checked = Boolean(settings.relayEnabled);
 
         // 6. Logs & Legacy Vouchers
         document.getElementById("logsBody").innerHTML = (d.recentLogs || []).map((l) => `
