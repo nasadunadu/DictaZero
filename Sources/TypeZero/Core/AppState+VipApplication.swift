@@ -68,6 +68,18 @@ extension AppState {
             vipApplicationNotice = VipApplicationNotice(applicationId: latest.id, isApproved: true, message: msg)
             cloudAuthMessage = msg
             statusBanner = "🎉 \(msg)"
+            VipDecisionBannerController.shared.show(
+                isApproved: true,
+                title: L10n.t("engines.vip.popupApprovedTitle"),
+                message: L10n.t("engines.vip.popupApprovedBody"),
+                actionLabel: L10n.t("engines.vip.popupOpenEnginesBtn"),
+                colorScheme: llmConfig.appearance.colorScheme
+            ) { [weak self] in
+                self?.enginePanelTargetMode = .official
+                self?.selectedTab = .engines
+                TypeZeroAppDelegate.openMainWindowAction?()
+                NSApp.activate(ignoringOtherApps: true)
+            }
         } else if latest.isRejected {
             UserDefaults.standard.set("\(latest.id):rejected", forKey: defaultsKey)
             let reason = (latest.reviewNote ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -76,6 +88,18 @@ extension AppState {
                 : L10n.f("engines.vip.noticeRejectedWithReason", reason)
             vipApplicationNotice = VipApplicationNotice(applicationId: latest.id, isApproved: false, message: msg)
             statusBanner = msg
+            VipDecisionBannerController.shared.show(
+                isApproved: false,
+                title: L10n.t("engines.vip.popupRejectedTitle"),
+                message: msg,
+                actionLabel: L10n.t("engines.vip.popupOpenEnginesBtn"),
+                colorScheme: llmConfig.appearance.colorScheme
+            ) { [weak self] in
+                self?.enginePanelTargetMode = .official
+                self?.selectedTab = .engines
+                TypeZeroAppDelegate.openMainWindowAction?()
+                NSApp.activate(ignoringOtherApps: true)
+            }
         }
     }
 
@@ -91,12 +115,10 @@ extension AppState {
         guard vipApplicationPollTask == nil else { return }
         vipApplicationPollTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 45_000_000_000)
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
                 guard !Task.isCancelled, let self else { break }
                 guard self.hasPendingVipApplication else { break }
-                if NSApp.isActive {
-                    await self.refreshCloudAccount()
-                }
+                await self.refreshCloudAccount()
             }
             self?.vipApplicationPollTask = nil
         }
