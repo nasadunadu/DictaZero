@@ -46,6 +46,14 @@ package-dmg:
 probe-live:
     ./scripts/qa.sh --probe-only
 
+# Check latest GitHub Actions CI status on main (exits non-zero if RED)
+ci-status:
+    ./scripts/check-ci-gate.sh --status --branch main
+
+# Enforce pre-publish GitHub Actions CI green gate on main
+ci-gate:
+    ./scripts/check-ci-gate.sh --pre-publish --branch main
+
 # Deploy lightweight static website (+ optional stapled DMG) to ECS and probe live HTTP 200
 deploy-site dmg="":
     if [ -n "{{dmg}}" ]; then ./scripts/deploy-site.sh --dmg "{{dmg}}"; else ./scripts/deploy-site.sh; fi

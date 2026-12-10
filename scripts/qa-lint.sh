@@ -187,11 +187,102 @@ if stdlib_names:
         for m in heredoc_re.finditer(sh_txt):
             check_py_source(m.group(2), sh_file.relative_to(root).as_posix())
 
+# 7. Prevent SwiftUI type-checker timeouts on older CI compilers (e.g. macos-15)
+#    Cap single `var <name>: some View` / `func <name>(...) -> some View` blocks to <= 260 lines.
+MAX_VIEW_LINES = 260
+view_decl_re = re.compile(r"\b(?:var\s+(\w+)\s*:\s*some\s+View|func\s+(\w+)\s*\([^)]*\)\s*->\s*some\s+View)\b")
+
+def measure_brace_block_lines(lines: list[str], start_idx: int) -> int:
+    depth = 0
+    started = False
+    in_block_comment = False
+    in_multiline_str = False
+    for j in range(start_idx, len(lines)):
+        line = lines[j]
+        i = 0
+        n = len(line)
+        in_str = False
+        while i < n:
+            if in_block_comment:
+                if line[i:i+2] == "*/":
+                    in_block_comment = False
+                    i += 2
+                else:
+                    i += 1
+                continue
+            if in_multiline_str:
+                if line[i:i+3] == '"""':
+                    in_multiline_str = False
+                    i += 3
+                else:
+                    i += 1
+                continue
+            if in_str:
+                if line[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if line[i] == '"':
+                    in_str = False
+                i += 1
+                continue
+            if line[i:i+2] == "//":
+                break
+            if line[i:i+2] == "/*":
+                in_block_comment = True
+                i += 2
+                continue
+            if line[i:i+3] == '"""':
+                in_multiline_str = True
+                i += 3
+                continue
+            if line[i] == '"':
+                in_str = True
+                i += 1
+                continue
+            ch = line[i]
+            if ch == "{":
+                depth += 1
+                started = True
+            elif ch == "}":
+                depth -= 1
+                if started and depth == 0:
+                    return j - start_idx + 1
+            i += 1
+    return len(lines) - start_idx
+
+for swift_file in sorted((root / "Sources/TypeZero").rglob("*.swift")):
+    lines = swift_file.read_text(encoding="utf-8").splitlines()
+    for idx, line in enumerate(lines):
+        stripped = line.lstrip()
+        if stripped.startswith("//"):
+            continue
+        m = view_decl_re.search(line)
+        if not m:
+            continue
+        # Only inspect declarations with an opening brace on the same or immediate next line
+        if "{" not in line and (idx + 1 >= len(lines) or "{" not in lines[idx + 1]):
+            continue
+        block_lines = measure_brace_block_lines(lines, idx)
+        if block_lines > MAX_VIEW_LINES:
+            sym = m.group(1) or m.group(2)
+            rel = swift_file.relative_to(root).as_posix()
+            errors.append(
+                f"{rel}:{idx+1}: SwiftUI view '{sym}' spans {block_lines} lines (budget <= {MAX_VIEW_LINES}); "
+                "split into @ViewBuilder sub-properties or child Views to prevent CI Swift type-checker timeouts"
+            )
+
+# 8. Keep GitHub Actions CI pre-publish & post-push gate wired in publish-release.sh
+pub_script = root / "scripts/publish-release.sh"
+if pub_script.exists():
+    pub_txt = pub_script.read_text(encoding="utf-8")
+    if "check-ci-gate.sh" not in pub_txt or "--pre-publish" not in pub_txt or "--wait-sha" not in pub_txt:
+        errors.append("scripts/publish-release.sh must enforce scripts/check-ci-gate.sh (--pre-publish and --wait-sha)")
+
 if errors:
     for e in errors:
         print(f"  ✗ {e}", file=sys.stderr)
     sys.exit(1)
-print("  ✓ Architecture & policy invariants verified (Windows CI cadence, AppState line budget, DeepSeek thinking guard, clean index, Sendable errors, stdlib-only scripts).")
+print("  ✓ Architecture & policy invariants verified (Windows CI cadence, AppState line budget, DeepSeek thinking guard, clean index, Sendable errors, stdlib-only scripts, SwiftUI view budget, release CI gate).")
 PY
 
 if [ "${CHECK_MERGE_HYGIENE:-0}" = "1" ] && [ -f "$ROOT_DIR/.unlock-dictation-core" ]; then

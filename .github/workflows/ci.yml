@@ -46,6 +46,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Log macOS Runner Toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+
       - name: Install QA CLI Tools
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"

@@ -13,6 +13,16 @@ cd "$ROOT_DIR"
 # `--enable-testability` release cache thrashing between `swift test` and `swift build`.
 SWIFT_TEST_SCRATCH="${SWIFT_TEST_SCRATCH:-$ROOT_DIR/.build-test}"
 
+# Local Swift type-checker latency budget (paired with -warnings-as-errors in Package.swift):
+# catches monolithic SwiftUI views locally before they time out on older macos-15 CI compilers.
+SWIFT_TYPECHECK_FLAGS=()
+if [ "${CI:-}" != "true" ] && [ "${TZ_SKIP_TYPECHECK_BUDGET:-0}" != "1" ]; then
+    SWIFT_TYPECHECK_FLAGS=(
+        -Xswiftc -Xfrontend -Xswiftc -warn-long-function-bodies=350
+        -Xswiftc -Xfrontend -Xswiftc -warn-long-expression-type-checking=250
+    )
+fi
+
 MODE="auto"
 TIER="t1"
 MIN_TIER="t0"
@@ -115,7 +125,7 @@ fi
 # ---------------- T1: Fast Hermetic Swift Testing + Snapshot + Cloud ----------------
 if [ "$TIER" = "t1" ]; then
     echo "==> [T1-Swift] Running hermetic Swift Testing + Golden Corpus + Visual Snapshots..."
-    swift test --scratch-path "$SWIFT_TEST_SCRATCH" --filter "GoldenCorpusTests|storageEmojiAndSemVerBoundaries|LegacyCoreParityTests/runAllHistoricalInvariants|VisualSnapshotTests|PersonalizationEngineTests|LocalizationTests|AuditP0RegressionTests"
+    swift test --scratch-path "$SWIFT_TEST_SCRATCH" "${SWIFT_TYPECHECK_FLAGS[@]}" --filter "GoldenCorpusTests|storageEmojiAndSemVerBoundaries|LegacyCoreParityTests/runAllHistoricalInvariants|VisualSnapshotTests|PersonalizationEngineTests|LocalizationTests|AuditP0RegressionTests"
     if [ "$CLOUD_TOUCHED" -eq 1 ]; then
         echo "==> [T1-Cloud] Running Cloud Gateway REST + WS test suite..."
         (cd "$ROOT_DIR/cloud" && npm test)
@@ -126,10 +136,10 @@ fi
 if [ "$TIER" = "t2" ] || [ "$TIER" = "t3" ]; then
     if [ "$TIER" = "t3" ]; then
         echo "==> [T3-Swift-Release] Running ALL 22 Swift Testing suites + Live Dual-ASR SLA Smoke in single Release (-O) pass..."
-        TZ_RUN_HARDWARE_AUDIO_TEST=1 TZ_RUN_LIVE_ASR_SMOKE=1 swift test -c release --scratch-path "$SWIFT_TEST_SCRATCH"
+        TZ_RUN_HARDWARE_AUDIO_TEST=1 TZ_RUN_LIVE_ASR_SMOKE=1 swift test -c release --scratch-path "$SWIFT_TEST_SCRATCH" "${SWIFT_TYPECHECK_FLAGS[@]}"
     else
         echo "==> [T2-Swift-Release] Running ALL 22 Swift Testing suites under Release (-O) + Live Mic AUHAL check..."
-        TZ_RUN_HARDWARE_AUDIO_TEST=1 swift test -c release --scratch-path "$SWIFT_TEST_SCRATCH"
+        TZ_RUN_HARDWARE_AUDIO_TEST=1 swift test -c release --scratch-path "$SWIFT_TEST_SCRATCH" "${SWIFT_TYPECHECK_FLAGS[@]}"
     fi
 
     echo "==> [T2-Cloud-Coverage] Running Cloud Gateway full REST + Binary WS + SSE + Coverage suite..."
