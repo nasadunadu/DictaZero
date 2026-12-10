@@ -829,6 +829,8 @@
 "engines.vip.field.contactPlaceholder" = "Email or handle (optional)";
 "engines.vip.submitting" = "Sending…";
 "engines.vip.submitApply" = "Submit Request";
+"engines.vip.applySuccessTitle" = "Request Submitted";
+"engines.vip.applySuccessDesc" = "Once approved, we will send your redeem code to your email. Please check your inbox.";
 "engines.vip.serviceTitle" = "Official Zero-Config AI Service";
 "engines.vip.serviceActiveDesc" = "Active (%@). Unused quota rolls over with no API keys required.";
 "engines.vip.serviceExhaustedDesc" = "Current quota exhausted. Click \"Request Free Official AI Quota\" to top up.";

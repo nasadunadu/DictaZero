@@ -1455,6 +1455,9 @@ public enum SelfTestSuite {
             && !EnginesView.shouldShowRecommendationGuide(hasPersonalASR: true, hasPersonalLLM: true, dismissed: false)
             && EnginesView.shouldShowRecommendationGuide(hasPersonalASR: true, hasPersonalLLM: false, dismissed: false)
             && !EnginesView.shouldShowRecommendationGuide(hasPersonalASR: false, hasPersonalLLM: false, dismissed: true)
+            && EnginesView.resolvedVipApplicationRecipient(contact: "  user@example.com  ", accountEmail: "other@example.com", isGuestAccount: false) == "user@example.com"
+            && EnginesView.resolvedVipApplicationRecipient(contact: "   ", accountEmail: "acct@example.com", isGuestAccount: false) == "acct@example.com"
+            && EnginesView.resolvedVipApplicationRecipient(contact: "", accountEmail: "guest@device.local", isGuestAccount: true).isEmpty
         expect(
             windowAndEnginesOK,
             "TZWindowPlacement centers 1120x760 cleanly on active screens, EnginesView confirms symmetrically, and hides guide once configured"
