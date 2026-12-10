@@ -846,6 +846,10 @@
 "engines.vip.noticeApproved" = "Your Official AI quota request was approved and is now active!";
 "engines.vip.noticeRejectedWithReason" = "Quota request declined: %@";
 "engines.vip.noticeRejectedFallback" = "Your quota request was declined. Check Engines for details or apply again.";
+"engines.vip.popupApprovedTitle" = "Official AI Quota Activated";
+"engines.vip.popupApprovedBody" = "Your quota request was approved and credited directly. Press your shortcut to start dictating!";
+"engines.vip.popupRejectedTitle" = "Quota Request Update";
+"engines.vip.popupOpenEnginesBtn" = "View Details";
 "engines.vip.serviceTitle" = "Official Zero-Config AI Service";
 "engines.vip.serviceActiveDesc" = "Active (%@). Unused quota rolls over with no API keys required.";
 "engines.vip.serviceExhaustedDesc" = "Current quota exhausted. Click \"Request Free Official AI Quota\" to top up.";

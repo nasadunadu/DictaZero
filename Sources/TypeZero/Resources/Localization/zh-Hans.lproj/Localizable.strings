@@ -846,6 +846,10 @@
 "engines.vip.noticeApproved" = "你的自研大模型配额申请已通过，额度已直接生效！";
 "engines.vip.noticeRejectedWithReason" = "配额申请未通过：%@";
 "engines.vip.noticeRejectedFallback" = "本次配额申请未通过，可在引擎页查看并重新提交";
+"engines.vip.popupApprovedTitle" = "言说自研大模型额度已开通";
+"engines.vip.popupApprovedBody" = "你的配额申请已通过，额度已直接生效，现在即可按快捷键开口输入！";
+"engines.vip.popupRejectedTitle" = "配额申请审核反馈";
+"engines.vip.popupOpenEnginesBtn" = "查看详情";
 "engines.vip.serviceTitle" = "官方自研免配置服务";
 "engines.vip.serviceActiveDesc" = "已激活（%@），份额未用完自然延续，无需配置 API 密钥，开箱即用。";
 "engines.vip.serviceExhaustedDesc" = "当前份额已用完，可点击「向作者申请免费自研大模型额度」申请补充份额。";
