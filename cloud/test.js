@@ -426,32 +426,108 @@ async function run() {
     assert.equal(bound.user.trial.daysRemaining, null);
     assert.equal(bound.user.redemptions.length, 2);
 
-    // 15. VIP Code Application rules:
-    // (a) Missing fields -> 400
-    const badApplyRes = await fetch(`${base}/api/vip/apply`, {
+    // 15. Direct Quota Application & Approval rules (Registered Users Only, Zero Email Code Flow):
+    // (a) Unregistered / unauthenticated user -> 401 blocked with registration reminder
+    const unregApplyRes = await fetch(`${base}/api/vip/apply`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ useCase: "写文档", occupation: "产品经理", reason: "想试用" }),
+    });
+    assert.equal(unregApplyRes.status, 401);
+
+    // (a2) Missing required fields for registered user -> 400
+    const badApplyRes = await fetch(`${base}/api/vip/apply`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${bound.token}`,
+        "Content-Type": "application/json",
+      },
       body: JSON.stringify({ useCase: "", occupation: "产品经理", reason: "想试用" }),
     });
     assert.equal(badApplyRes.status, 400);
 
-    // (b) New user with no quota -> 200 first-time application + Feishu alert
-    const firstApplyRes = await fetch(`${base}/api/vip/apply`, {
+    // (b) Newly registered user with no quota -> 200 pending application + Feishu alert + /api/me reflects pending
+    const newRegEmail = "new-applicant@example.com";
+    const newRegOtpCode = "246810";
+    db.exec("INSERT INTO email_otps (email, code_hash, ip, expires_at, used, created_at) VALUES (?, ?, '127.0.0.1', ?, 0, ?)", [
+      newRegEmail,
+      hashOtp(newRegEmail, newRegOtpCode),
+      Date.now() + 600_000,
+      Date.now(),
+    ]);
+    const newRegAuth = await (await fetch(`${base}/api/auth/email/verify`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: newRegEmail, code: newRegOtpCode, deviceId: "brand-new-device-101" }),
+    })).json();
+    db.exec("UPDATE users SET balance_micro_cny = 0, trial_granted = 0 WHERE id = ?", [newRegAuth.user.id]);
+
+    const firstApplyRes = await fetch(`${base}/api/vip/apply`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${newRegAuth.token}`,
+        "Content-Type": "application/json",
+      },
       body: JSON.stringify({
         useCase: "日常写文档、微信沟通和写代码",
         occupation: "产品经理",
         reason: "高频语音输入需求，想体验免配置官方引擎",
-        contact: "new-user@example.com",
         deviceId: "brand-new-device-101",
       }),
     });
     assert.equal(firstApplyRes.status, 200);
     const firstApplied = await firstApplyRes.json();
     assert.equal(firstApplied.ok, true);
+    assert.equal(firstApplied.application.status, "pending");
     assert.equal(firstApplied.application.occupation, "产品经理");
-    assert.ok(feishuEvents.some((e) => String(e.title || "").includes("兑换码申请")));
+    assert.ok(feishuEvents.some((e) => String(e.title || "").includes("配额申请")));
+
+    const mePending = await (await fetch(`${base}/api/me`, {
+      headers: { Authorization: `Bearer ${newRegAuth.token}` },
+    })).json();
+    assert.equal(mePending.user.latestApplication.id, firstApplied.application.id);
+    assert.equal(mePending.user.latestApplication.status, "pending");
+
+    // (b2) Admin rejects with empty reason -> 400; rejects with reason -> 200 & visible on /api/me, and allows immediate re-apply!
+    const badRejectRes = await fetch(`${base}/api/admin/vip-applications/${firstApplied.application.id}/reject`, {
+      method: "POST",
+      headers: { "X-Admin-Token": process.env.ADMIN_TOKEN, "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: "   " }),
+    });
+    assert.equal(badRejectRes.status, 400);
+
+    const rejectRes = await fetch(`${base}/api/admin/vip-applications/${firstApplied.application.id}/reject`, {
+      method: "POST",
+      headers: { "X-Admin-Token": process.env.ADMIN_TOKEN, "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: "请补充更具体的使用场景" }),
+    });
+    assert.equal(rejectRes.status, 200);
+    const rejected = await rejectRes.json();
+    assert.equal(rejected.ok, true);
+    assert.equal(rejected.application.status, "rejected");
+    assert.equal(rejected.application.reviewNote, "请补充更具体的使用场景");
+
+    const meRejected = await (await fetch(`${base}/api/me`, {
+      headers: { Authorization: `Bearer ${newRegAuth.token}` },
+    })).json();
+    assert.equal(meRejected.user.latestApplication.status, "rejected");
+    assert.equal(meRejected.user.latestApplication.reviewNote, "请补充更具体的使用场景");
+
+    // After rejection, user can immediately re-submit without waiting 7 days
+    const reapplyAfterRejectRes = await fetch(`${base}/api/vip/apply`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${newRegAuth.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        useCase: "每天会议纪要 + 代码注释 + 产品 PRD",
+        occupation: "产品经理",
+        reason: "已补充详细场景，恳请开通",
+        deviceId: "brand-new-device-101",
+      }),
+    });
+    assert.equal(reapplyAfterRejectRes.status, 200);
 
     // (c) User who STILL has remaining quota -> 429 (naturally carries over; wait until exhausted)
     const activeApplyRes = await fetch(`${base}/api/vip/apply`, {
@@ -464,7 +540,6 @@ async function run() {
         useCase: "再领 5 块",
         occupation: "产品经理",
         reason: "还没用完但想再囤一个",
-        contact: "charlie@gmail.com",
         deviceId: "guest-device-999",
       }),
     });
@@ -483,8 +558,7 @@ async function run() {
       body: JSON.stringify({
         useCase: "高频语音输入",
         occupation: "产品经理",
-        reason: "已用超 90%，提前申请新兑换码避免中断",
-        contact: "charlie@gmail.com",
+        reason: "已用超 90%，提前申请补充配额避免中断",
         deviceId: "guest-device-999",
       }),
     });
@@ -494,7 +568,7 @@ async function run() {
     assert.equal(nearLimitApplied.kind, "topup");
     assert.ok(feishuEvents.some((e) => String(e.title || "").includes("已用超 90%")));
 
-    // Clear recent application debounce for exhausted test below
+    // Clear pending application for exhausted test below
     db.exec("DELETE FROM vip_code_applications WHERE id = ?", [nearLimitApplied.application.id]);
 
     // (d) Once user hits the ¥5 ceiling (balance_micro_cny = 0, even within 30 days) -> allow top-up re-application!
@@ -508,8 +582,7 @@ async function run() {
       body: JSON.stringify({
         useCase: "高频语音输入",
         occupation: "产品经理",
-        reason: "已经用完 5 元份额，申请作者再补充一个码",
-        contact: "charlie@gmail.com",
+        reason: "已经用完 5 元份额，申请作者再补充配额",
         deviceId: "guest-device-999",
       }),
     });
@@ -517,9 +590,9 @@ async function run() {
     const topupApplied = await topupApplyRes.json();
     assert.equal(topupApplied.ok, true);
     assert.equal(topupApplied.kind, "topup");
-    assert.ok(feishuEvents.some((e) => String(e.title || "").includes("申请补充份额")));
+    assert.ok(feishuEvents.some((e) => String(e.title || "").includes("申请补充配额")));
 
-    // (e) Duplicate top-up request immediately before author issues a new code -> 429 debounce
+    // (e) Duplicate top-up request while pending -> 429 debounce
     const dupTopupRes = await fetch(`${base}/api/vip/apply`, {
       method: "POST",
       headers: {
@@ -530,36 +603,37 @@ async function run() {
         useCase: "高频语音输入",
         occupation: "产品经理",
         reason: "连点两次",
-        contact: "charlie@gmail.com",
         deviceId: "guest-device-999",
       }),
     });
     assert.equal(dupTopupRes.status, 429);
 
-    // (f) Admin approves top-up application with autoRedeem=true -> generates code & credits user directly without manual copy-paste!
+    // (f) Admin approves top-up application -> credits registered user directly with zero email code flow!
     const approveRes = await fetch(`${base}/api/admin/vip-applications/${topupApplied.application.id}/approve`, {
       method: "POST",
       headers: {
         "X-Admin-Token": process.env.ADMIN_TOKEN,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ amountCny: 5, autoRedeem: true }),
+      body: JSON.stringify({ amountCny: 5 }),
     });
     assert.equal(approveRes.status, 200);
     const approved = await approveRes.json();
     assert.equal(approved.ok, true);
     assert.equal(approved.autoRedeemed, true);
     assert.equal(approved.creditedAccount, bindEmail);
+    assert.equal(approved.grantedAmountCny, 5);
     assert.equal(approved.application.status, "approved");
-    assert.ok(approved.vipCode.code.startsWith("TZV-"));
 
-    // Verify user's balance was restored cleanly to ¥5 (100%) immediately
+    // Verify user's balance was restored cleanly to ¥5 (100%) & latestApplication reflects approved
     const meAfterApprove = await (await fetch(`${base}/api/me`, {
       headers: { Authorization: `Bearer ${bound.token}` },
     })).json();
     assert.equal(meAfterApprove.user.balanceCny, 5);
     assert.equal(meAfterApprove.user.trial.remainingPercent, 100);
     assert.equal(meAfterApprove.user.trial.daysRemaining, null);
+    assert.equal(meAfterApprove.user.latestApplication.status, "approved");
+    assert.equal(meAfterApprove.user.latestApplication.grantedAmountCny, 5);
 
     console.log("✅ All 15 TypeZero Cloud backend test suites passed!");
   } finally {

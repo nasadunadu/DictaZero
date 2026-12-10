@@ -127,6 +127,9 @@ class CloudDB {
         kind TEXT NOT NULL DEFAULT 'monthly',
         issued_code TEXT NOT NULL DEFAULT '',
         status TEXT NOT NULL DEFAULT 'pending',
+        review_note TEXT NOT NULL DEFAULT '',
+        reviewed_at TEXT,
+        granted_amount_cny REAL NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL
       );
 
@@ -150,6 +153,9 @@ class CloudDB {
       "ALTER TABLE vip_redeem_codes ADD COLUMN duration_days INTEGER NOT NULL DEFAULT 30",
       "ALTER TABLE vip_code_applications ADD COLUMN kind TEXT NOT NULL DEFAULT 'monthly'",
       "ALTER TABLE vip_code_applications ADD COLUMN issued_code TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE vip_code_applications ADD COLUMN review_note TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE vip_code_applications ADD COLUMN reviewed_at TEXT",
+      "ALTER TABLE vip_code_applications ADD COLUMN granted_amount_cny REAL NOT NULL DEFAULT 0",
       "ALTER TABLE email_otps ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",
     ];
     for (const sql of migrations) {
@@ -1010,18 +1016,83 @@ class CloudDB {
     );
   }
 
+  findLatestVipCodeApplicationForUser({ userEmail = "", deviceId = "" } = {}) {
+    const cleanEmail = String(userEmail || "").trim().toLowerCase();
+    const cleanDevice = String(deviceId || "").trim();
+    if (cleanEmail) {
+      return this.queryOne(
+        `SELECT * FROM vip_code_applications
+         WHERE LOWER(user_email) = ?
+         ORDER BY id DESC LIMIT 1`,
+        [cleanEmail],
+      );
+    }
+    if (cleanDevice) {
+      return this.queryOne(
+        `SELECT * FROM vip_code_applications
+         WHERE device_id = ?
+         ORDER BY id DESC LIMIT 1`,
+        [cleanDevice],
+      );
+    }
+    return null;
+  }
+
+  findPendingVipCodeApplicationForUser({ userEmail = "", deviceId = "" } = {}) {
+    const cleanEmail = String(userEmail || "").trim().toLowerCase();
+    const cleanDevice = String(deviceId || "").trim();
+    if (cleanEmail) {
+      return this.queryOne(
+        `SELECT * FROM vip_code_applications
+         WHERE LOWER(user_email) = ? AND (status = 'pending' OR status = '' OR status IS NULL)
+         ORDER BY id DESC LIMIT 1`,
+        [cleanEmail],
+      );
+    }
+    if (cleanDevice) {
+      return this.queryOne(
+        `SELECT * FROM vip_code_applications
+         WHERE device_id = ? AND (status = 'pending' OR status = '' OR status IS NULL)
+         ORDER BY id DESC LIMIT 1`,
+        [cleanDevice],
+      );
+    }
+    return null;
+  }
+
   findVipCodeApplicationById(id) {
     const num = Number(id);
     if (!Number.isFinite(num) || num <= 0) return null;
     return this.queryOne("SELECT * FROM vip_code_applications WHERE id = ?", [Math.round(num)]);
   }
 
-  markVipCodeApplicationIssued(id, { status = "approved", issuedCode = "" } = {}) {
+  markVipCodeApplicationIssued(id, { status = "approved", issuedCode = "", grantedAmountCny = 0, reviewNote = "" } = {}) {
     const row = this.findVipCodeApplicationById(id);
     if (!row) return null;
+    const now = new Date().toISOString();
+    const cleanAmount = Number.isFinite(Number(grantedAmountCny)) ? Math.max(0, Number(grantedAmountCny)) : 0;
     this.exec(
-      "UPDATE vip_code_applications SET status = ?, issued_code = ? WHERE id = ?",
-      [String(status || "approved"), String(issuedCode || "").trim(), row.id],
+      "UPDATE vip_code_applications SET status = ?, issued_code = ?, granted_amount_cny = ?, review_note = ?, reviewed_at = ? WHERE id = ?",
+      [
+        String(status || "approved"),
+        String(issuedCode || "").trim(),
+        cleanAmount,
+        String(reviewNote || "").trim().slice(0, 300),
+        now,
+        row.id,
+      ],
+    );
+    this.flushSync();
+    return this.findVipCodeApplicationById(row.id);
+  }
+
+  markVipCodeApplicationRejected(id, { reviewNote = "" } = {}) {
+    const row = this.findVipCodeApplicationById(id);
+    if (!row) return null;
+    const now = new Date().toISOString();
+    this.exec(
+      "UPDATE vip_code_applications SET status = 'rejected', review_note = ?, reviewed_at = ? WHERE id = ?",
+      [String(reviewNote || "").trim().slice(0, 300), now, row.id],
     );
     this.flushSync();
     return this.findVipCodeApplicationById(row.id);

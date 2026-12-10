@@ -140,6 +140,8 @@ public final class AppState: ObservableObject {
     @Published public var isRedeemingVipCode: Bool = false
     @Published public var vipRedeemFeedback: String = ""
     @Published public var vipRedeemIsError: Bool = false
+    @Published public var vipApplicationNotice: VipApplicationNotice? = nil
+    var vipApplicationPollTask: Task<Void, Never>? = nil
 
     public var hasOwnVolcSpeechKey: Bool {
         !volcSpeechKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1119,6 +1121,7 @@ public final class AppState: ObservableObject {
             return
         }
         let wasUsingOfficial = llmConfig.useOfficialCloudTrial
+        let previousUser = cloudUser
         do {
             let profile = try await CloudAuthClient.fetchProfile(token: token)
             cloudUser = profile
@@ -1134,13 +1137,15 @@ public final class AppState: ObservableObject {
                     statusBanner = msg
                 } else {
                     cloudAuthMessage = trial.isExpired
-                        ? "\(L10n.t("brand.shortName"))自研大模型体验已到期，可申请新兑换码或切换自定义引擎"
-                        : "\(L10n.t("brand.shortName"))自研大模型份额已用完，可向作者申请补充兑换码或切换自定义引擎"
+                        ? "\(L10n.t("brand.shortName"))自研大模型体验已到期，可向作者申请补充配额或切换自定义引擎"
+                        : "\(L10n.t("brand.shortName"))自研大模型份额已用完，可向作者申请补充配额或切换自定义引擎"
                     if triggerGraduationIfEnded {
                         presentTrialGraduationSheetOnceIfNeeded(for: profile.email)
                     }
                 }
             }
+            handleVipApplicationStatusTransition(previousUser: previousUser, currentUser: profile)
+            syncVipApplicationPolling()
             syncASREngineConfig()
         } catch {
             // Keep token if transient network error; clear only if explicitly unauthorized
@@ -1282,8 +1287,11 @@ public final class AppState: ObservableObject {
         useCase: String,
         occupation: String,
         reason: String,
-        contact: String
+        contact: String = ""
     ) async -> (ok: Bool, message: String) {
+        guard isRegisteredCloudUser else {
+            return (false, L10n.t("engines.vip.errRegisterBeforeApply"))
+        }
         let cleanUseCase = useCase.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanOcc = occupation.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanReason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1302,6 +1310,8 @@ public final class AppState: ObservableObject {
                 contact: cleanContact,
                 existingToken: existingToken.isEmpty ? nil : existingToken
             )
+            vipApplicationNotice = nil
+            await refreshCloudAccount()
             return (true, msg)
         } catch {
             return (false, error.localizedDescription)
@@ -1330,6 +1340,7 @@ public final class AppState: ObservableObject {
         }
         cloudAuthMessage = bonusNote
         statusBanner = bonusNote
+        syncVipApplicationPolling()
     }
 
     public func setUseOfficialCloudTrial(_ enabled: Bool) {
@@ -1349,6 +1360,8 @@ public final class AppState: ObservableObject {
     }
 
     public func logoutCloudAccount() {
+        stopVipApplicationPolling()
+        vipApplicationNotice = nil
         KeychainHelper.saveCloudJWT("")
         cloudUser = nil
         llmConfig.useOfficialCloudTrial = false

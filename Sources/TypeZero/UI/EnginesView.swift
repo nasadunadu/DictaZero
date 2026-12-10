@@ -159,6 +159,12 @@ struct EnginesView: View {
         .onAppear {
             syncDraftsFromState(targetOverride: appState.enginePanelTargetMode)
             appState.enginePanelTargetMode = nil
+            Task { await appState.refreshCloudAccount() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if appState.hasPendingVipApplication {
+                Task { await appState.refreshCloudAccount() }
+            }
         }
         .onChange(of: appState.enginePanelTargetMode) { _, target in
             if let target {
@@ -633,48 +639,159 @@ struct EnginesView: View {
                     }
                 }
 
-                TZHairline()
-
-                // Single-row Redeem + Grayed-out Online Recharge
-                HStack(spacing: 8) {
-                    TextField(
-                        trial.isUsable
-                            ? L10n.t("engines.vip.redeemTopupPlaceholder")
-                            : L10n.t("engines.vip.redeemPlaceholder"),
-                        text: $appState.vipRedeemCodeInput
+                if let notice = appState.vipApplicationNotice {
+                    HStack(spacing: 8) {
+                        Image(systemName: notice.isApproved ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(notice.isApproved ? TZTheme.emerald : TZTheme.crimson)
+                        Text(notice.message)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(TZTheme.inkPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 6)
+                        Button {
+                            appState.dismissVipApplicationNotice()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(TZTheme.inkMuted)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(notice.isApproved ? TZTheme.emeraldSoft : TZTheme.crimson.opacity(isDark ? 0.20 : 0.09))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(
+                                (notice.isApproved ? TZTheme.emerald : TZTheme.crimson).opacity(0.32),
+                                lineWidth: 0.9
+                            )
                     )
-                    .tzRecessedInput(compact: true)
-                    .font(TZFont.mono(12, weight: .medium))
-                    .onSubmit {
-                        Task {
-                            if await appState.redeemVipCode() {
-                                draftMode = .official
+                }
+
+                // Direct Account-Bound Quota Application State Machine (Zero Redeem-Code Friction)
+                let latestApp = appState.latestVipApplication
+                if user.isGuestAccount {
+                    HStack(spacing: 12) {
+                        Image(systemName: "person.crop.circle.badge.exclamationmark")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(TZTheme.amber)
+                            .frame(width: 30, height: 30)
+                            .background(TZTheme.amberSoft)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L10n.t("engines.vip.registerRequiredTitle"))
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(TZTheme.inkPrimary)
+                            Text(L10n.t("engines.vip.registerRequiredDesc"))
+                                .font(.system(size: 11))
+                                .foregroundStyle(TZTheme.inkSecondary)
+                        }
+
+                        Spacer(minLength: 8)
+
+                        Button(L10n.t("engines.vip.goRegisterBtn")) {
+                            activeSheet = .officialVIP
+                        }
+                        .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(TZTheme.amberSoft.opacity(isDark ? 0.5 : 0.85))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(TZTheme.amber.opacity(0.32), lineWidth: 0.9)
+                    )
+                } else if let latestApp, latestApp.isPending {
+                    HStack(spacing: 12) {
+                        Image(systemName: "clock.badge.checkmark")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(TZTheme.accent)
+                            .frame(width: 30, height: 30)
+                            .background(TZTheme.accentSoft)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L10n.t("engines.vip.pendingTitle"))
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(TZTheme.inkPrimary)
+                            Text(L10n.t("engines.vip.pendingDesc"))
+                                .font(.system(size: 11))
+                                .foregroundStyle(TZTheme.inkSecondary)
+                        }
+
+                        Spacer(minLength: 8)
+
+                        Button {
+                            Task { await appState.refreshCloudAccount() }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text(L10n.t("engines.vip.checkStatusBtn"))
+                                    .font(.system(size: 11.5, weight: .semibold))
                             }
                         }
-                    }
-
-                    Button(appState.isRedeemingVipCode ? L10n.t("engines.vip.redeeming") : L10n.t("engines.vip.redeemAction")) {
-                        Task {
-                            if await appState.redeemVipCode() {
-                                draftMode = .official
-                            }
-                        }
-                    }
-                    .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
-                    .disabled(appState.isRedeemingVipCode)
-
-                    Button("\(L10n.t("engines.vip.rechargeTitle"))（\(L10n.t("engines.vip.rechargeComingSoon"))）") {}
                         .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
-                        .disabled(true)
-                        .opacity(0.48)
-                }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(TZTheme.accentSoft.opacity(isDark ? 0.35 : 0.55))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(TZTheme.accent.opacity(0.28), lineWidth: 0.9)
+                    )
+                } else if let latestApp, latestApp.isRejected, (isNeverApplied || isNearLimit || isExhausted) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(TZTheme.crimson)
 
-                if !appState.vipRedeemFeedback.isEmpty {
-                    TZInlineFeedbackBanner(message: appState.vipRedeemFeedback, isWarning: appState.vipRedeemIsError)
-                }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L10n.t("engines.vip.rejectedTitle"))
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(TZTheme.inkPrimary)
+                                let reasonText = (latestApp.reviewNote ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                                Text(
+                                    reasonText.isEmpty
+                                        ? L10n.t("engines.vip.rejectedFallbackDesc")
+                                        : L10n.f("engines.vip.rejectedReasonLine", reasonText)
+                                )
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(TZTheme.crimson)
+                                .fixedSize(horizontal: false, vertical: true)
+                            }
 
-                // Apply CTA Strip Directly Below Redeem Input (Strict State Distinction: Never Applied / >=90% Red / Exhausted)
-                if isNeverApplied {
+                            Spacer(minLength: 8)
+
+                            Button {
+                                openApplyVipCodeSheet()
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "arrow.clockwise")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                    Text(L10n.t("engines.vip.reapplyAfterRejectBtn"))
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                }
+                            }
+                            .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(TZTheme.crimson.opacity(isDark ? 0.16 : 0.075))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(TZTheme.crimson.opacity(0.32), lineWidth: 0.9)
+                    )
+                } else if isNeverApplied {
                     HStack(spacing: 12) {
                         Image(systemName: "gift.fill")
                             .font(.system(size: 16, weight: .semibold))
@@ -836,24 +953,6 @@ struct EnginesView: View {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .strokeBorder(TZTheme.amber.opacity(0.30), lineWidth: 0.9)
                     )
-                }
-
-                if let redemptions = appState.cloudUser?.redemptions, !redemptions.isEmpty {
-                    HStack(spacing: 8) {
-                        Text(L10n.t("engines.vip.recentRedemptions"))
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(TZTheme.inkMuted)
-                        ForEach(redemptions.prefix(3)) { rec in
-                            Text("\(rec.code)")
-                                .font(TZFont.mono(10, weight: .medium))
-                                .foregroundStyle(TZTheme.emerald)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(TZTheme.emeraldSoft.opacity(0.7))
-                                .clipShape(Capsule())
-                        }
-                        Spacer()
-                    }
                 }
             } else {
                 // Single-track Standard 2-Step Inline Email Registration (No Guest Contradiction, No Redundant Perk Bar)
@@ -1361,15 +1460,17 @@ struct EnginesView: View {
     }
 
     private func openApplyVipCodeSheet() {
+        guard appState.isRegisteredCloudUser else {
+            appState.cloudAuthMessage = L10n.t("engines.vip.errRegisterBeforeApply")
+            activeSheet = .officialVIP
+            return
+        }
         applyFeedback = ""
         applyFeedbackIsError = false
         applySubmitted = false
         applySubmittedContact = ""
         if applyOccupation.isEmpty {
             applyOccupation = UserDefaults.standard.string(forKey: "tz_onboarding_work_role") ?? ""
-        }
-        if applyContact.isEmpty, let user = appState.cloudUser, !user.isGuestAccount {
-            applyContact = user.email
         }
         activeSheet = .applyVipCode
     }
@@ -1401,8 +1502,8 @@ struct EnginesView: View {
 
                 if !applySubmittedContact.isEmpty {
                     HStack(spacing: 6) {
-                        Image(systemName: "envelope.fill")
-                            .font(.system(size: 11, weight: .semibold))
+                        Image(systemName: "person.crop.circle.badge.checkmark")
+                            .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(TZTheme.emerald)
                         Text(applySubmittedContact)
                             .font(TZFont.mono(11.5, weight: .medium))
@@ -1441,6 +1542,23 @@ struct EnginesView: View {
                     .foregroundStyle(TZTheme.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
+                if let accountEmail = appState.cloudUser?.email, appState.isRegisteredCloudUser {
+                    HStack(spacing: 6) {
+                        Image(systemName: "person.crop.circle.badge.checkmark")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(TZTheme.accent)
+                        Text(L10n.f("engines.vip.applyTargetAccount", accountEmail))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(TZTheme.inkPrimary)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(TZTheme.accentSoft.opacity(0.55))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+
                 VStack(alignment: .leading, spacing: 5) {
                     Text(L10n.t("engines.vip.field.useCase"))
                         .font(.system(size: 12, weight: .semibold))
@@ -1466,14 +1584,6 @@ struct EnginesView: View {
                         .tzRecessedInput(compact: true)
                 }
 
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(L10n.t("engines.vip.field.contact"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(TZTheme.inkPrimary)
-                    TextField(L10n.t("engines.vip.field.contactPlaceholder"), text: $applyContact)
-                        .tzRecessedInput(compact: true)
-                }
-
                 if !applyFeedback.isEmpty {
                     TZInlineFeedbackBanner(message: applyFeedback, isWarning: applyFeedbackIsError)
                 }
@@ -1483,20 +1593,18 @@ struct EnginesView: View {
                     Button(isSubmittingApplication ? L10n.t("engines.vip.submitting") : L10n.t("engines.vip.submitApply")) {
                         isSubmittingApplication = true
                         applyFeedback = ""
-                        let contactSnapshot = applyContact
                         Task {
                             let res = await appState.submitVipCodeApplication(
                                 useCase: applyUseCase,
                                 occupation: applyOccupation,
-                                reason: applyReason,
-                                contact: contactSnapshot
+                                reason: applyReason
                             )
                             await MainActor.run {
                                 isSubmittingApplication = false
                                 applyFeedbackIsError = !res.ok
                                 if res.ok {
                                     let recipient = Self.resolvedVipApplicationRecipient(
-                                        contact: contactSnapshot,
+                                        contact: "",
                                         accountEmail: appState.cloudUser?.email,
                                         isGuestAccount: appState.cloudUser?.isGuestAccount ?? true
                                     )
@@ -1507,7 +1615,6 @@ struct EnginesView: View {
                                         applyUseCase = ""
                                         applyOccupation = ""
                                         applyReason = ""
-                                        applyContact = ""
                                     }
                                 } else {
                                     applyFeedback = res.message

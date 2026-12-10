@@ -1458,6 +1458,30 @@ public enum SelfTestSuite {
             && EnginesView.resolvedVipApplicationRecipient(contact: "  user@example.com  ", accountEmail: "other@example.com", isGuestAccount: false) == "user@example.com"
             && EnginesView.resolvedVipApplicationRecipient(contact: "   ", accountEmail: "acct@example.com", isGuestAccount: false) == "acct@example.com"
             && EnginesView.resolvedVipApplicationRecipient(contact: "", accountEmail: "guest@device.local", isGuestAccount: true).isEmpty
+            && AppState.shouldNotifyApplicationDecision(
+                latest: CloudVipApplicationStatus(id: 42, status: "approved", reviewedAt: "2026-12-10T06:00:00Z"),
+                previous: CloudVipApplicationStatus(id: 42, status: "pending"),
+                lastNotifiedToken: nil,
+                trialIsUsable: true
+            )
+            && !AppState.shouldNotifyApplicationDecision(
+                latest: CloudVipApplicationStatus(id: 42, status: "approved", reviewedAt: "2026-12-10T06:00:00Z"),
+                previous: CloudVipApplicationStatus(id: 42, status: "approved", reviewedAt: "2026-12-10T06:00:00Z"),
+                lastNotifiedToken: "42:approved",
+                trialIsUsable: true
+            )
+            && AppState.shouldNotifyApplicationDecision(
+                latest: CloudVipApplicationStatus(id: 43, status: "rejected", reviewNote: "请补充使用场景"),
+                previous: CloudVipApplicationStatus(id: 43, status: "pending"),
+                lastNotifiedToken: nil,
+                trialIsUsable: false
+            )
+            && !AppState.shouldNotifyApplicationDecision(
+                latest: CloudVipApplicationStatus(id: 43, status: "rejected", reviewNote: "请补充使用场景"),
+                previous: CloudVipApplicationStatus(id: 43, status: "rejected", reviewNote: "请补充使用场景"),
+                lastNotifiedToken: "43:rejected",
+                trialIsUsable: false
+            )
         expect(
             windowAndEnginesOK,
             "TZWindowPlacement centers 1120x760 cleanly on active screens, EnginesView confirms symmetrically, and hides guide once configured"

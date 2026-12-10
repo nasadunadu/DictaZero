@@ -62,6 +62,55 @@ public struct CloudVipRedemptionRecord: Codable, Equatable, Sendable, Identifiab
     public var id: String { code }
 }
 
+public struct CloudVipApplicationStatus: Codable, Equatable, Sendable {
+    public let id: Int
+    public let kind: String
+    public let status: String // "pending" | "approved" | "rejected" | "issued"
+    public let occupation: String?
+    public let useCase: String?
+    public let reason: String?
+    public let reviewNote: String?
+    public let grantedAmountCny: Double?
+    public let createdAt: String?
+    public let reviewedAt: String?
+
+    public var isPending: Bool {
+        status == "pending" || status.isEmpty
+    }
+
+    public var isApproved: Bool {
+        status == "approved" || status == "issued"
+    }
+
+    public var isRejected: Bool {
+        status == "rejected"
+    }
+
+    public init(
+        id: Int,
+        kind: String = "monthly",
+        status: String,
+        occupation: String? = nil,
+        useCase: String? = nil,
+        reason: String? = nil,
+        reviewNote: String? = nil,
+        grantedAmountCny: Double? = nil,
+        createdAt: String? = nil,
+        reviewedAt: String? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.status = status
+        self.occupation = occupation
+        self.useCase = useCase
+        self.reason = reason
+        self.reviewNote = reviewNote
+        self.grantedAmountCny = grantedAmountCny
+        self.createdAt = createdAt
+        self.reviewedAt = reviewedAt
+    }
+}
+
 public struct CloudUserProfile: Codable, Equatable, Sendable {
     public let id: String
     public let email: String
@@ -76,6 +125,7 @@ public struct CloudUserProfile: Codable, Equatable, Sendable {
     public let createdAt: String?
     public let trial: CloudTrialSummary?
     public let redemptions: [CloudVipRedemptionRecord]?
+    public let latestApplication: CloudVipApplicationStatus?
 
     public var isGuestAccount: Bool {
         if let isGuest { return isGuest }
@@ -88,7 +138,7 @@ public struct CloudUserProfile: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, email, isGuest, balanceCny, balanceMicroCny, totalUsedCny
-        case asrSecondsUsed, llmRequestsUsed, trialGranted, isBanned, createdAt, trial, redemptions
+        case asrSecondsUsed, llmRequestsUsed, trialGranted, isBanned, createdAt, trial, redemptions, latestApplication
     }
 
     public init(from decoder: Decoder) throws {
@@ -112,6 +162,7 @@ public struct CloudUserProfile: Codable, Equatable, Sendable {
         }
         trial = try c.decodeIfPresent(CloudTrialSummary.self, forKey: .trial)
         redemptions = try c.decodeIfPresent([CloudVipRedemptionRecord].self, forKey: .redemptions)
+        latestApplication = try c.decodeIfPresent(CloudVipApplicationStatus.self, forKey: .latestApplication)
     }
 
     /// Unified semantic trial view — uses server `trial` payload when present and gracefully falls back for older gateways.
@@ -340,7 +391,7 @@ public enum CloudAuthClient {
         useCase: String,
         occupation: String,
         reason: String,
-        contact: String,
+        contact: String = "",
         existingToken: String? = nil
     ) async throws -> String {
         guard let url = URL(string: "\(baseURL)/api/vip/apply") else { throw CloudAuthError.invalidURL }
