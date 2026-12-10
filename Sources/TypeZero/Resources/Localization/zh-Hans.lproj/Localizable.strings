@@ -829,6 +829,8 @@
 "engines.vip.field.contactPlaceholder" = "邮箱或微信号（选填）";
 "engines.vip.submitting" = "发送中…";
 "engines.vip.submitApply" = "发送申请";
+"engines.vip.applySuccessTitle" = "申请已提交成功";
+"engines.vip.applySuccessDesc" = "作者审核通过后会将兑换码发送至您的邮箱，请关注邮箱查收发码。";
 "engines.vip.serviceTitle" = "官方自研免配置服务";
 "engines.vip.serviceActiveDesc" = "已激活（%@），份额未用完自然延续，无需配置 API 密钥，开箱即用。";
 "engines.vip.serviceExhaustedDesc" = "当前份额已用完，可点击「向作者申请免费自研大模型额度」申请补充份额。";

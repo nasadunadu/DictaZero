@@ -30,6 +30,8 @@ struct EnginesView: View {
     @State private var isSubmittingApplication: Bool = false
     @State private var applyFeedback: String = ""
     @State private var applyFeedbackIsError: Bool = false
+    @State private var applySubmitted: Bool = false
+    @State private var applySubmittedContact: String = ""
 
     private enum EngineConfigSheet: Identifiable {
         case officialVIP
@@ -52,6 +54,19 @@ struct EnginesView: View {
     }
 
     // MARK: - Pure Testable Helpers
+
+    nonisolated static func resolvedVipApplicationRecipient(
+        contact: String,
+        accountEmail: String?,
+        isGuestAccount: Bool
+    ) -> String {
+        let trimmedContact = contact.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedContact.isEmpty { return trimmedContact }
+        guard !isGuestAccount, let email = accountEmail?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty else {
+            return ""
+        }
+        return email
+    }
 
     nonisolated static func hasPendingSelection(
         activeOfficial: Bool,
@@ -1287,6 +1302,11 @@ struct EnginesView: View {
 
     @ViewBuilder
     private func sheetBody(for sheet: EngineConfigSheet) -> some View {
+        let hideTopDoneButton: Bool = {
+            if case .applyVipCode = sheet { return applySubmitted }
+            return false
+        }()
+
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Text(sheetTitle(sheet))
@@ -1295,10 +1315,12 @@ struct EnginesView: View {
 
                 Spacer()
 
-                Button(L10n.t("common.done")) {
-                    activeSheet = nil
+                if !hideTopDoneButton {
+                    Button(L10n.t("common.done")) {
+                        activeSheet = nil
+                    }
+                    .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
                 }
-                .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
             }
 
             switch sheet {
@@ -1341,6 +1363,8 @@ struct EnginesView: View {
     private func openApplyVipCodeSheet() {
         applyFeedback = ""
         applyFeedbackIsError = false
+        applySubmitted = false
+        applySubmittedContact = ""
         if applyOccupation.isEmpty {
             applyOccupation = UserDefaults.standard.string(forKey: "tz_onboarding_work_role") ?? ""
         }
@@ -1350,91 +1374,155 @@ struct EnginesView: View {
         activeSheet = .applyVipCode
     }
 
+    @ViewBuilder
     private var applyVipCodeSheetContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            let trial = appState.cloudUser?.effectiveTrial
-            let isNearLimit = trial?.isNearLimit == true
-            let isExhausted = trial?.isEnded == true
-            Text(
-                isNearLimit
-                    ? L10n.t("engines.vip.applyNearLimitHint")
-                    : (isExhausted
-                        ? L10n.t("engines.vip.applyExhaustedHint")
-                        : L10n.t("engines.vip.applyDefaultHint"))
-            )
-                .font(.system(size: 12))
-                .foregroundStyle(TZTheme.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+        if applySubmitted {
+            VStack(spacing: 14) {
+                ZStack {
+                    Circle()
+                        .fill(TZTheme.emeraldSoft)
+                        .frame(width: 58, height: 58)
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 34, weight: .semibold))
+                        .foregroundStyle(TZTheme.emerald)
+                }
 
-            VStack(alignment: .leading, spacing: 5) {
-                Text(L10n.t("engines.vip.field.useCase"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(TZTheme.inkPrimary)
-                TextField(L10n.t("engines.vip.field.useCasePlaceholder"), text: $applyUseCase)
-                    .tzRecessedInput(compact: true)
+                VStack(spacing: 6) {
+                    Text(L10n.t("engines.vip.applySuccessTitle"))
+                        .font(TZFont.title(17))
+                        .foregroundStyle(TZTheme.inkPrimary)
+
+                    Text(L10n.t("engines.vip.applySuccessDesc"))
+                        .font(.system(size: 13))
+                        .foregroundStyle(TZTheme.inkSecondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if !applySubmittedContact.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: "envelope.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(TZTheme.emerald)
+                        Text(applySubmittedContact)
+                            .font(TZFont.mono(11.5, weight: .medium))
+                            .foregroundStyle(TZTheme.inkPrimary)
+                            .textSelection(.enabled)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(TZTheme.recessedWell.opacity(0.75))
+                    .clipShape(Capsule())
+                }
+
+                Button(L10n.t("common.done")) {
+                    activeSheet = nil
+                }
+                .buttonStyle(TZAccentButtonStyle(compact: false, capsule: true))
+                .padding(.top, 4)
             }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 24)
+            .tzElevatedCard(cornerRadius: 12)
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                let trial = appState.cloudUser?.effectiveTrial
+                let isNearLimit = trial?.isNearLimit == true
+                let isExhausted = trial?.isEnded == true
+                Text(
+                    isNearLimit
+                        ? L10n.t("engines.vip.applyNearLimitHint")
+                        : (isExhausted
+                            ? L10n.t("engines.vip.applyExhaustedHint")
+                            : L10n.t("engines.vip.applyDefaultHint"))
+                )
+                    .font(.system(size: 12))
+                    .foregroundStyle(TZTheme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
-            VStack(alignment: .leading, spacing: 5) {
-                Text(L10n.t("engines.vip.field.occupation"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(TZTheme.inkPrimary)
-                TextField(L10n.t("engines.vip.field.occupationPlaceholder"), text: $applyOccupation)
-                    .tzRecessedInput(compact: true)
-            }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(L10n.t("engines.vip.field.useCase"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(TZTheme.inkPrimary)
+                    TextField(L10n.t("engines.vip.field.useCasePlaceholder"), text: $applyUseCase)
+                        .tzRecessedInput(compact: true)
+                }
 
-            VStack(alignment: .leading, spacing: 5) {
-                Text(L10n.t("engines.vip.field.reason"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(TZTheme.inkPrimary)
-                TextField(L10n.t("engines.vip.field.reasonPlaceholder"), text: $applyReason, axis: .vertical)
-                    .lineLimit(3...5)
-                    .tzRecessedInput(compact: true)
-            }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(L10n.t("engines.vip.field.occupation"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(TZTheme.inkPrimary)
+                    TextField(L10n.t("engines.vip.field.occupationPlaceholder"), text: $applyOccupation)
+                        .tzRecessedInput(compact: true)
+                }
 
-            VStack(alignment: .leading, spacing: 5) {
-                Text(L10n.t("engines.vip.field.contact"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(TZTheme.inkPrimary)
-                TextField(L10n.t("engines.vip.field.contactPlaceholder"), text: $applyContact)
-                    .tzRecessedInput(compact: true)
-            }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(L10n.t("engines.vip.field.reason"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(TZTheme.inkPrimary)
+                    TextField(L10n.t("engines.vip.field.reasonPlaceholder"), text: $applyReason, axis: .vertical)
+                        .lineLimit(3...5)
+                        .tzRecessedInput(compact: true)
+                }
 
-            if !applyFeedback.isEmpty {
-                TZInlineFeedbackBanner(message: applyFeedback, isWarning: applyFeedbackIsError)
-            }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(L10n.t("engines.vip.field.contact"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(TZTheme.inkPrimary)
+                    TextField(L10n.t("engines.vip.field.contactPlaceholder"), text: $applyContact)
+                        .tzRecessedInput(compact: true)
+                }
 
-            HStack {
-                Spacer()
-                Button(isSubmittingApplication ? L10n.t("engines.vip.submitting") : L10n.t("engines.vip.submitApply")) {
-                    isSubmittingApplication = true
-                    applyFeedback = ""
-                    Task {
-                        let res = await appState.submitVipCodeApplication(
-                            useCase: applyUseCase,
-                            occupation: applyOccupation,
-                            reason: applyReason,
-                            contact: applyContact
-                        )
-                        await MainActor.run {
-                            isSubmittingApplication = false
-                            applyFeedbackIsError = !res.ok
-                            applyFeedback = res.message
-                            if res.ok {
-                                applyUseCase = ""
-                                applyOccupation = ""
-                                applyReason = ""
-                                applyContact = ""
+                if !applyFeedback.isEmpty {
+                    TZInlineFeedbackBanner(message: applyFeedback, isWarning: applyFeedbackIsError)
+                }
+
+                HStack {
+                    Spacer()
+                    Button(isSubmittingApplication ? L10n.t("engines.vip.submitting") : L10n.t("engines.vip.submitApply")) {
+                        isSubmittingApplication = true
+                        applyFeedback = ""
+                        let contactSnapshot = applyContact
+                        Task {
+                            let res = await appState.submitVipCodeApplication(
+                                useCase: applyUseCase,
+                                occupation: applyOccupation,
+                                reason: applyReason,
+                                contact: contactSnapshot
+                            )
+                            await MainActor.run {
+                                isSubmittingApplication = false
+                                applyFeedbackIsError = !res.ok
+                                if res.ok {
+                                    let recipient = Self.resolvedVipApplicationRecipient(
+                                        contact: contactSnapshot,
+                                        accountEmail: appState.cloudUser?.email,
+                                        isGuestAccount: appState.cloudUser?.isGuestAccount ?? true
+                                    )
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        applySubmittedContact = recipient
+                                        applySubmitted = true
+                                        applyFeedback = ""
+                                        applyUseCase = ""
+                                        applyOccupation = ""
+                                        applyReason = ""
+                                        applyContact = ""
+                                    }
+                                } else {
+                                    applyFeedback = res.message
+                                }
                             }
                         }
                     }
+                    .buttonStyle(TZAccentButtonStyle(compact: false, capsule: true))
+                    .disabled(isSubmittingApplication)
                 }
-                .buttonStyle(TZAccentButtonStyle(compact: false, capsule: true))
-                .disabled(isSubmittingApplication)
+                .padding(.top, 4)
             }
-            .padding(.top, 4)
+            .padding(14)
+            .tzElevatedCard(cornerRadius: 12)
         }
-        .padding(14)
-        .tzElevatedCard(cornerRadius: 12)
     }
 
     @ViewBuilder

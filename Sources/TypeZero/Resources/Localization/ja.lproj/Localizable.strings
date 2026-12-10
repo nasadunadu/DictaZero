@@ -829,6 +829,8 @@
 "engines.vip.field.contactPlaceholder" = "メールアドレス等（任意）";
 "engines.vip.submitting" = "送信中…";
 "engines.vip.submitApply" = "申請を送信";
+"engines.vip.applySuccessTitle" = "申請が完了しました";
+"engines.vip.applySuccessDesc" = "承認後、引き換えコードをメールでお送りします。受信トレイをご確認ください。";
 "engines.vip.serviceTitle" = "公式設定不要AIサービス";
 "engines.vip.serviceActiveDesc" = "有効化済み（%@）。未使用枠はそのまま繰越され、APIキー不要で利用できます。";
 "engines.vip.serviceExhaustedDesc" = "利用枠が上限に達しました。「公式AI無料枠を申請」から追加枠をご申請ください。";
