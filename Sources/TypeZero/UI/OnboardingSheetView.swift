@@ -741,32 +741,28 @@ struct OnboardingSheetView: View {
                     iconFg: Color(red: 0.98, green: 0.78, blue: 0.24),
                     title: "使用 \(L10n.t("brand.shortName"))官方自研大模型",
                     badge: "推荐",
-                    subtitle: "免配置 API Key，输入兑换码永久累加使用，用完续兑即可"
+                    subtitle: "免配置 API Key；注册账号后即可直接向作者申请免费配额，通过即刻生效"
                 ) {
                     withAnimation(.easeOut(duration: 0.15)) { engineChoice = .official }
                 }
 
                 if engineChoice == .official {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 8) {
-                            TextField("有官方兑换码？直接粘贴（如 TZV-XXXX-XXXX，可稍后）", text: $appState.vipRedeemCodeInput)
-                                .tzRecessedInput(compact: true)
-                                .font(TZFont.mono(12, weight: .medium))
-                                .onSubmit {
-                                    Task { _ = await appState.redeemVipCode() }
-                                }
-                            Button(appState.isRedeemingVipCode ? "兑换中…" : "立即兑换") {
-                                Task { _ = await appState.redeemVipCode() }
-                            }
-                            .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
-                            .disabled(appState.isRedeemingVipCode)
-                        }
-                        if !appState.vipRedeemFeedback.isEmpty {
-                            TZInlineFeedbackBanner(message: appState.vipRedeemFeedback, isWarning: appState.vipRedeemIsError)
-                        }
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.shield.fill")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(TZTheme.accent)
+                        Text(
+                            appState.isRegisteredCloudUser
+                                ? "已登录账号（\(appState.cloudUser?.email ?? "")），完成引导后即可在「语音/文字引擎」直接申请免费配额"
+                                : "仅面向已注册用户发放配额：完成引导后在「语音/文字引擎」先注册账号，即可直接申请"
+                        )
+                        .font(.system(size: 12))
+                        .foregroundStyle(TZTheme.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .background(TZTheme.accentSoft.opacity(scheme == .dark ? 0.25 : 0.45))
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }

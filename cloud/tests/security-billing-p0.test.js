@@ -148,7 +148,23 @@ test("TypeZero Cloud P0 Security, Billing & Admin Contract Regression", async (t
     assert.equal(grantedUser.trial_llm_quota_count, 0);
     assert.equal(grantedUser.trial_expires_at, null);
 
-    // Idempotent VIP application approve: double-clicking approve returns same code without minting a second one
+    // Idempotent VIP application approve: registered user receives quota once; unregistered application is rejected with 400
+    const unregAppRow = db.createVipCodeApplication({
+      deviceId: "dev-p0-unreg",
+      userEmail: "",
+      contact: "",
+      occupation: "Guest",
+      useCase: "Dictation",
+      reason: "Unregistered test",
+      kind: "monthly",
+    });
+    const unregApprove = await fetch(`${base}/api/admin/vip-applications/${unregAppRow.id}/approve`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({ amountCny: 5 }),
+    });
+    assert.equal(unregApprove.status, 400);
+
     const appRow = db.createVipCodeApplication({
       deviceId: "dev-p0-4",
       userEmail: "p04@example.com",
@@ -164,6 +180,7 @@ test("TypeZero Cloud P0 Security, Billing & Admin Contract Regression", async (t
       body: JSON.stringify({ amountCny: 5 }),
     })).json();
     assert.equal(firstApprove.ok, true);
+    assert.equal(firstApprove.autoRedeemed, true);
     const secondApprove = await (await fetch(`${base}/api/admin/vip-applications/${appRow.id}/approve`, {
       method: "POST",
       headers: adminHeaders,

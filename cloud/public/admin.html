@@ -142,6 +142,43 @@
       flex-wrap: wrap;
       flex-shrink: 0;
     }
+    .reject-panel {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(239, 68, 68, 0.06);
+      border: 1px solid rgba(239, 68, 68, 0.22);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .reject-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .reject-chip {
+      background: #fff;
+      color: var(--ink);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 3px 9px;
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .reject-chip:hover {
+      border-color: var(--red);
+      color: var(--red);
+    }
+    .reject-note-box {
+      margin-top: 6px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: rgba(239, 68, 68, 0.08);
+      color: #b91c1c;
+      font-size: 12px;
+    }
 
     .pill {
       display: inline-flex;
@@ -257,8 +294,8 @@
     <header>
       <div class="brand">
         <div>
-          <div class="brand-title">言说输入法 · 申请审核与发码台</div>
-          <div class="brand-sub">¥5 高值保护 · 未用完自然延续 · 一键生成并直充推送到对方软件</div>
+          <div class="brand-title">言说输入法 · 配额审批台</div>
+          <div class="brand-sub">仅面向已注册用户 · 通过直接入账生效 · 不通过可附理由同步反馈至用户端</div>
         </div>
       </div>
       <div class="header-actions" id="topActions">
@@ -291,7 +328,7 @@
             ⚡ 需要我处理的申请
             <span id="pendingCountBadge" class="badge-count zero">0</span>
           </h2>
-          <span style="font-size:12px;color:var(--muted);">点一下即可生成 ¥5 高值码并直接激活推送到对方账户</span>
+          <span style="font-size:12px;color:var(--muted);">通过即直接向对方注册账号发放配额；不通过可填写理由并反馈至用户端</span>
         </div>
         <div id="pendingApplicationsList" class="app-list"></div>
       </div>
@@ -303,7 +340,7 @@
             ✅ 已处理的申请
             <span id="doneCountBadge" class="pill ok">0</span>
           </h2>
-          <span style="font-size:12px;color:var(--muted);">已发码 / 已直充记录，支持一键复制话术或再次补发</span>
+          <span style="font-size:12px;color:var(--muted);">已通过直发与未通过记录（含拒绝理由）</span>
         </div>
         <div id="doneApplicationsList" class="app-list"></div>
       </div>
@@ -508,32 +545,47 @@
         document.getElementById("pendingApplicationsList").innerHTML = pendingApps.length === 0
           ? `<div class="empty-state">🎉 太棒了！当前没有待处理的申请，有新申请时会第一时间在飞书通知你。</div>`
           : pendingApps.map((a) => {
-              const displayWho = a.user_email || a.contact || "免登录设备用户";
+              const displayWho = a.user_email || a.contact || "未绑定账号";
               const kindBadge = a.kind === "topup"
-                ? `<span class="pill warn">🔥 份额用完 · 申请补充</span>`
+                ? `<span class="pill warn">🔥 额度不足 · 申请补充</span>`
                 : `<span class="pill violet">✨ 首次申请</span>`;
-              const canAutoCredit = Boolean(a.user_email || (a.contact && a.contact.includes("@")) || a.device_id);
               return `
-                <div class="app-card" id="app-card-${a.id}">
-                  <div class="app-info">
-                    <div class="app-top">
-                      <span class="app-user">${escapeHtml(displayWho)}</span>
-                      ${kindBadge}
-                      <span class="mono" style="color:var(--muted);font-size:11.5px;">${fmtTime(a.created_at)}</span>
+                <div class="app-card" id="app-card-${a.id}" style="flex-direction:column;align-items:stretch;">
+                  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;">
+                    <div class="app-info">
+                      <div class="app-top">
+                        <span class="app-user">${escapeHtml(displayWho)}</span>
+                        ${kindBadge}
+                        <span class="mono" style="color:var(--muted);font-size:11.5px;">${fmtTime(a.created_at)}</span>
+                      </div>
+                      <div class="app-meta">
+                        <strong>职业：</strong>${escapeHtml(a.occupation || "-")}
+                        &nbsp;·&nbsp;
+                        <strong>场景：</strong>${escapeHtml(a.use_case || "-")}
+                      </div>
+                      <div class="app-reason">「${escapeHtml(a.reason || "未填理由")}」</div>
                     </div>
-                    <div class="app-meta">
-                      <strong>职业：</strong>${escapeHtml(a.occupation || "-")}
-                      &nbsp;·&nbsp;
-                      <strong>场景：</strong>${escapeHtml(a.use_case || "-")}
-                      ${a.contact && a.contact !== displayWho ? `&nbsp;·&nbsp;<strong>联系：</strong><span class="mono">${escapeHtml(a.contact)}</span>` : ""}
+                    <div class="app-actions" style="flex-direction:column;align-items:stretch;min-width:170px;">
+                      <div class="row" style="gap:6px;">
+                        <label style="font-size:11.5px;color:var(--muted);white-space:nowrap;">配额 ¥</label>
+                        <input id="approve-amt-${a.id}" type="number" step="1" min="0.5" max="10000" value="5" style="width:72px;padding:6px 8px;" />
+                      </div>
+                      <button class="big-cta" onclick="approveApplication(${a.id}, this)">✅ 通过并直发配额</button>
+                      <button class="danger" onclick="toggleRejectPanel(${a.id})">❌ 不通过</button>
                     </div>
-                    <div class="app-reason">「${escapeHtml(a.reason || "未填理由")}」</div>
                   </div>
-                  <div class="app-actions">
-                    ${canAutoCredit
-                      ? `<button class="big-cta" onclick="approveApplication(${a.id}, true, this)">⚡ 生成码并推送给对方</button>`
-                      : `<button class="big-cta" onclick="approveApplication(${a.id}, false, this)">⚡ 生成兑换码并复制</button>`}
-                    ${canAutoCredit ? `<button class="sec" onclick="approveApplication(${a.id}, false, this)">仅生成码</button>` : ""}
+                  <div id="reject-panel-${a.id}" class="reject-panel hidden">
+                    <div style="font-size:12px;font-weight:600;color:#b91c1c;">填写不通过理由（将直接显示在用户软件界面）：</div>
+                    <div class="reject-chips">
+                      <button type="button" class="reject-chip" onclick="fillRejectReason(${a.id}, '请补充更具体的使用场景与高频输入需求后再申请')">场景过简</button>
+                      <button type="button" class="reject-chip" onclick="fillRejectReason(${a.id}, '当前免费配额池暂满，请过几天再重新提交申请')">暂满稍后</button>
+                      <button type="button" class="reject-chip" onclick="fillRejectReason(${a.id}, '请先使用本人常用邮箱完成注册后再申请')">请用常用邮箱</button>
+                    </div>
+                    <div class="row">
+                      <input id="reject-reason-${a.id}" type="text" placeholder="请输入给用户的具体反馈理由…" style="flex:1;min-width:220px;" onkeydown="if(event.key==='Enter')rejectApplication(${a.id})" />
+                      <button class="danger" id="reject-submit-${a.id}" onclick="rejectApplication(${a.id})">确认不通过</button>
+                      <button class="sec" onclick="toggleRejectPanel(${a.id})">取消</button>
+                    </div>
                   </div>
                 </div>
               `;
@@ -544,27 +596,24 @@
         document.getElementById("doneApplicationsList").innerHTML = doneApps.length === 0
           ? `<div class="empty-state">暂无已处理记录。</div>`
           : doneApps.map((a) => {
-              const displayWho = a.user_email || a.contact || "免登录设备用户";
-              const statusText = a.status === "approved" ? "✓ 已直充到对方软件" : "✓ 已生成待兑换";
-              const shareText = a.status === "approved"
-                ? `你的言说输入法（DictaZero）自研大模型已审核通过并直接激活到账（编号 ${a.issued_code || ""}）！打开软件点一下「刷新」或直接开口说话就能畅用，未用完自然延续不过期～`
-                : `这是你的言说输入法（DictaZero）自研大模型 VIP 兑换码：${a.issued_code || ""}（畅用不限次，未用完自然延续不过期）。打开软件「语音/文字引擎 → 言说自研大模型」粘贴兑换即可！`;
+              const displayWho = a.user_email || a.contact || "未绑定账号";
+              const isRejected = a.status === "rejected";
+              const amountText = Number(a.granted_amount_cny || 0) > 0 ? ` · ¥${Number(a.granted_amount_cny).toFixed(2)}` : "";
+              const statusPill = isRejected
+                ? `<span class="pill red">✕ 未通过</span>`
+                : `<span class="pill ok">✓ 已通过并直发配额${amountText}</span>`;
               return `
                 <div class="app-card done">
                   <div class="app-info">
                     <div class="app-top">
                       <span class="app-user" style="font-size:14px;">${escapeHtml(displayWho)}</span>
-                      <span class="pill ok">${statusText}</span>
-                      ${a.issued_code ? `<span class="mono" style="color:var(--violet);font-weight:600;">${escapeHtml(a.issued_code)}</span>` : ""}
-                      <span class="mono" style="color:var(--muted);font-size:11.5px;">${fmtTime(a.created_at)}</span>
+                      ${statusPill}
+                      <span class="mono" style="color:var(--muted);font-size:11.5px;">${fmtTime(a.reviewed_at || a.created_at)}</span>
                     </div>
                     <div class="app-meta" style="font-size:12px;color:var(--muted);">
                       职业：${escapeHtml(a.occupation || "-")} · 场景：${escapeHtml(a.use_case || "-")} · 理由：${escapeHtml(a.reason || "-")}
                     </div>
-                  </div>
-                  <div class="app-actions">
-                    <button class="sec" onclick="copyText(${JSON.stringify(shareText)}, '已复制通知话术')">复制通知话术 📋</button>
-                    <button class="sec" onclick="approveApplication(${a.id}, true, this)">再补 ¥5</button>
+                    ${isRejected && a.review_note ? `<div class="reject-note-box"><strong>拒绝理由：</strong>${escapeHtml(a.review_note)}</div>` : ""}
                   </div>
                 </div>
               `;
@@ -672,32 +721,81 @@
       }
     }
 
-    async function approveApplication(appId, autoRedeem, btnEl) {
+    function toggleRejectPanel(appId) {
+      const el = document.getElementById(`reject-panel-${appId}`);
+      if (!el) return;
+      el.classList.toggle("hidden");
+      if (!el.classList.contains("hidden")) {
+        const input = document.getElementById(`reject-reason-${appId}`);
+        if (input) input.focus();
+      }
+    }
+
+    function fillRejectReason(appId, text) {
+      const input = document.getElementById(`reject-reason-${appId}`);
+      if (input) {
+        input.value = text;
+        input.focus();
+      }
+    }
+
+    async function approveApplication(appId, btnEl) {
+      const amtInput = document.getElementById(`approve-amt-${appId}`);
+      const amountCny = Number(amtInput ? amtInput.value : 5);
+      if (!Number.isFinite(amountCny) || amountCny < 0.5 || amountCny > 10000) {
+        alert("请输入有效配额上限（0.5 ~ 10000 元）");
+        return;
+      }
       if (btnEl) {
         btnEl.disabled = true;
-        btnEl.textContent = "处理中…";
+        btnEl.textContent = "发放中…";
       }
       try {
         const res = await api(`/api/admin/vip-applications/${appId}/approve`, {
           method: "POST",
-          body: JSON.stringify({ amountCny: 5, autoRedeem }),
+          body: JSON.stringify({ amountCny }),
         });
-        try { await navigator.clipboard.writeText(res.shareText || res.vipCode?.code || ""); } catch (_) {}
-        const msg = res.autoRedeemed
-          ? `🚀 已生成 <span class="mono">${escapeHtml(res.vipCode?.code || "")}</span> 并<strong>直接推送激活到 ${escapeHtml(res.creditedAccount || "对方软件")}</strong>！对方刷新或直接说话即可畅用（通知话术已自动复制）。`
-          : `🎉 已生成兑换码 <span class="mono">${escapeHtml(res.vipCode?.code || "")}</span>（通知话术已自动复制，直接发给对方兑换）。`;
         showBanner(`
-          <div style="flex:1;line-height:1.5;">${msg}</div>
-          <div class="row">
-            <button class="sec" onclick="copyText(${JSON.stringify(res.shareText || "")}, '已再次复制通知话术')">再次复制话术</button>
-            <button class="sec" onclick="document.getElementById('actionBanner').classList.add('hidden')">知道了</button>
-          </div>
+          <div style="flex:1;line-height:1.5;">✅ ${escapeHtml(res.message || "审核已通过并直接发放配额，用户端自动生效。")}</div>
+          <button class="sec" onclick="document.getElementById('actionBanner').classList.add('hidden')">知道了</button>
         `);
         await loadOverview();
       } catch (e) {
         if (btnEl) {
           btnEl.disabled = false;
-          btnEl.textContent = autoRedeem ? "⚡ 生成码并推送给对方" : "仅生成码";
+          btnEl.textContent = "✅ 通过并直发配额";
+        }
+        alert("操作失败：" + e.message);
+      }
+    }
+
+    async function rejectApplication(appId) {
+      const input = document.getElementById(`reject-reason-${appId}`);
+      const btn = document.getElementById(`reject-submit-${appId}`);
+      const reason = String(input ? input.value : "").trim();
+      if (!reason) {
+        alert("请先填写不通过理由，将直接反馈给申请用户");
+        if (input) input.focus();
+        return;
+      }
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "提交中…";
+      }
+      try {
+        const res = await api(`/api/admin/vip-applications/${appId}/reject`, {
+          method: "POST",
+          body: JSON.stringify({ reason }),
+        });
+        showBanner(`
+          <div style="flex:1;line-height:1.5;">✕ ${escapeHtml(res.message || "已标记为不通过并同步反馈理由。")}</div>
+          <button class="sec" onclick="document.getElementById('actionBanner').classList.add('hidden')">知道了</button>
+        `);
+        await loadOverview();
+      } catch (e) {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "确认不通过";
         }
         alert("操作失败：" + e.message);
       }

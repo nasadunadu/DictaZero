@@ -695,7 +695,23 @@ function evaluateUserTrial(row, nowMs = Date.now()) {
   };
 }
 
-function formatUserPublic(row, redemptions = undefined) {
+function formatVipApplicationPublic(row) {
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    kind: row.kind || "monthly",
+    status: row.status || "pending",
+    occupation: row.occupation || "",
+    useCase: row.use_case || "",
+    reason: row.reason || "",
+    reviewNote: row.review_note || "",
+    grantedAmountCny: Number(row.granted_amount_cny || 0),
+    createdAt: row.created_at || null,
+    reviewedAt: row.reviewed_at || null,
+  };
+}
+
+function formatUserPublic(row, redemptions = undefined, latestApplication = undefined) {
   if (!row) return null;
   const trial = evaluateUserTrial(row);
   const payload = {
@@ -714,6 +730,9 @@ function formatUserPublic(row, redemptions = undefined) {
   };
   if (Array.isArray(redemptions)) {
     payload.redemptions = redemptions;
+  }
+  if (latestApplication) {
+    payload.latestApplication = formatVipApplicationPublic(latestApplication);
   }
   return payload;
 }
@@ -1062,13 +1081,16 @@ async function createApp(customDbPath, options = {}) {
     }
 
     const redemptions = db.listUserVipRedemptions(user.id, 10).map(formatVipRedeemPublic);
+    const latestApplication = !CloudDB.isGuestEmail(user.email)
+      ? db.findLatestVipCodeApplicationForUser({ userEmail: user.email })
+      : null;
     const token = signJwt({ uid: user.id, email: user.email });
     res.json({
       ok: true,
       token,
       isNew,
       grantedTrial,
-      user: formatUserPublic(user, redemptions),
+      user: formatUserPublic(user, redemptions, latestApplication),
     });
   });
 
@@ -1225,9 +1247,12 @@ async function createApp(customDbPath, options = {}) {
   app.get("/api/me", requireUser, (req, res) => {
     const budget = db.getBudgetSnapshot();
     const redemptions = db.listUserVipRedemptions(req.user.id, 10).map(formatVipRedeemPublic);
+    const latestApplication = !CloudDB.isGuestEmail(req.user.email)
+      ? db.findLatestVipCodeApplicationForUser({ userEmail: req.user.email })
+      : null;
     res.json({
       ok: true,
-      user: formatUserPublic(req.user, redemptions),
+      user: formatUserPublic(req.user, redemptions, latestApplication),
       cloudAvailable: budget.withinBudget && Boolean(effectiveVolcKey) && Boolean(effectiveDeepseekKey),
     });
   });
@@ -1287,16 +1312,35 @@ async function createApp(customDbPath, options = {}) {
   });
 
   // ---------- 4b. Apply for Official VIP Redeem Code (User Survey -> DB + Feishu) ----------
+  // ---------- 4a-2. Direct Official AI Quota Application (Registered Users Only -> Author Approval -> Direct Credit) ----------
   app.post("/api/vip/apply", async (req, res) => {
     const ip = getClientIp(req);
-    if (!checkRateLimit(`vip_apply:${ip}`, 8, 3600_000)) {
+    if (!checkRateLimit(`vip_apply:${ip}`, 12, 3600_000)) {
       return res.status(429).json({ error: "申请提交过于频繁，请稍后再试" });
+    }
+
+    let applicantUser = null;
+    const auth = String(req.headers.authorization || "");
+    if (auth.startsWith("Bearer ")) {
+      const claims = verifyJwt(auth.slice(7).trim());
+      if (claims?.uid) {
+        const u = db.findUserById(claims.uid);
+        if (u && !u.is_banned) {
+          applicantUser = u;
+        }
+      }
+    }
+
+    // Strict Registered-Users-Only Policy: quota applications require a signed-in registered account.
+    if (!applicantUser || CloudDB.isGuestEmail(applicantUser.email)) {
+      return res.status(401).json({
+        error: "请先注册并登录账号后再申请免费自研大模型额度（仅面向已注册用户发放配额）。",
+      });
     }
 
     const useCase = String(req.body?.useCase || "").trim();
     const occupation = String(req.body?.occupation || "").trim();
     const reason = String(req.body?.reason || "").trim();
-    const contact = String(req.body?.contact || "").trim();
     const deviceId = String(req.body?.deviceId || "").trim();
 
     if (!useCase) {
@@ -1309,118 +1353,69 @@ async function createApp(customDbPath, options = {}) {
       return res.status(400).json({ error: "请填写申请理由" });
     }
 
-    let userEmail = "";
-    let applicantUser = null;
-    const auth = String(req.headers.authorization || "");
-    if (auth.startsWith("Bearer ")) {
-      const claims = verifyJwt(auth.slice(7).trim());
-      if (claims?.uid) {
-        const u = db.findUserById(claims.uid);
-        if (u) {
-          applicantUser = u;
-          if (!CloudDB.isGuestEmail(u.email)) {
-            userEmail = u.email;
-          }
-        }
-      }
-    }
-    if (!applicantUser && deviceId) {
-      applicantUser = db.findUserByDeviceId(deviceId);
-    }
-    if (!applicantUser && contact && contact.includes("@")) {
-      applicantUser = db.findUserByEmail(contact);
-    }
-
-    const effectiveContact = contact || userEmail;
-    const applicantTrial = applicantUser ? evaluateUserTrial(applicantUser) : null;
-    const hasUsableQuota = Boolean(applicantTrial && (applicantTrial.canUseAsr || applicantTrial.canUseLlm));
+    const userEmail = applicantUser.email;
+    const applicantTrial = evaluateUserTrial(applicantUser);
+    const hasUsableQuota = Boolean(applicantTrial.canUseAsr || applicantTrial.canUseLlm);
     const isNearLimitTopup = Boolean(
       hasUsableQuota &&
       Number.isFinite(applicantTrial.remainingPercent) &&
       applicantTrial.remainingPercent <= 10
     );
     const isExhaustedTopup = Boolean(
-      applicantTrial &&
-      (applicantTrial.status === "exhausted" || applicantTrial.status === "expired" || isNearLimitTopup)
+      applicantTrial.status === "exhausted" || applicantTrial.status === "expired" || isNearLimitTopup
     );
 
     // 1) If user STILL has > 10% remaining quota (used < 90%) -> naturally carries over; allow early top-up once used >= 90%
     if (hasUsableQuota && !isNearLimitTopup) {
       return res.status(429).json({
-        error: "您当前份额尚有剩余（长期有效、自然延续，无需重复申请），等已用超过 90% 或用完后再来申请补充份额即可。",
+        error: "您当前配额尚有剩余（长期有效、自然延续，无需重复申请），等已用超过 90% 或用完后再来申请补充即可。",
       });
     }
 
-    // 2) Debounce duplicate pending applications (before author issues a new code)
-    const recentApp = db.findRecentVipCodeApplication({
-      deviceId,
-      userEmail,
-      contact: effectiveContact,
-      withinDays: 30,
-    });
-    const redemptions = applicantUser ? db.listUserVipRedemptions(applicantUser.id, 1) : [];
-    const lastRedeemMs = redemptions[0]?.redeemed_at ? Date.parse(redemptions[0].redeemed_at) : 0;
-
-    if (recentApp) {
-      const lastMs = Date.parse(recentApp.created_at);
-      if (isExhaustedTopup) {
-        // User exhausted their ¥5 ceiling (even within 30 days): allow top-up re-application,
-        // only debounce rapid re-clicks within 24h when no newer code has been redeemed yet.
-        const alreadyPendingTopup =
-          recentApp.kind === "topup" &&
-          Number.isFinite(lastMs) &&
-          Date.now() - lastMs < 24 * 3600_000 &&
-          !(Number.isFinite(lastRedeemMs) && lastRedeemMs > lastMs);
-        if (alreadyPendingTopup) {
-          return res.status(429).json({
-            error: "您已提交过补充份额申请，请耐心等待作者审核发放新码。",
-            lastAppliedAt: recentApp.created_at,
-          });
-        }
-      } else {
-        // First-time applicant who hasn't redeemed any code yet: debounce duplicate submissions within 7 days
-        if (Number.isFinite(lastMs) && Date.now() - lastMs < 7 * 86400_000) {
-          return res.status(429).json({
-            error: "您已提交过兑换码申请，请耐心等待作者审核发放（无需重复提交）。",
-            lastAppliedAt: recentApp.created_at,
-          });
-        }
-      }
+    // 2) Block duplicate submission ONLY while an existing pending application is awaiting review.
+    //    If a previous application was rejected or already approved, the user can immediately submit a new one.
+    const pendingApp = db.findPendingVipCodeApplicationForUser({ userEmail });
+    if (pendingApp) {
+      return res.status(429).json({
+        error: "您已提交过配额申请，正在等待作者审核反馈，无需重复提交。",
+        lastAppliedAt: pendingApp.created_at,
+        application: formatVipApplicationPublic(pendingApp),
+      });
     }
 
     const row = db.createVipCodeApplication({
       deviceId,
       userEmail,
-      contact: effectiveContact,
+      contact: userEmail,
       occupation,
       useCase,
       reason,
       kind: isExhaustedTopup ? "topup" : "monthly",
     });
 
-    // Fire-and-forget Feishu notification to author
+    // Fire-and-forget Feishu notification to author (direct admin approval, zero email codes)
+    const redemptions = db.listUserVipRedemptions(applicantUser.id, 1);
+    const lastRedeemMs = redemptions[0]?.redeemed_at ? Date.parse(redemptions[0].redeemed_at) : 0;
     const daysSinceLastRedeem = Number.isFinite(lastRedeemMs) && lastRedeemMs > 0
       ? Math.max(1, Math.round((Date.now() - lastRedeemMs) / 86400_000))
       : null;
     const speedTag = isExhaustedTopup && daysSinceLastRedeem !== null && daysSinceLastRedeem <= 30
-      ? `（⚡ ${daysSinceLastRedeem} 天内用完 ¥5 高值）`
+      ? `（⚡ ${daysSinceLastRedeem} 天内用完）`
       : "";
-    const usageNote = applicantUser && applicantTrial
-      ? `累计语音 ${applicantTrial.asrUsedMinutes} 分钟 · 润色 ${applicantTrial.llmUsedCount} 次 · 累计成本 ¥${(Number(applicantUser.total_used_micro_cny || 0) / MICRO_PER_CNY).toFixed(2)}`
-      : "";
+    const usageNote = `累计语音 ${applicantTrial.asrUsedMinutes} 分钟 · 润色 ${applicantTrial.llmUsedCount} 次 · 累计成本 ¥${(Number(applicantUser.total_used_micro_cny || 0) / MICRO_PER_CNY).toFixed(2)}`;
     const markdown = [
-      `**类型**：${isExhaustedTopup ? (isNearLimitTopup ? `🔥 份额已用超 90% · 提前申请补充份额${speedTag}（需手动重发）` : `🔥 份额已用完 · 申请补充份额${speedTag}（需手动重发）`) : "首次兑换码申请（¥5.00 总额高值保护 · 没用完自然延续）"}`,
-      ...(usageNote ? [`**当前用量**：${usageNote}`] : []),
+      `**注册账号**：${userEmail}`,
+      `**类型**：${isExhaustedTopup ? (isNearLimitTopup ? `🔥 额度已用超 90% · 提前申请补充配额${speedTag}` : `🔥 额度已用完 · 申请补充配额${speedTag}`) : "✨ 首次申请免费自研大模型配额"}`,
+      `**当前用量**：${usageNote}`,
       `**职业**：${occupation}`,
       `**使用场景**：${useCase}`,
       `**申请理由**：${reason}`,
-      `**联系方式**：${row.contact || "未填写"}`,
-      `[👉 点此免密直达管理后台一键发码](${buildFeishuAdminUrl()})`,
+      `[👉 进入后台审批（通过直接发放配额 / 填写不通过理由）](${buildFeishuAdminUrl()})`,
     ].join("\n");
 
     const feishuTitle = isExhaustedTopup
-      ? (isNearLimitTopup ? `🔥 份额已用超 90%·提前申请补充份额${speedTag}` : `🔥 份额已用完·申请补充份额${speedTag}`)
-      : "📩 收到新的官方兑换码申请";
+      ? (isNearLimitTopup ? `🔥 额度已用超 90%·申请补充配额${speedTag}` : `🔥 额度已用完·申请补充配额${speedTag}`)
+      : "📩 收到新的自研大模型配额申请";
     if (typeof options.onFeishuNotify === "function") {
       Promise.resolve(options.onFeishuNotify({ title: feishuTitle, markdown, application: row })).catch(() => {});
     } else if (resolveFeishuConfig().anyReady) {
@@ -1434,10 +1429,10 @@ async function createApp(customDbPath, options = {}) {
     res.json({
       ok: true,
       kind: row.kind,
-      application: row,
+      application: formatVipApplicationPublic(row),
       message: isExhaustedTopup
-        ? "补充份额申请已发送给作者！审核通过后将为你重新发放新兑换码。"
-        : "申请已发送给作者！审核通过后将为你发放官方兑换码（未用完自然延续，用完后再来申请补充）。",
+        ? "补充配额申请已发送给作者，请等待审核反馈；通过后配额将直接生效。"
+        : "申请已发送给作者，请等待审核反馈；通过后配额将直接生效。",
     });
   });
 
@@ -1805,76 +1800,89 @@ async function createApp(customDbPath, options = {}) {
     if (!appRow) {
       return res.status(404).json({ error: "申请记录不存在" });
     }
-    // Idempotency guard: if this application was already approved/issued, return existing code without issuing a duplicate!
+    // Idempotency guard: if this application was already approved, return existing result without crediting twice!
     if ((appRow.status === "approved" || appRow.status === "issued") && appRow.issued_code) {
       const existingCodeRow = db.findVipRedeemCode(appRow.issued_code);
-      const alreadyAutoRedeemed = appRow.status === "approved";
       return res.json({
         ok: true,
         idempotent: true,
-        autoRedeemed: alreadyAutoRedeemed,
-        creditedAccount: existingCodeRow?.redeemed_by_email || "",
+        autoRedeemed: appRow.status === "approved",
+        creditedAccount: existingCodeRow?.redeemed_by_email || appRow.user_email || "",
+        grantedAmountCny: Number(appRow.granted_amount_cny || existingCodeRow?.amount_cny || 0),
         vipCode: existingCodeRow ? formatVipRedeemPublic(existingCodeRow) : { code: appRow.issued_code },
-        application: appRow,
-        shareText: `你的言说输入法（DictaZero）VIP 兑换码：${appRow.issued_code}`,
-        message: `该申请已处理（编号 ${appRow.issued_code}），未重复发码。`,
+        application: formatVipApplicationPublic(appRow),
+        message: `该申请已审核通过并直发配额（${appRow.user_email || existingCodeRow?.redeemed_by_email || ""}），未重复发放。`,
       });
     }
+    if (appRow.status === "rejected") {
+      return res.status(409).json({ error: "该申请已标记为不通过，请等待用户重新提交申请" });
+    }
+
     const amountCny = Number(req.body?.amountCny ?? 5);
     if (!Number.isFinite(amountCny) || amountCny < 0.5 || amountCny > 10_000) {
-      return res.status(400).json({ error: "请输入有效高值上限（0.5 ~ 10000 元）" });
+      return res.status(400).json({ error: "请输入有效配额上限（0.5 ~ 10000 元）" });
     }
-    const autoRedeem = req.body?.autoRedeem !== false;
+
+    // Strict Registered-Users-Only Direct Grant (no email code flow)
+    let targetUser = null;
+    if (appRow.user_email) {
+      targetUser = db.findUserByEmail(appRow.user_email);
+    }
+    if (!targetUser && appRow.contact && appRow.contact.includes("@")) {
+      targetUser = db.findUserByEmail(appRow.contact);
+    }
+    if (!targetUser || CloudDB.isGuestEmail(targetUser.email)) {
+      return res.status(400).json({
+        error: "该申请未关联已注册账号，仅支持直接为已注册用户发放配额（可将其标记为不通过并提示先注册）。",
+      });
+    }
+
+    const reviewNote = String(req.body?.reviewNote || "").trim().slice(0, 300);
     const note = String(
-      req.body?.note || `${appRow.occupation || "用户"}${appRow.contact ? "·" + appRow.contact : ""}`,
+      req.body?.note || `审核直发·${appRow.occupation || "用户"}·${targetUser.email}`,
     ).trim().slice(0, 80);
 
     const [created] = db.createVipRedeemCodes({ count: 1, amountCny, note });
-    let autoRedeemed = false;
-    let creditedAccount = "";
-    let finalCodeRow = created;
-
-    if (autoRedeem) {
-      let targetUser = null;
-      if (appRow.user_email) {
-        targetUser = db.findUserByEmail(appRow.user_email);
-      }
-      if (!targetUser && appRow.contact && appRow.contact.includes("@")) {
-        targetUser = db.findUserByEmail(appRow.contact);
-      }
-      if (!targetUser && appRow.device_id) {
-        targetUser = db.findUserByDeviceId(appRow.device_id);
-      }
-      if (targetUser) {
-        const redeemedRes = db.redeemVipCode({ code: created.code, userId: targetUser.id });
-        if (redeemedRes.ok) {
-          autoRedeemed = true;
-          creditedAccount = CloudDB.isGuestEmail(targetUser.email) ? "本机免登录设备" : targetUser.email;
-          finalCodeRow = redeemedRes.codeRow;
-        }
-      }
+    const redeemedRes = db.redeemVipCode({ code: created.code, userId: targetUser.id });
+    if (!redeemedRes.ok) {
+      return res.status(500).json({ error: redeemedRes.error || "配额入账失败，请重试" });
     }
 
     const updatedApp = db.markVipCodeApplicationIssued(appRow.id, {
-      status: autoRedeemed ? "approved" : "issued",
+      status: "approved",
       issuedCode: created.code,
+      grantedAmountCny: amountCny,
+      reviewNote,
     });
-
-    const formattedCode = formatVipRedeemPublic(finalCodeRow);
-    const shareText = autoRedeemed
-      ? `你的言说输入法（DictaZero）自研大模型已审核通过并直接为你激活到账（账号：${creditedAccount}，编号 ${created.code}）！打开软件点一下「刷新」或直接开口说话就能畅用，未用完自然延续不过期～`
-      : `这是你的言说输入法（DictaZero）自研大模型 VIP 兑换码：${created.code}（畅用不限次，未用完自然延续不过期，用完后可再次申请补充）。打开软件「语音/文字引擎 → 言说自研大模型」，粘贴兑换即可免配置直用！`;
 
     res.json({
       ok: true,
-      autoRedeemed,
-      creditedAccount,
-      vipCode: formattedCode,
-      application: updatedApp,
-      shareText,
-      message: autoRedeemed
-        ? `已审核通过并自动直充到账（${creditedAccount}），对方软件刷新即可用！`
-        : `已生成兑换码 ${created.code}，请复制发给用户兑换。`,
+      autoRedeemed: true,
+      creditedAccount: targetUser.email,
+      grantedAmountCny: amountCny,
+      vipCode: formatVipRedeemPublic(redeemedRes.codeRow),
+      application: formatVipApplicationPublic(updatedApp),
+      message: `已通过审核并直接为 ${targetUser.email} 发放 ¥${amountCny.toFixed(2)} 配额，用户客户端自动生效。`,
+    });
+  });
+
+  app.post("/api/admin/vip-applications/:id/reject", requireAdmin, (req, res) => {
+    const appRow = db.findVipCodeApplicationById(req.params.id);
+    if (!appRow) {
+      return res.status(404).json({ error: "申请记录不存在" });
+    }
+    if (appRow.status === "approved" || appRow.status === "issued") {
+      return res.status(409).json({ error: "该申请已通过并发放配额，无法改为不通过" });
+    }
+    const reason = String(req.body?.reason || "").trim().slice(0, 300);
+    if (!reason) {
+      return res.status(400).json({ error: "请填写不通过理由，该理由将直接展示给申请用户" });
+    }
+    const updatedApp = db.markVipCodeApplicationRejected(appRow.id, { reviewNote: reason });
+    res.json({
+      ok: true,
+      application: formatVipApplicationPublic(updatedApp),
+      message: `已标记为不通过，拒绝理由将同步反馈至 ${appRow.user_email || appRow.contact || "用户"} 的客户端。`,
     });
   });
 
