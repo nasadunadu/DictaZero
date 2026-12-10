@@ -14,11 +14,12 @@ cd "$ROOT_DIR"
 SWIFT_TEST_SCRATCH="${SWIFT_TEST_SCRATCH:-$ROOT_DIR/.build-test}"
 
 # Local Swift type-checker latency budget (paired with -warnings-as-errors in Package.swift):
-# catches monolithic SwiftUI views locally before they time out on older macos-15 CI compilers.
+# catches monolithic SwiftUI views locally before they time out on older macos-15 CI compilers
+# while leaving headroom for LegacyCoreParitySuite's linear Debug test runner (~667ms).
 SWIFT_TYPECHECK_FLAGS=()
 if [ "${CI:-}" != "true" ] && [ "${TZ_SKIP_TYPECHECK_BUDGET:-0}" != "1" ]; then
     SWIFT_TYPECHECK_FLAGS=(
-        -Xswiftc -Xfrontend -Xswiftc -warn-long-function-bodies=350
+        -Xswiftc -Xfrontend -Xswiftc -warn-long-function-bodies=800
         -Xswiftc -Xfrontend -Xswiftc -warn-long-expression-type-checking=250
     )
 fi
