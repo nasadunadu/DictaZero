@@ -1458,6 +1458,9 @@ public enum SelfTestSuite {
             && EnginesView.resolvedVipApplicationRecipient(contact: "  user@example.com  ", accountEmail: "other@example.com", isGuestAccount: false) == "user@example.com"
             && EnginesView.resolvedVipApplicationRecipient(contact: "   ", accountEmail: "acct@example.com", isGuestAccount: false) == "acct@example.com"
             && EnginesView.resolvedVipApplicationRecipient(contact: "", accountEmail: "guest@device.local", isGuestAccount: true).isEmpty
+            && EnginesView.quotaUsageProgress(usedPercent: 0, isExhausted: false) == 0.0
+            && EnginesView.quotaUsageProgress(usedPercent: 35, isExhausted: false) == 0.35
+            && EnginesView.quotaUsageProgress(usedPercent: 12, isExhausted: true) == 1.0
             && AppState.shouldNotifyApplicationDecision(
                 latest: CloudVipApplicationStatus(id: 42, status: "approved", reviewedAt: "2026-12-10T06:00:00Z"),
                 previous: CloudVipApplicationStatus(id: 42, status: "pending"),

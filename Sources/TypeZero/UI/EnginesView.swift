@@ -55,6 +55,11 @@ struct EnginesView: View {
 
     // MARK: - Pure Testable Helpers
 
+    nonisolated static func quotaUsageProgress(usedPercent: Int, isExhausted: Bool) -> Double {
+        if isExhausted { return 1.0 }
+        return max(0.0, min(1.0, Double(usedPercent) / 100.0))
+    }
+
     nonisolated static func resolvedVipApplicationRecipient(
         contact: String,
         accountEmail: String?,
@@ -573,11 +578,11 @@ struct EnginesView: View {
                             Text(
                                 isExhausted
                                     ? "100%"
-                                    : (trial.isMonthlyUnlimited ? L10n.t("engines.vip.unlimitedActive") : L10n.f("engines.vip.usedPercent", trial.usedPercent))
+                                    : L10n.f("engines.vip.usedPercent", trial.usedPercent)
                             )
                             .font(TZFont.metric(14))
                             .foregroundStyle(
-                                (isNearLimit || isExhausted)
+                                (isNearLimit || isExhausted || trial.usedPercent >= 90)
                                     ? TZTheme.crimson
                                     : (trial.isUsable ? TZTheme.emerald : TZTheme.inkMuted)
                             )
@@ -609,8 +614,8 @@ struct EnginesView: View {
                     }
 
                     if !isNeverApplied {
-                        ProgressView(value: isExhausted ? 1.0 : (trial.isMonthlyUnlimited ? 1.0 : Double(trial.usedPercent) / 100.0))
-                            .tint((isNearLimit || isExhausted) ? TZTheme.crimson : (trial.isUsable ? TZTheme.accent : TZTheme.inkMuted))
+                        ProgressView(value: Self.quotaUsageProgress(usedPercent: trial.usedPercent, isExhausted: isExhausted))
+                            .tint((isNearLimit || isExhausted || trial.usedPercent >= 90) ? TZTheme.crimson : (trial.isUsable ? TZTheme.accent : TZTheme.inkMuted))
 
                         HStack(spacing: 14) {
                             if trial.isMonthlyUnlimited {
