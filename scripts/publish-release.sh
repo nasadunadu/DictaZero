@@ -12,6 +12,7 @@ NOTES=""
 NOTES_FILE=""
 SKIP_GIT=0
 DRY_RUN=0
+WAIT_CI=1
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -19,8 +20,9 @@ while [ $# -gt 0 ]; do
         --notes-file) NOTES_FILE="${2:-}"; shift 2 ;;
         --skip-git) SKIP_GIT=1; shift ;;
         --dry-run) DRY_RUN=1; shift ;;
+        --no-wait-ci) WAIT_CI=0; shift ;;
         -h|--help)
-            echo "Usage: $0 [--notes \"<markdown>\" | --notes-file <path>] [--skip-git] [--dry-run]"
+            echo "Usage: $0 [--notes \"<markdown>\" | --notes-file <path>] [--skip-git] [--no-wait-ci] [--dry-run]"
             exit 0
             ;;
         *) echo "Unknown argument: $1" >&2; exit 1 ;;
@@ -40,7 +42,7 @@ echo "=================================================================="
 echo "  TypeZero Concurrent Release Publisher · ${TAG} (Build ${BUILD})"
 echo "=================================================================="
 
-# 0. Pre-flight cryptographic & git hygiene gates
+# 0. Pre-flight cryptographic, CI health & git hygiene gates
 cur_branch="$(git branch --show-current)"
 if [ "$cur_branch" != "main" ]; then
     echo "✗ Refusing to publish from branch '${cur_branch}' (must be on 'main')." >&2
@@ -52,6 +54,13 @@ if [ -n "$tracked_dirty" ]; then
     echo "✗ Uncommitted tracked changes detected on 'main'. Commit release bump first:" >&2
     echo "$tracked_dirty" >&2
     exit 1
+fi
+
+# Block stacking a new release onto an already-red main GitHub Actions CI
+echo "==> [Publish 0/5] Checking GitHub Actions CI baseline on 'main'..."
+"$ROOT_DIR/scripts/check-ci-gate.sh" --pre-publish --branch main
+if [ "${ALLOW_RECOVERY_FROM_RED_CI:-0}" = "1" ]; then
+    WAIT_CI=1
 fi
 
 [ -s "$DMG_PATH" ] || { echo "✗ Notarized DMG not found: $DMG_PATH (run 'just package-dmg' first)" >&2; exit 1; }
@@ -80,7 +89,7 @@ echo "  ✓ Pre-flight OK: stapled ${DMG_NAME} (sha256=${DMG_SHA:0:12}...) match
 
 # 1. Push main + idempotent tag
 if [ "$SKIP_GIT" -eq 0 ]; then
-    echo "==> [Publish 1/4] Pushing 'main' & tag '${TAG}' to origin..."
+    echo "==> [Publish 1/5] Pushing 'main' & tag '${TAG}' to origin..."
     if [ "$DRY_RUN" -eq 1 ]; then
         echo "  [dry-run] git push origin main"
         echo "  [dry-run] git tag -a '${TAG}' -m 'TypeZero ${TAG} (Build ${BUILD})' (if missing) && git push origin '${TAG}'"
@@ -92,11 +101,11 @@ if [ "$SKIP_GIT" -eq 0 ]; then
         git push origin "$TAG"
     fi
 else
-    echo "==> [Publish 1/4] Skipping git push/tag (--skip-git)."
+    echo "==> [Publish 1/5] Skipping git push/tag (--skip-git)."
 fi
 
 # 2. Race-free concurrent upload: GitHub Release + ECS static site & DMG
-echo "==> [Publish 2/4] Uploading GitHub Release & ECS website/DMG in parallel..."
+echo "==> [Publish 2/5] Uploading GitHub Release & ECS website/DMG in parallel..."
 GH_LOG="$(mktemp -t tz_pub_gh)"
 ECS_LOG="$(mktemp -t tz_pub_ecs)"
 cleanup_logs() {
@@ -154,7 +163,7 @@ if [ "$GH_RC" -ne 0 ] || [ "$ECS_RC" -ne 0 ]; then
 fi
 
 # 3. Refresh cloud /api/version cache after BOTH origins have landed
-echo "==> [Publish 3/4] Refreshing cloud gateway service on ${REMOTE_HOST}..."
+echo "==> [Publish 3/5] Refreshing cloud gateway service on ${REMOTE_HOST}..."
 if [ "$DRY_RUN" -eq 1 ]; then
     echo "  [dry-run] ssh '${REMOTE_HOST}' 'sudo systemctl restart typezero-cloud.service'"
 else
@@ -164,13 +173,26 @@ else
 fi
 
 # 4. Unified live HTTP 200 probe (zero local lint duplication)
-echo "==> [Publish 4/4] Running unified live HTTP 200 probe..."
+echo "==> [Publish 4/5] Running unified live HTTP 200 probe..."
 if [ "$DRY_RUN" -eq 1 ]; then
     echo "  [dry-run] ./scripts/qa.sh --probe-only"
 else
     "$ROOT_DIR/scripts/qa.sh" --probe-only
 fi
 
+# 5. Verify GitHub Actions CI turns GREEN for the pushed HEAD commit
+if [ "$SKIP_GIT" -eq 0 ] && [ "$WAIT_CI" -eq 1 ]; then
+    HEAD_SHA="$(git rev-parse HEAD)"
+    echo "==> [Publish 5/5] Verifying GitHub Actions CI passes GREEN for ${HEAD_SHA:0:7}..."
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "  [dry-run] ./scripts/check-ci-gate.sh --wait-sha '${HEAD_SHA}'"
+    else
+        "$ROOT_DIR/scripts/check-ci-gate.sh" --wait-sha "$HEAD_SHA"
+    fi
+else
+    echo "==> [Publish 5/5] Skipping post-push CI wait (SKIP_GIT=${SKIP_GIT}, WAIT_CI=${WAIT_CI})."
+fi
+
 echo "=================================================================="
-echo "  ✅ TypeZero ${TAG} (Build ${BUILD}) published & verified live!"
+echo "  ✅ TypeZero ${TAG} (Build ${BUILD}) published & verified live + CI GREEN!"
 echo "=================================================================="

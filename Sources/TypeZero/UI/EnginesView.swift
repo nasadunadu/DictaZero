@@ -511,569 +511,9 @@ struct EnginesView: View {
 
         return VStack(alignment: .leading, spacing: 11) {
             if let user = appState.cloudUser {
-                let trial = user.effectiveTrial
-                let isExhausted = !trial.isUsable && trial.isEnded
-                let isNeverApplied = !trial.isUsable && !trial.isEnded
-                let statusDotColor: Color = {
-                    if isNeverApplied { return TZTheme.accent }
-                    if isNearLimit { return TZTheme.crimson }
-                    if isExhausted { return TZTheme.inkMuted }
-                    return TZTheme.emerald
-                }()
-
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(statusDotColor)
-                            .frame(width: 6.5, height: 6.5)
-
-                        Text(user.displayAccountName)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(TZTheme.inkPrimary)
-                            .lineLimit(1)
-
-                        if isNeverApplied {
-                            Text(L10n.t("engines.vip.notActivated"))
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(TZTheme.accent)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(TZTheme.accentSoft)
-                                .clipShape(Capsule())
-                        } else if isNearLimit {
-                            Text(L10n.f("engines.vip.nearLimitBadge", trial.usedPercent))
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(TZTheme.crimson)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(TZTheme.crimson.opacity(isDark ? 0.22 : 0.12))
-                                .clipShape(Capsule())
-                        } else if trial.isUsable {
-                            let badgeText: String = {
-                                if let days = trial.daysRemaining, days > 0 {
-                                    return L10n.f("sidebar.vip.daysLeft", days)
-                                }
-                                return L10n.t("engines.vip.permanentBadge")
-                            }()
-                            Text(badgeText)
-                                .font(TZFont.mono(10, weight: .semibold))
-                                .foregroundStyle(TZTheme.emerald)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(TZTheme.emeraldSoft)
-                                .clipShape(Capsule())
-                        } else {
-                            Text(trial.isExpired ? L10n.t("engines.vip.expired") : L10n.t("engines.vip.exhaustedBadge"))
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(TZTheme.amber)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(TZTheme.amberSoft)
-                                .clipShape(Capsule())
-                        }
-
-                        Spacer()
-
-                        if !isNeverApplied {
-                            Text(
-                                isExhausted
-                                    ? "100%"
-                                    : L10n.f("engines.vip.usedPercent", trial.usedPercent)
-                            )
-                            .font(TZFont.metric(14))
-                            .foregroundStyle(
-                                (isNearLimit || isExhausted || trial.usedPercent >= 90)
-                                    ? TZTheme.crimson
-                                    : (trial.isUsable ? TZTheme.emerald : TZTheme.inkMuted)
-                            )
-                        }
-
-                        Button {
-                            Task { await appState.refreshCloudAccount() }
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(TZTheme.inkSecondary)
-                                .frame(width: 24, height: 24)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(L10n.t("common.refresh"))
-
-                        if user.isGuestAccount {
-                            Button(L10n.t("engines.vip.bindEmailBtn")) {
-                                activeSheet = .officialVIP
-                            }
-                            .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
-                        } else {
-                            Button(L10n.t("engines.vip.logout")) {
-                                appState.logoutCloudAccount()
-                            }
-                            .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
-                        }
-                    }
-
-                    if !isNeverApplied {
-                        ProgressView(value: Self.quotaUsageProgress(usedPercent: trial.usedPercent, isExhausted: isExhausted))
-                            .tint((isNearLimit || isExhausted || trial.usedPercent >= 90) ? TZTheme.crimson : (trial.isUsable ? TZTheme.accent : TZTheme.inkMuted))
-
-                        HStack(spacing: 14) {
-                            if trial.isMonthlyUnlimited {
-                                Label(
-                                    L10n.f("engines.vip.monthlyAsrUsed", trial.asrUsedMinutes),
-                                    systemImage: "mic.fill"
-                                )
-                                Label(
-                                    L10n.f("engines.vip.monthlyLlmUsed", trial.llmUsedCount),
-                                    systemImage: "sparkles"
-                                )
-                            } else {
-                                Label(
-                                    L10n.f("engines.vip.asrQuota", trial.asrUsedMinutes, trial.asrQuotaMinutes),
-                                    systemImage: "mic.fill"
-                                )
-                                Label(
-                                    L10n.f("engines.vip.llmQuota", trial.llmUsedCount, trial.llmQuotaCount),
-                                    systemImage: "sparkles"
-                                )
-                            }
-                            Spacer()
-                        }
-                        .font(TZFont.mono(10.5))
-                        .foregroundStyle(isNearLimit ? TZTheme.crimson : TZTheme.inkMuted)
-                    }
-                }
-
-                if let notice = appState.vipApplicationNotice {
-                    HStack(spacing: 8) {
-                        Image(systemName: notice.isApproved ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(notice.isApproved ? TZTheme.emerald : TZTheme.crimson)
-                        Text(notice.message)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(TZTheme.inkPrimary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 6)
-                        Button {
-                            appState.dismissVipApplicationNotice()
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(TZTheme.inkMuted)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(notice.isApproved ? TZTheme.emeraldSoft : TZTheme.crimson.opacity(isDark ? 0.20 : 0.09))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(
-                                (notice.isApproved ? TZTheme.emerald : TZTheme.crimson).opacity(0.32),
-                                lineWidth: 0.9
-                            )
-                    )
-                }
-
-                // Direct Account-Bound Quota Application State Machine (Zero Redeem-Code Friction)
-                let latestApp = appState.latestVipApplication
-                if user.isGuestAccount {
-                    HStack(spacing: 12) {
-                        Image(systemName: "person.crop.circle.badge.exclamationmark")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(TZTheme.amber)
-                            .frame(width: 30, height: 30)
-                            .background(TZTheme.amberSoft)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L10n.t("engines.vip.registerRequiredTitle"))
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(TZTheme.inkPrimary)
-                            Text(L10n.t("engines.vip.registerRequiredDesc"))
-                                .font(.system(size: 11))
-                                .foregroundStyle(TZTheme.inkSecondary)
-                        }
-
-                        Spacer(minLength: 8)
-
-                        Button(L10n.t("engines.vip.goRegisterBtn")) {
-                            activeSheet = .officialVIP
-                        }
-                        .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(TZTheme.amberSoft.opacity(isDark ? 0.5 : 0.85))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(TZTheme.amber.opacity(0.32), lineWidth: 0.9)
-                    )
-                } else if let latestApp, latestApp.isPending {
-                    HStack(spacing: 12) {
-                        Image(systemName: "clock.badge.checkmark")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(TZTheme.accent)
-                            .frame(width: 30, height: 30)
-                            .background(TZTheme.accentSoft)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L10n.t("engines.vip.pendingTitle"))
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(TZTheme.inkPrimary)
-                            Text(L10n.t("engines.vip.pendingDesc"))
-                                .font(.system(size: 11))
-                                .foregroundStyle(TZTheme.inkSecondary)
-                        }
-
-                        Spacer(minLength: 8)
-
-                        Button {
-                            Task { await appState.refreshCloudAccount() }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                Text(L10n.t("engines.vip.checkStatusBtn"))
-                                    .font(.system(size: 11.5, weight: .semibold))
-                            }
-                        }
-                        .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(TZTheme.accentSoft.opacity(isDark ? 0.35 : 0.55))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(TZTheme.accent.opacity(0.28), lineWidth: 0.9)
-                    )
-                } else if let latestApp, latestApp.isRejected, (isNeverApplied || isNearLimit || isExhausted) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 10) {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(TZTheme.crimson)
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(L10n.t("engines.vip.rejectedTitle"))
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundStyle(TZTheme.inkPrimary)
-                                let reasonText = (latestApp.reviewNote ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                                Text(
-                                    reasonText.isEmpty
-                                        ? L10n.t("engines.vip.rejectedFallbackDesc")
-                                        : L10n.f("engines.vip.rejectedReasonLine", reasonText)
-                                )
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(TZTheme.crimson)
-                                .fixedSize(horizontal: false, vertical: true)
-                            }
-
-                            Spacer(minLength: 8)
-
-                            Button {
-                                openApplyVipCodeSheet()
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "arrow.clockwise")
-                                        .font(.system(size: 10.5, weight: .semibold))
-                                    Text(L10n.t("engines.vip.reapplyAfterRejectBtn"))
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                }
-                            }
-                            .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(TZTheme.crimson.opacity(isDark ? 0.16 : 0.075))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(TZTheme.crimson.opacity(0.32), lineWidth: 0.9)
-                    )
-                } else if isNeverApplied {
-                    HStack(spacing: 12) {
-                        Image(systemName: "gift.fill")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(TZTheme.accent)
-                            .frame(width: 30, height: 30)
-                            .background(TZTheme.accentSoft)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L10n.t("engines.vip.noCodeTitle"))
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(TZTheme.inkPrimary)
-                            Text(L10n.t("engines.vip.noCodeSubtitle"))
-                                .font(.system(size: 11))
-                                .foregroundStyle(TZTheme.inkSecondary)
-                        }
-
-                        Spacer(minLength: 8)
-
-                        Button {
-                            openApplyVipCodeSheet()
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "gift.fill")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                Text(L10n.t("engines.vip.applyQuotaBtn"))
-                                    .font(.system(size: 11.5, weight: .semibold))
-                            }
-                        }
-                        .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(
-                        LinearGradient(
-                            colors: isDark
-                                ? [TZTheme.accent.opacity(0.18), Color(red: 0.08, green: 0.45, blue: 0.42).opacity(0.16)]
-                                : [TZTheme.accentSoft.opacity(0.65), Color(red: 0.91, green: 0.98, blue: 0.96)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(TZTheme.accent.opacity(0.28), lineWidth: 0.9)
-                    )
-                } else if isNearLimit {
-                    HStack(spacing: 10) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(TZTheme.crimson)
-
-                        HStack(spacing: 7) {
-                            Text(L10n.t("engines.vip.nearLimitTag"))
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(TZTheme.crimson)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(TZTheme.crimson.opacity(isDark ? 0.24 : 0.13))
-                                .clipShape(Capsule())
-
-                            Text(L10n.t("engines.vip.nearLimitDesc"))
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(TZTheme.inkPrimary)
-                                .lineLimit(1)
-                        }
-
-                        Spacer(minLength: 8)
-
-                        Button {
-                            openApplyVipCodeSheet()
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "gift.fill")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                Text(L10n.t("engines.vip.reapplyQuotaBtn"))
-                                    .font(.system(size: 11.5, weight: .semibold))
-                            }
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(
-                                LinearGradient(
-                                    colors: [Color(red: 0.94, green: 0.28, blue: 0.34), Color(red: 0.83, green: 0.17, blue: 0.24)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                            .clipShape(Capsule())
-                            .shadow(color: TZTheme.crimson.opacity(0.30), radius: 5, y: 2)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(
-                        LinearGradient(
-                            colors: isDark
-                                ? [TZTheme.crimson.opacity(0.18), TZTheme.accent.opacity(0.14)]
-                                : [TZTheme.crimson.opacity(0.10), TZTheme.accent.opacity(0.06)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(TZTheme.crimson.opacity(0.38), lineWidth: 1)
-                    )
-                } else if isExhausted {
-                    HStack(spacing: 10) {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(TZTheme.amber)
-
-                        HStack(spacing: 7) {
-                            Text(L10n.t("engines.vip.exhaustedBadge"))
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(TZTheme.amber)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(TZTheme.amberSoft)
-                                .clipShape(Capsule())
-
-                            Text(L10n.t("engines.vip.exhaustedDesc"))
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(TZTheme.inkPrimary)
-                                .lineLimit(1)
-                        }
-
-                        Spacer(minLength: 8)
-
-                        Button {
-                            openApplyVipCodeSheet()
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "gift.fill")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                Text(L10n.t("engines.vip.reapplyQuotaBtn"))
-                                    .font(.system(size: 11.5, weight: .semibold))
-                            }
-                        }
-                        .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(
-                        LinearGradient(
-                            colors: isDark
-                                ? [TZTheme.amber.opacity(0.15), TZTheme.accent.opacity(0.15)]
-                                : [TZTheme.amber.opacity(0.085), TZTheme.accent.opacity(0.075)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(TZTheme.amber.opacity(0.30), lineWidth: 0.9)
-                    )
-                }
+                officialSignedInPanel(user: user, isDark: isDark, isNearLimit: isNearLimit)
             } else {
-                // Single-track Standard 2-Step Inline Email Registration (No Guest Contradiction, No Redundant Perk Bar)
-                VStack(alignment: .leading, spacing: 11) {
-                    if !appState.cloudCodeSent {
-                        HStack(spacing: 11) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [Color(red: 0.44, green: 0.36, blue: 1.0), Color(red: 0.06, green: 0.72, blue: 0.64)],
-                                            startPoint: .topLeading,
-                                            endPoint: .bottomTrailing
-                                        )
-                                    )
-                                Image(systemName: "gift.fill")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(.white)
-                            }
-                            .frame(width: 34, height: 34)
-
-                            VStack(alignment: .leading, spacing: 2.5) {
-                                Text(L10n.t("engines.vip.registerTitle"))
-                                    .font(.system(size: 13.5, weight: .bold))
-                                    .foregroundStyle(TZTheme.inkPrimary)
-                                Text(L10n.t("engines.vip.registerSubtitle"))
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(TZTheme.inkSecondary)
-                            }
-                            Spacer()
-                        }
-
-                        HStack(spacing: 9) {
-                            TextField(L10n.t("engines.vip.emailPlaceholder"), text: $appState.cloudEmailInput)
-                                .tzRecessedInput(compact: true)
-                                .frame(width: 300)
-                                .onSubmit { triggerSendCode() }
-
-                            Button(appState.isCloudAuthBusy ? L10n.t("engines.vip.sending") : L10n.t("engines.vip.registerLoginBtn")) {
-                                triggerSendCode()
-                            }
-                            .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
-                            .disabled(appState.isCloudAuthBusy)
-
-                            Spacer()
-                        }
-                    } else {
-                        HStack(spacing: 11) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [Color(red: 0.44, green: 0.36, blue: 1.0), Color(red: 0.06, green: 0.72, blue: 0.64)],
-                                            startPoint: .topLeading,
-                                            endPoint: .bottomTrailing
-                                        )
-                                    )
-                                Image(systemName: "envelope.fill")
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                    .foregroundStyle(.white)
-                            }
-                            .frame(width: 34, height: 34)
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(L10n.f("engines.vip.codeSentTo", appState.cloudEmailInput))
-                                    .font(.system(size: 13, weight: .bold))
-                                    .foregroundStyle(TZTheme.inkPrimary)
-                                Text(L10n.t("engines.vip.codeSentSubtitle"))
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(TZTheme.inkSecondary)
-                            }
-
-                            Spacer()
-
-                            Button(L10n.t("onboarding.register.changeEmail")) {
-                                cooldownTimer?.invalidate()
-                                cooldownTimer = nil
-                                resendCooldown = 0
-                                appState.cloudCodeSent = false
-                                appState.cloudCodeInput = ""
-                                appState.cloudAuthMessage = ""
-                            }
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(TZTheme.inkMuted)
-                            .buttonStyle(.plain)
-
-                            Button(resendCooldown > 0 ? L10n.f("engines.vip.resendCooldown", resendCooldown) : L10n.t("engines.vip.resendShort")) {
-                                triggerSendCode()
-                            }
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(resendCooldown > 0 ? TZTheme.inkMuted : TZTheme.accent)
-                            .buttonStyle(.plain)
-                            .disabled(resendCooldown > 0 || appState.isCloudAuthBusy)
-                        }
-
-                        HStack(spacing: 9) {
-                            TextField(L10n.t("engines.vip.codePlaceholder"), text: $appState.cloudCodeInput)
-                                .tzRecessedInput(compact: true)
-                                .font(TZFont.mono(13, weight: .bold))
-                                .frame(width: 170)
-                                .onSubmit { triggerVerifyCode() }
-
-                            Button(appState.isCloudAuthBusy ? L10n.t("engines.vip.activating") : L10n.t("engines.vip.completeRegisterBtn")) {
-                                triggerVerifyCode()
-                            }
-                            .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
-                            .disabled(appState.isCloudAuthBusy)
-
-                            Spacer()
-                        }
-                    }
-
-                    if !appState.cloudAuthMessage.isEmpty {
-                        TZInlineFeedbackBanner(message: appState.cloudAuthMessage, isWarning: appState.cloudAuthMessage.hasPrefix("❌"))
-                    }
-                }
+                officialInlineEmailRegistrationView
             }
         }
         .padding(.horizontal, 12)
@@ -1084,6 +524,636 @@ struct EnginesView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(isNearLimit ? TZTheme.crimson.opacity(0.32) : Color.clear, lineWidth: 1)
         )
+    }
+
+    @ViewBuilder
+    private func officialSignedInPanel(user: CloudUserProfile, isDark: Bool, isNearLimit: Bool) -> some View {
+        let trial = user.effectiveTrial
+        let isExhausted = !trial.isUsable && trial.isEnded
+        let isNeverApplied = !trial.isUsable && !trial.isEnded
+
+        officialAccountQuotaHeader(
+            user: user,
+            isDark: isDark,
+            isNearLimit: isNearLimit,
+            isExhausted: isExhausted,
+            isNeverApplied: isNeverApplied
+        )
+        if let notice = appState.vipApplicationNotice {
+            officialVipApplicationNoticeBanner(notice, isDark: isDark)
+        }
+        officialQuotaStateBanner(
+            user: user,
+            isDark: isDark,
+            isNearLimit: isNearLimit,
+            isExhausted: isExhausted,
+            isNeverApplied: isNeverApplied
+        )
+    }
+
+    private func officialAccountQuotaHeader(
+        user: CloudUserProfile,
+        isDark: Bool,
+        isNearLimit: Bool,
+        isExhausted: Bool,
+        isNeverApplied: Bool
+    ) -> some View {
+        let trial = user.effectiveTrial
+        let statusDotColor: Color = {
+            if isNeverApplied { return TZTheme.accent }
+            if isNearLimit { return TZTheme.crimson }
+            if isExhausted { return TZTheme.inkMuted }
+            return TZTheme.emerald
+        }()
+
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(statusDotColor)
+                    .frame(width: 6.5, height: 6.5)
+
+                Text(user.displayAccountName)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(TZTheme.inkPrimary)
+                    .lineLimit(1)
+
+                if isNeverApplied {
+                    Text(L10n.t("engines.vip.notActivated"))
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(TZTheme.accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(TZTheme.accentSoft)
+                        .clipShape(Capsule())
+                } else if isNearLimit {
+                    Text(L10n.f("engines.vip.nearLimitBadge", trial.usedPercent))
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(TZTheme.crimson)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(TZTheme.crimson.opacity(isDark ? 0.22 : 0.12))
+                        .clipShape(Capsule())
+                } else if trial.isUsable {
+                    let badgeText: String = {
+                        if let days = trial.daysRemaining, days > 0 {
+                            return L10n.f("sidebar.vip.daysLeft", days)
+                        }
+                        return L10n.t("engines.vip.permanentBadge")
+                    }()
+                    Text(badgeText)
+                        .font(TZFont.mono(10, weight: .semibold))
+                        .foregroundStyle(TZTheme.emerald)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(TZTheme.emeraldSoft)
+                        .clipShape(Capsule())
+                } else {
+                    Text(trial.isExpired ? L10n.t("engines.vip.expired") : L10n.t("engines.vip.exhaustedBadge"))
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(TZTheme.amber)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(TZTheme.amberSoft)
+                        .clipShape(Capsule())
+                }
+
+                Spacer()
+
+                if !isNeverApplied {
+                    Text(
+                        isExhausted
+                            ? "100%"
+                            : L10n.f("engines.vip.usedPercent", trial.usedPercent)
+                    )
+                    .font(TZFont.metric(14))
+                    .foregroundStyle(
+                        (isNearLimit || isExhausted || trial.usedPercent >= 90)
+                            ? TZTheme.crimson
+                            : (trial.isUsable ? TZTheme.emerald : TZTheme.inkMuted)
+                    )
+                }
+
+                Button {
+                    Task { await appState.refreshCloudAccount() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(TZTheme.inkSecondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("common.refresh"))
+
+                if user.isGuestAccount {
+                    Button(L10n.t("engines.vip.bindEmailBtn")) {
+                        activeSheet = .officialVIP
+                    }
+                    .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
+                } else {
+                    Button(L10n.t("engines.vip.logout")) {
+                        appState.logoutCloudAccount()
+                    }
+                    .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
+                }
+            }
+
+            if !isNeverApplied {
+                ProgressView(value: Self.quotaUsageProgress(usedPercent: trial.usedPercent, isExhausted: isExhausted))
+                    .tint((isNearLimit || isExhausted || trial.usedPercent >= 90) ? TZTheme.crimson : (trial.isUsable ? TZTheme.accent : TZTheme.inkMuted))
+
+                HStack(spacing: 14) {
+                    if trial.isMonthlyUnlimited {
+                        Label(
+                            L10n.f("engines.vip.monthlyAsrUsed", trial.asrUsedMinutes),
+                            systemImage: "mic.fill"
+                        )
+                        Label(
+                            L10n.f("engines.vip.monthlyLlmUsed", trial.llmUsedCount),
+                            systemImage: "sparkles"
+                        )
+                    } else {
+                        Label(
+                            L10n.f("engines.vip.asrQuota", trial.asrUsedMinutes, trial.asrQuotaMinutes),
+                            systemImage: "mic.fill"
+                        )
+                        Label(
+                            L10n.f("engines.vip.llmQuota", trial.llmUsedCount, trial.llmQuotaCount),
+                            systemImage: "sparkles"
+                        )
+                    }
+                    Spacer()
+                }
+                .font(TZFont.mono(10.5))
+                .foregroundStyle(isNearLimit ? TZTheme.crimson : TZTheme.inkMuted)
+            }
+        }
+    }
+
+    private func officialVipApplicationNoticeBanner(_ notice: VipApplicationNotice, isDark: Bool) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: notice.isApproved ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(notice.isApproved ? TZTheme.emerald : TZTheme.crimson)
+            Text(notice.message)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(TZTheme.inkPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 6)
+            Button {
+                appState.dismissVipApplicationNotice()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(TZTheme.inkMuted)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(notice.isApproved ? TZTheme.emeraldSoft : TZTheme.crimson.opacity(isDark ? 0.20 : 0.09))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(
+                    (notice.isApproved ? TZTheme.emerald : TZTheme.crimson).opacity(0.32),
+                    lineWidth: 0.9
+                )
+        )
+    }
+
+    @ViewBuilder
+    private func officialQuotaStateBanner(
+        user: CloudUserProfile,
+        isDark: Bool,
+        isNearLimit: Bool,
+        isExhausted: Bool,
+        isNeverApplied: Bool
+    ) -> some View {
+        // Direct Account-Bound Quota Application State Machine (Zero Redeem-Code Friction)
+        let latestApp = appState.latestVipApplication
+        if user.isGuestAccount {
+            officialGuestRegisterBanner(isDark: isDark)
+        } else if let latestApp, latestApp.isPending {
+            officialPendingApplicationBanner(isDark: isDark)
+        } else if let latestApp, latestApp.isRejected, (isNeverApplied || isNearLimit || isExhausted) {
+            officialRejectedApplicationBanner(reviewNote: latestApp.reviewNote, isDark: isDark)
+        } else if isNeverApplied {
+            officialNeverAppliedBanner(isDark: isDark)
+        } else if isNearLimit {
+            officialNearLimitBanner(isDark: isDark)
+        } else if isExhausted {
+            officialExhaustedBanner(isDark: isDark)
+        }
+    }
+
+    private func officialGuestRegisterBanner(isDark: Bool) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "person.crop.circle.badge.exclamationmark")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(TZTheme.amber)
+                .frame(width: 30, height: 30)
+                .background(TZTheme.amberSoft)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.t("engines.vip.registerRequiredTitle"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(TZTheme.inkPrimary)
+                Text(L10n.t("engines.vip.registerRequiredDesc"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(TZTheme.inkSecondary)
+            }
+
+            Spacer(minLength: 8)
+
+            Button(L10n.t("engines.vip.goRegisterBtn")) {
+                activeSheet = .officialVIP
+            }
+            .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(TZTheme.amberSoft.opacity(isDark ? 0.5 : 0.85))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(TZTheme.amber.opacity(0.32), lineWidth: 0.9)
+        )
+    }
+
+    private func officialPendingApplicationBanner(isDark: Bool) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "clock.badge.checkmark")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(TZTheme.accent)
+                .frame(width: 30, height: 30)
+                .background(TZTheme.accentSoft)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.t("engines.vip.pendingTitle"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(TZTheme.inkPrimary)
+                Text(L10n.t("engines.vip.pendingDesc"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(TZTheme.inkSecondary)
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                Task { await appState.refreshCloudAccount() }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text(L10n.t("engines.vip.checkStatusBtn"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+            }
+            .buttonStyle(TZSecondaryButtonStyle(compact: true, capsule: true))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(TZTheme.accentSoft.opacity(isDark ? 0.35 : 0.55))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(TZTheme.accent.opacity(0.28), lineWidth: 0.9)
+        )
+    }
+
+    private func officialRejectedApplicationBanner(reviewNote: String?, isDark: Bool) -> some View {
+        let reasonText = (reviewNote ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(TZTheme.crimson)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.t("engines.vip.rejectedTitle"))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(TZTheme.inkPrimary)
+                    Text(
+                        reasonText.isEmpty
+                            ? L10n.t("engines.vip.rejectedFallbackDesc")
+                            : L10n.f("engines.vip.rejectedReasonLine", reasonText)
+                    )
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(TZTheme.crimson)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 8)
+
+                Button {
+                    openApplyVipCodeSheet()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(L10n.t("engines.vip.reapplyAfterRejectBtn"))
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                }
+                .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(TZTheme.crimson.opacity(isDark ? 0.16 : 0.075))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(TZTheme.crimson.opacity(0.32), lineWidth: 0.9)
+        )
+    }
+
+    private func officialNeverAppliedBanner(isDark: Bool) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "gift.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(TZTheme.accent)
+                .frame(width: 30, height: 30)
+                .background(TZTheme.accentSoft)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.t("engines.vip.noCodeTitle"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(TZTheme.inkPrimary)
+                Text(L10n.t("engines.vip.noCodeSubtitle"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(TZTheme.inkSecondary)
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                openApplyVipCodeSheet()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "gift.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text(L10n.t("engines.vip.applyQuotaBtn"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+            }
+            .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            LinearGradient(
+                colors: isDark
+                    ? [TZTheme.accent.opacity(0.18), Color(red: 0.08, green: 0.45, blue: 0.42).opacity(0.16)]
+                    : [TZTheme.accentSoft.opacity(0.65), Color(red: 0.91, green: 0.98, blue: 0.96)],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(TZTheme.accent.opacity(0.28), lineWidth: 0.9)
+        )
+    }
+
+    private func officialNearLimitBanner(isDark: Bool) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(TZTheme.crimson)
+
+            HStack(spacing: 7) {
+                Text(L10n.t("engines.vip.nearLimitTag"))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(TZTheme.crimson)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(TZTheme.crimson.opacity(isDark ? 0.24 : 0.13))
+                    .clipShape(Capsule())
+
+                Text(L10n.t("engines.vip.nearLimitDesc"))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(TZTheme.inkPrimary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                openApplyVipCodeSheet()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "gift.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text(L10n.t("engines.vip.reapplyQuotaBtn"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(
+                    LinearGradient(
+                        colors: [Color(red: 0.94, green: 0.28, blue: 0.34), Color(red: 0.83, green: 0.17, blue: 0.24)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .clipShape(Capsule())
+                .shadow(color: TZTheme.crimson.opacity(0.30), radius: 5, y: 2)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            LinearGradient(
+                colors: isDark
+                    ? [TZTheme.crimson.opacity(0.18), TZTheme.accent.opacity(0.14)]
+                    : [TZTheme.crimson.opacity(0.10), TZTheme.accent.opacity(0.06)],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(TZTheme.crimson.opacity(0.38), lineWidth: 1)
+        )
+    }
+
+    private func officialExhaustedBanner(isDark: Bool) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(TZTheme.amber)
+
+            HStack(spacing: 7) {
+                Text(L10n.t("engines.vip.exhaustedBadge"))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(TZTheme.amber)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(TZTheme.amberSoft)
+                    .clipShape(Capsule())
+
+                Text(L10n.t("engines.vip.exhaustedDesc"))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(TZTheme.inkPrimary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                openApplyVipCodeSheet()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "gift.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text(L10n.t("engines.vip.reapplyQuotaBtn"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+            }
+            .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            LinearGradient(
+                colors: isDark
+                    ? [TZTheme.amber.opacity(0.15), TZTheme.accent.opacity(0.15)]
+                    : [TZTheme.amber.opacity(0.085), TZTheme.accent.opacity(0.075)],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(TZTheme.amber.opacity(0.30), lineWidth: 0.9)
+        )
+    }
+
+    // Single-track Standard 2-Step Inline Email Registration (No Guest Contradiction, No Redundant Perk Bar)
+    private var officialInlineEmailRegistrationView: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            if !appState.cloudCodeSent {
+                HStack(spacing: 11) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color(red: 0.44, green: 0.36, blue: 1.0), Color(red: 0.06, green: 0.72, blue: 0.64)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                        Image(systemName: "gift.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: 34, height: 34)
+
+                    VStack(alignment: .leading, spacing: 2.5) {
+                        Text(L10n.t("engines.vip.registerTitle"))
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(TZTheme.inkPrimary)
+                        Text(L10n.t("engines.vip.registerSubtitle"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(TZTheme.inkSecondary)
+                    }
+                    Spacer()
+                }
+
+                HStack(spacing: 9) {
+                    TextField(L10n.t("engines.vip.emailPlaceholder"), text: $appState.cloudEmailInput)
+                        .tzRecessedInput(compact: true)
+                        .frame(width: 300)
+                        .onSubmit { triggerSendCode() }
+
+                    Button(appState.isCloudAuthBusy ? L10n.t("engines.vip.sending") : L10n.t("engines.vip.registerLoginBtn")) {
+                        triggerSendCode()
+                    }
+                    .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
+                    .disabled(appState.isCloudAuthBusy)
+
+                    Spacer()
+                }
+            } else {
+                HStack(spacing: 11) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color(red: 0.44, green: 0.36, blue: 1.0), Color(red: 0.06, green: 0.72, blue: 0.64)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                        Image(systemName: "envelope.fill")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: 34, height: 34)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.f("engines.vip.codeSentTo", appState.cloudEmailInput))
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(TZTheme.inkPrimary)
+                        Text(L10n.t("engines.vip.codeSentSubtitle"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(TZTheme.inkSecondary)
+                    }
+
+                    Spacer()
+
+                    Button(L10n.t("onboarding.register.changeEmail")) {
+                        cooldownTimer?.invalidate()
+                        cooldownTimer = nil
+                        resendCooldown = 0
+                        appState.cloudCodeSent = false
+                        appState.cloudCodeInput = ""
+                        appState.cloudAuthMessage = ""
+                    }
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(TZTheme.inkMuted)
+                    .buttonStyle(.plain)
+
+                    Button(resendCooldown > 0 ? L10n.f("engines.vip.resendCooldown", resendCooldown) : L10n.t("engines.vip.resendShort")) {
+                        triggerSendCode()
+                    }
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(resendCooldown > 0 ? TZTheme.inkMuted : TZTheme.accent)
+                    .buttonStyle(.plain)
+                    .disabled(resendCooldown > 0 || appState.isCloudAuthBusy)
+                }
+
+                HStack(spacing: 9) {
+                    TextField(L10n.t("engines.vip.codePlaceholder"), text: $appState.cloudCodeInput)
+                        .tzRecessedInput(compact: true)
+                        .font(TZFont.mono(13, weight: .bold))
+                        .frame(width: 170)
+                        .onSubmit { triggerVerifyCode() }
+
+                    Button(appState.isCloudAuthBusy ? L10n.t("engines.vip.activating") : L10n.t("engines.vip.completeRegisterBtn")) {
+                        triggerVerifyCode()
+                    }
+                    .buttonStyle(TZAccentButtonStyle(compact: true, capsule: true))
+                    .disabled(appState.isCloudAuthBusy)
+
+                    Spacer()
+                }
+            }
+
+            if !appState.cloudAuthMessage.isEmpty {
+                TZInlineFeedbackBanner(message: appState.cloudAuthMessage, isWarning: appState.cloudAuthMessage.hasPrefix("❌"))
+            }
+        }
     }
 
     // MARK: - Block 1c: 自研大模型核心优势
