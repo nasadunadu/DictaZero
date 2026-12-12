@@ -125,6 +125,7 @@ struct VisualSnapshotTests {
             hosting.layer?.backgroundColor = NSColor.clear.cgColor
         }
         let win = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: width, height: height), styleMask: [.borderless], backing: .buffered, defer: false)
+        win.colorSpace = .displayP3
         win.appearance = appearance
         if transparentBackground {
             win.isOpaque = false
