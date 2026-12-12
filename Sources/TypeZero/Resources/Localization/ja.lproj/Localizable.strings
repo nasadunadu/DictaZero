@@ -67,6 +67,9 @@
 "update.banner.title" = "新しいバージョン 言説入力 %@ が利用可能です";
 "update.banner.subtitle" = "アプリ内で SHA-256 検証済みの安全アップデート（設定・辞書を保持）";
 "update.banner.action" = "今すぐ更新";
+"update.toast.title" = "新しいバージョン %@";
+"update.toast.later" = "後で";
+"update.menubar.tooltip" = "%@ · %@ に更新可能";
 
 /* Language Tab */
 "language.page.title" = "言語と地域";
