@@ -169,23 +169,32 @@ if [ "$ONLINE_PROBE" -eq 1 ]; then
     done
     manifest_json="$(curl -fsSL --max-time 10 "https://dictazero.mykkai.com/api/version?refresh=1")"
     python3 - "$manifest_json" "$VERSION" <<'PY'
-import json, subprocess, sys
+import json, re, subprocess, sys
 m = json.loads(sys.argv[1])
 expected_ver = sys.argv[2]
 assert m.get("ok") is True, "api/version ok != true"
 assert m.get("version") == expected_ver, f"Live api/version ({m.get('version')}) != {expected_ver}"
-mac_url = (m.get("macos") or {}).get("dmgUrl", "")
+mac = m.get("macos") or {}
+mac_url = mac.get("dmgUrl", "")
+mac_sha = str(mac.get("sha256") or "").strip().lower()
 win_url = (m.get("windows") or {}).get("setupUrl", "")
 assert mac_url, "Missing macos.dmgUrl in live /api/version"
+assert re.fullmatch(r"[a-f0-9]{64}", mac_sha), f"Invalid/missing macos.sha256 in live /api/version: {mac_sha!r}"
 assert win_url, "Missing windows.setupUrl fallback in live /api/version"
-for label, u in [("macOS DMG", mac_url), ("Windows Setup", win_url)]:
+for label, u in [("macOS DMG", mac_url), ("macOS SHA256", f"{mac_url}.sha256"), ("Windows Setup", win_url)]:
     res = subprocess.run(
         ["curl", "-sIL", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "12", "-A", "TypeZero-QA-Probe/1.0", u],
         capture_output=True, text=True, check=False
     )
     code = int(res.stdout.strip() or "0")
     assert 200 <= code < 400, f"{label} URL {u} returned HTTP {code} (rc={res.returncode})"
-print(f"  ✓ Live /api/version (v{m['version']}) + macOS & Windows download assets verified HTTP 200.")
+sha_res = subprocess.run(
+    ["curl", "-fsSL", "--max-time", "10", "-A", "TypeZero-QA-Probe/1.0", f"{mac_url}.sha256"],
+    capture_output=True, text=True, check=True
+)
+sidecar_m = re.search(r"\b([a-f0-9]{64})\b", sha_res.stdout, re.I)
+assert sidecar_m and sidecar_m.group(1).lower() == mac_sha, "Live /api/version macos.sha256 does not match .dmg.sha256 sidecar"
+print(f"  ✓ Live /api/version (v{m['version']}, sha256={mac_sha[:12]}…) + macOS & Windows download assets verified HTTP 200.")
 PY
 fi
 

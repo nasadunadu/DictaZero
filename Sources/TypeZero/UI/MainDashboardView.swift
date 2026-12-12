@@ -224,9 +224,7 @@ public struct MainDashboardView: View {
         let isDark = (effectiveScheme == .dark)
 
         return VStack(spacing: 7) {
-            if appState.availableUpdate != nil || appState.isInstallingUpdate {
-                sidebarVersionUpdateRow(isDark: isDark)
-            }
+            sidebarVersionUpdateRow(isDark: isDark)
 
             Button {
                 if appState.cloudUser == nil && !appState.hasPersonalBYOKASRReady && !(appState.llmConfig.asrProvider == .localSenseVoice && appState.senseVoiceLoaded) {

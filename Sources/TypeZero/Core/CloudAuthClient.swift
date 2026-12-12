@@ -319,8 +319,8 @@ public enum CloudAuthClient {
 
     private static let session: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 12.0
-        cfg.timeoutIntervalForResource = 20.0
+        cfg.timeoutIntervalForRequest = 15.0
+        cfg.timeoutIntervalForResource = 30.0
         return URLSession(configuration: cfg)
     }()
 
@@ -335,6 +335,7 @@ public enum CloudAuthClient {
         guard let url = URL(string: "\(baseURL)/api/auth/email/send-code") else { throw CloudAuthError.invalidURL }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
+        req.timeoutInterval = 25.0
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: ["email": email])
         let (data, resp) = try await session.data(for: req)

@@ -93,6 +93,11 @@ public final class HotkeyMonitor {
     public var onUserMouseDownActivity: (() -> Void)?
     /// Fires if Carbon `RegisterEventHotKey` returns an error (e.g. shortcut conflict with macOS or another app).
     public var onRegistrationFailed: ((String) -> Void)?
+    /// Fires if macOS denied global event monitoring on `start()` (e.g. Accessibility permission not yet active).
+    public var onGlobalMonitorUnavailable: (() -> Void)?
+
+    public private(set) var isGlobalMonitoringActive: Bool = false
+    public private(set) var restartCount: Int = 0
 
     private let activityFlagLock = NSLock()
     private var autoLearnActivityTracking: Bool = false
@@ -298,11 +303,59 @@ public final class HotkeyMonitor {
         }
         installCarbonEventHandlerIfNeeded()
         refreshCarbonHotKeyRegistration()
+        isGlobalMonitoringActive = (globalFlagsMonitor != nil && globalKeyMonitor != nil)
+        if !isGlobalMonitoringActive {
+            DispatchQueue.main.async { [weak self] in
+                self?.onGlobalMonitorUnavailable?()
+            }
+        }
+    }
+
+    /// Safely tears down and re-installs global NSEvent monitors + Carbon HotKeys after permission grant,
+    /// macOS sleep/wake, or screen unlock while preserving active recording state.
+    public func restartIfStarted() {
+        guard isStarted, !isCapturingShortcut else { return }
+        let wasRecording = isRecordingToggledOn
+        let prevChannel = activeRecordingChannel
+        start()
+        isRecordingToggledOn = wasRecording
+        activeRecordingChannel = wasRecording ? prevChannel : nil
+        restartCount += 1
+    }
+
+    /// Pure state recovery guard: if a previous release edge was lost during Secure Input / screen lock,
+    /// clear stuck transient modifier locks whenever a fresh event arrives with no held target modifier.
+    @discardableResult
+    public func recoverStaleTransientStateIfNeeded(keyCode: UInt16, rawFlags: UInt) -> Bool {
+        var recovered = false
+        if swallowNextReleaseAfterInstantStop {
+            let downChan = activeDownChannel ?? activeRecordingChannel ?? .dictate
+            let downOpt = option(for: downChan)
+            if downOpt.isSingleModifierKey,
+               Self.matchesSingleModifierRelease(option: downOpt, keyCode: keyCode, rawFlags: rawFlags) {
+                swallowNextReleaseAfterInstantStop = false
+                isModifierPhysicallyDown = false
+                activeDownChannel = nil
+                recovered = true
+            }
+        } else if isModifierPhysicallyDown {
+            let downChan = activeDownChannel ?? .dictate
+            let opt = option(for: downChan)
+            let isDownKey = opt.isSingleModifierKey
+                && Self.matchesSingleModifierPress(option: opt, keyCode: keyCode, rawFlags: rawFlags)
+            if isDownKey {
+                // Received a fresh press while still marked down -> previous release was dropped!
+                resetTransientKeyState()
+                recovered = true
+            }
+        }
+        return recovered
     }
 
     public func stop() {
         cancelInteractiveCapture()
         isStarted = false
+        isGlobalMonitoringActive = false
         if let globalFlagsMonitor { NSEvent.removeMonitor(globalFlagsMonitor) }
         if let localFlagsMonitor { NSEvent.removeMonitor(localFlagsMonitor) }
         if let globalKeyMonitor { NSEvent.removeMonitor(globalKeyMonitor) }
@@ -645,6 +698,20 @@ public final class HotkeyMonitor {
         }
     }
 
+    internal func simulateStuckTransientModifierForTesting(
+        channel: HotkeyChannel = .dictate,
+        physicallyDown: Bool,
+        swallowNextRelease: Bool
+    ) {
+        isModifierPhysicallyDown = physicallyDown
+        activeDownChannel = physicallyDown ? channel : nil
+        swallowNextReleaseAfterInstantStop = swallowNextRelease
+    }
+
+    internal var isTransientModifierStuckForTesting: Bool {
+        isModifierPhysicallyDown || swallowNextReleaseAfterInstantStop
+    }
+
     private func handleTapToggle(_ event: NSEvent) {
         let rawFlags = event.modifierFlags.rawValue
         if swallowNextReleaseAfterInstantStop {
@@ -655,9 +722,21 @@ public final class HotkeyMonitor {
                 swallowNextReleaseAfterInstantStop = false
                 isModifierPhysicallyDown = false
                 activeDownChannel = nil
+                return
             }
-            return
+            if downOpt.isSingleModifierKey,
+               Self.matchesSingleModifierPress(option: downOpt, keyCode: event.keyCode, rawFlags: rawFlags) {
+                // Previous release edge was dropped (e.g. Secure Input / screen lock); recover and treat as fresh press!
+                swallowNextReleaseAfterInstantStop = false
+                isModifierPhysicallyDown = false
+                activeDownChannel = nil
+            } else {
+                return
+            }
         }
+
+        // Self-heal if macOS dropped a previous release event during Secure Input / lock screen.
+        _ = recoverStaleTransientStateIfNeeded(keyCode: event.keyCode, rawFlags: rawFlags)
 
         if !isModifierPhysicallyDown {
             guard NSEvent.pressedMouseButtons == 0,
@@ -700,6 +779,7 @@ public final class HotkeyMonitor {
 
     private func handleHoldToTalk(_ event: NSEvent) {
         let rawFlags = event.modifierFlags.rawValue
+        _ = recoverStaleTransientStateIfNeeded(keyCode: event.keyCode, rawFlags: rawFlags)
         if !isModifierPhysicallyDown {
             guard NSEvent.pressedMouseButtons == 0,
                   let matchedChannel = matchedSingleModifierPressChannel(keyCode: event.keyCode, rawFlags: rawFlags) else {

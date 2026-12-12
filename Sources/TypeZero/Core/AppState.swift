@@ -291,6 +291,8 @@ public final class AppState: ObservableObject {
     var ownAppInjectedLenUTF16: Int = 0
     private var permissionPollTimer: Timer? = nil
     private var workspaceActivateObserver: NSObjectProtocol? = nil
+    private var workspaceWakeObserver: NSObjectProtocol? = nil
+    private var screenUnlockObserver: NSObjectProtocol? = nil
     var lifecycleMicObservers: [NSObjectProtocol] = []
     var llmKeepAliveTask: Task<Void, Never>? = nil
     var activeAutoLearnSession: AutoLearnObservationSession? = nil
@@ -443,6 +445,28 @@ public final class AppState: ObservableObject {
                     self.asrEngine.prewarmCloudSocketIfReady()
                 }
             }
+            self.workspaceWakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.refreshPermissionStatus()
+                    self.hotkeyMonitor.restartIfStarted()
+                }
+            }
+            self.screenUnlockObserver = DistributedNotificationCenter.default().addObserver(
+                forName: Notification.Name("com.apple.screenIsUnlocked"),
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.refreshPermissionStatus()
+                    self.hotkeyMonitor.restartIfStarted()
+                }
+            }
             self.installMicLifecyclePrivacyGuards()
             NotificationCenter.default.addObserver(
                 forName: NSApplication.willTerminateNotification,
@@ -560,12 +584,22 @@ public final class AppState: ObservableObject {
     }
 
     public func installAvailableUpdate() async {
-        guard !isInstallingUpdate, let manifest = availableUpdate else { return }
+        guard !isInstallingUpdate, var manifest = availableUpdate else { return }
         isInstallingUpdate = true
         updateDownloadProgress = 0.02
         updateStatusText = "正在准备下载 \(L10n.t("brand.name")) \(manifest.tag)…"
 
         do {
+            // Self-heal stale/incomplete cached manifest missing a valid SHA-256 before downloading DMG.
+            if !AppUpdater.isValidSHA256(manifest.macos?.sha256) {
+                updateStatusText = "正在刷新最新更新校验清单…"
+                if let refreshed = try? await AppUpdater.fetchLatestManifest(forceRefresh: true),
+                   AppUpdater.isNewerVersion(refreshed.version, than: currentAppVersion) {
+                    manifest = refreshed
+                    availableUpdate = refreshed
+                }
+            }
+
             let willAutoRelaunch = try await AppUpdater.downloadAndInstallMacOSUpdate(manifest: manifest) { [weak self] frac, status in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
@@ -751,11 +785,17 @@ public final class AppState: ObservableObject {
     }
 
     public func refreshPermissionStatus() {
+        let wasAccessibilityGranted = self.accessibilityGranted
         self.micAuthorized = StreamingASREngine.isMicrophoneAuthorized
         self.speechAuthorized = StreamingASREngine.isSpeechAuthorized
         self.accessibilityGranted = ContextInjector.isAccessibilityTrusted(promptIfNeeded: false)
         self.senseVoiceLoaded = asrEngine.isUsingSenseVoice
         self.senseVoiceFullFP32 = asrEngine.isFullPrecisionFP32
+        // Critical macOS fix: NSEvent global monitors registered before Accessibility was granted stay inert.
+        // Re-install monitors immediately once Accessibility flips from false -> true so hotkeys work without relaunch!
+        if !wasAccessibilityGranted && self.accessibilityGranted {
+            self.hotkeyMonitor.restartIfStarted()
+        }
     }
 
     public func resetStaleTCCAndOpenSettings() {

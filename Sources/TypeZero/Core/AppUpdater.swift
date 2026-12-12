@@ -131,6 +131,14 @@ public enum AppUpdater {
         return try JSONDecoder().decode(AppVersionManifest.self, from: data)
     }
 
+    public static func isValidSHA256(_ raw: String?) -> Bool {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              trimmed.count == 64 else {
+            return false
+        }
+        return trimmed.allSatisfy(\.isHexDigit)
+    }
+
     /// Downloads the notarized DMG, verifies SHA-256, extracts `TypeZero.app`, swaps in-place safely
     /// (moving old `.app` into `~/.Trash`), and relaunches the updated app automatically!
     public static func downloadAndInstallMacOSUpdate(
@@ -140,6 +148,11 @@ public enum AppUpdater {
     ) async throws -> Bool {
         guard let macAsset = manifest.macos else {
             throw AppUpdaterError.invalidURL
+        }
+        // Fail-closed BEFORE downloading 20MB DMG: reject missing/malformed SHA-256 upfront.
+        guard isValidSHA256(macAsset.sha256),
+              let expectedSha = macAsset.sha256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
+            throw AppUpdaterError.downloadFailed("更新清单缺少有效的 SHA-256 校验值，已中止安装")
         }
         let candidateURLs = [macAsset.dmgUrl, macAsset.fallbackDmgUrl ?? ""]
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -182,10 +195,6 @@ public enum AppUpdater {
         }
 
         // Mandatory SHA-256 integrity verification (fail-closed: never strip quarantine on unverified DMG)
-        guard let expectedSha = macAsset.sha256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-              expectedSha.count == 64 else {
-            throw AppUpdaterError.downloadFailed("更新清单缺少有效的 SHA-256 校验值，已中止安装")
-        }
         onProgress(0.84, "正在校验 Apple 公证安装包完整性 (SHA-256)…")
         let actualSha = try computeSHA256(fileURL: dmgURL)
         if actualSha != expectedSha {
