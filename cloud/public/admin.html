@@ -407,7 +407,38 @@
         </div>
       </details>
 
-      <!-- 6. RECENT USAGE LOGS & LEGACY DOUBAO VOUCHERS -->
+      <!-- 6. CLIENT SANITIZED DIAGNOSTIC TELEMETRY -->
+      <details class="panel" id="diagPanel">
+        <summary>
+          <span>🩺 客户端脱敏诊断流水（零正文自动搜集）</span>
+          <span id="diagSummary" style="font-size:12px;font-weight:500;color:var(--muted);">展开排查</span>
+        </summary>
+        <div class="row" style="margin-bottom:12px;">
+          <input id="diagQuery" type="text" placeholder="按邮箱 / 设备ID / App Bundle / 异常标签筛选" style="flex:1;min-width:220px" onkeydown="if(event.key==='Enter')loadDiagnostics()" />
+          <label><input id="diagAnomalyOnly" type="checkbox" onchange="loadDiagnostics()" /> 仅看异常行</label>
+          <button onclick="loadDiagnostics()">查询</button>
+          <button class="sec" onclick="copyDiagnosticsJson()">一键复制 JSON（发 AI 分析）</button>
+        </div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>时间 / 版本</th>
+                <th>用户 / 设备</th>
+                <th>场景与上下文</th>
+                <th>ASR → 成品</th>
+                <th>耗时 (ms)</th>
+                <th>分支与异常标记</th>
+              </tr>
+            </thead>
+            <tbody id="diagBody">
+              <tr><td colspan="6" style="color:var(--muted);text-align:center;">暂无诊断记录</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
+
+      <!-- 7. RECENT USAGE LOGS & LEGACY DOUBAO VOUCHERS -->
       <details class="panel">
         <summary>
           <span>📊 最近 60 条调用流水 &amp; 旧版豆包语音码</span>
@@ -712,6 +743,8 @@
               <td>${v.revoked ? "已停用" : v.exhausted ? "已用完" : "有效"}</td>
             </tr>
           `).join("");
+
+        loadDiagnostics().catch(() => {});
       } catch (e) {
         document.getElementById("loginBox").classList.remove("hidden");
         document.getElementById("app").classList.add("hidden");
@@ -864,6 +897,57 @@
     async function testFeishu() {
       const res = await api("/api/admin/feishu/test", { method: "POST" });
       showBanner(`<div>✅ ${escapeHtml(res.message || "飞书测试消息已发送")}</div>`);
+    }
+
+    let latestDiagnosticEvents = [];
+
+    async function loadDiagnostics() {
+      const q = (document.getElementById("diagQuery")?.value || "").trim();
+      const anomalyOnly = Boolean(document.getElementById("diagAnomalyOnly")?.checked);
+      const params = new URLSearchParams({ limit: "120" });
+      if (q) params.set("q", q);
+      if (anomalyOnly) params.set("anomalyOnly", "1");
+      const d = await api(`/api/admin/diagnostics?${params.toString()}`);
+      latestDiagnosticEvents = d.events || [];
+      const sumEl = document.getElementById("diagSummary");
+      if (sumEl) {
+        sumEl.textContent = `共 ${d.total || 0} 条 · 异常 ${d.anomalyCount || 0} 条`;
+      }
+      const body = document.getElementById("diagBody");
+      if (!body) return;
+      if (latestDiagnosticEvents.length === 0) {
+        body.innerHTML = `<tr><td colspan="6" style="color:var(--muted);text-align:center;">暂无匹配的脱敏诊断记录</td></tr>`;
+        return;
+      }
+      body.innerHTML = latestDiagnosticEvents.map((e) => {
+        const flags = String(e.anomaly_flags || "").split(",").filter(Boolean);
+        const flagHtml = flags.length === 0
+          ? `<span class="badge ok">正常</span>`
+          : flags.map((f) => `<span class="badge ${f === "SLOW_E2E" ? "warn" : "err"}">${escapeHtml(f)}</span>`).join(" ");
+        const userLabel = e.user_email || "(未登录)";
+        const shortDev = String(e.device_id || "").slice(0, 14);
+        const gapStr = e.gap_sec < 0 ? "首句" : `${e.gap_sec}s`;
+        const guardStr = e.guard_hit && e.guard_hit !== "none" ? ` · guard=${e.guard_hit}` : "";
+        const errStr = e.error_code ? ` · err=${e.error_code}` : "";
+        return `
+          <tr style="${flags.length ? "background:rgba(220,38,38,0.04);" : ""}">
+            <td class="mono">${escapeHtml(String(e.received_at || "").slice(5, 19).replace("T", " "))}<br/><span style="color:var(--muted)">v${escapeHtml(e.app_ver || "?")} (${escapeHtml(e.arch || "")})</span></td>
+            <td class="mono">${escapeHtml(userLabel)}<br/><span style="color:var(--muted)">${escapeHtml(shortDev)}</span></td>
+            <td class="mono">${escapeHtml(e.app_bundle || "-")}<br/><span style="color:var(--muted)">gap=${gapStr} same=${e.same_app ? "Y" : "N"} dCtx=${e.dialog_ctx_chars} rCtx=${e.recent_ctx_chars}</span></td>
+            <td class="mono">${escapeHtml(e.asr || "-")} / ${escapeHtml(e.style || "-")}${e.has_custom_style ? "+定制" : ""}<br/><strong>${e.asr_raw_chars} → ${e.final_chars} 字</strong>${e.fast_path ? " (fast)" : ""}${escapeHtml(guardStr)}</td>
+            <td class="mono">asr ${e.asr_ms}<br/>llm ${e.ttft_ms}/${e.llm_total_ms} · e2e ${e.e2e_ms}</td>
+            <td class="mono">${flagHtml}<br/><span style="color:var(--muted)">${escapeHtml(e.finalize_branch || "-")} emit=${e.emitted_chars} box=${e.box_len}${escapeHtml(errStr)}</span></td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function copyDiagnosticsJson() {
+      if (!latestDiagnosticEvents.length) {
+        showBanner("<div>当前列表为空，无诊断 JSON 可复制。</div>");
+        return;
+      }
+      copyText(JSON.stringify(latestDiagnosticEvents, null, 2), `已复制 ${latestDiagnosticEvents.length} 条脱敏诊断 JSON，可直接发给 AI 分析`);
     }
 
     async function saveSettings() {

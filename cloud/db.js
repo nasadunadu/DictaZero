@@ -133,6 +133,51 @@ class CloudDB {
         created_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS diagnostic_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        received_at TEXT NOT NULL,
+        event_ts INTEGER NOT NULL,
+        user_id TEXT NOT NULL DEFAULT '',
+        user_email TEXT NOT NULL DEFAULT '',
+        device_id TEXT NOT NULL DEFAULT '',
+        app_ver TEXT NOT NULL DEFAULT '',
+        app_build TEXT NOT NULL DEFAULT '',
+        os_ver TEXT NOT NULL DEFAULT '',
+        arch TEXT NOT NULL DEFAULT '',
+        mode TEXT NOT NULL DEFAULT '',
+        asr TEXT NOT NULL DEFAULT '',
+        llm_provider TEXT NOT NULL DEFAULT '',
+        model TEXT NOT NULL DEFAULT '',
+        style TEXT NOT NULL DEFAULT '',
+        has_custom_style INTEGER NOT NULL DEFAULT 0,
+        live_inline INTEGER NOT NULL DEFAULT 1,
+        warm_standby INTEGER NOT NULL DEFAULT 0,
+        app_bundle TEXT NOT NULL DEFAULT '',
+        gap_sec INTEGER NOT NULL DEFAULT -1,
+        same_app INTEGER NOT NULL DEFAULT 0,
+        dialog_ctx_chars INTEGER NOT NULL DEFAULT 0,
+        recent_ctx_chars INTEGER NOT NULL DEFAULT 0,
+        preceding_chars INTEGER NOT NULL DEFAULT 0,
+        selected_chars INTEGER NOT NULL DEFAULT 0,
+        asr_raw_chars INTEGER NOT NULL DEFAULT 0,
+        draft_chars INTEGER NOT NULL DEFAULT 0,
+        emitted_chars INTEGER NOT NULL DEFAULT 0,
+        box_len INTEGER NOT NULL DEFAULT -1,
+        final_chars INTEGER NOT NULL DEFAULT 0,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        asr_ms INTEGER NOT NULL DEFAULT 0,
+        ttft_ms INTEGER NOT NULL DEFAULT 0,
+        llm_total_ms INTEGER NOT NULL DEFAULT 0,
+        e2e_ms INTEGER NOT NULL DEFAULT 0,
+        fast_path INTEGER NOT NULL DEFAULT 0,
+        spec_status TEXT NOT NULL DEFAULT '',
+        guard_hit TEXT NOT NULL DEFAULT '',
+        finalize_branch TEXT NOT NULL DEFAULT '',
+        landed INTEGER NOT NULL DEFAULT 1,
+        error_code TEXT NOT NULL DEFAULT '',
+        anomaly_flags TEXT NOT NULL DEFAULT ''
+      );
+
       CREATE INDEX IF NOT EXISTS idx_usage_day ON usage_logs(day_key);
       CREATE INDEX IF NOT EXISTS idx_usage_user ON usage_logs(user_id);
       CREATE INDEX IF NOT EXISTS idx_otp_email ON email_otps(email);
@@ -141,6 +186,9 @@ class CloudDB {
       CREATE INDEX IF NOT EXISTS idx_vip_redeem_user ON vip_redeem_codes(redeemed_by_user_id);
       CREATE INDEX IF NOT EXISTS idx_vip_apply_created ON vip_code_applications(created_at);
       CREATE INDEX IF NOT EXISTS idx_ip_claims_ip ON ip_trial_claims(ip, created_at);
+      CREATE INDEX IF NOT EXISTS idx_diag_received ON diagnostic_events(received_at);
+      CREATE INDEX IF NOT EXISTS idx_diag_email ON diagnostic_events(user_email);
+      CREATE INDEX IF NOT EXISTS idx_diag_device ON diagnostic_events(device_id);
     `);
 
     // Safe forward migrations for existing DBs
@@ -202,10 +250,15 @@ class CloudDB {
     const otpCutoffMs = nowMs - 24 * 3600 * 1000;
     const ipCutoffIso = new Date(nowMs - 35 * 86400 * 1000).toISOString();
     const usageCutoffIso = new Date(nowMs - 90 * 86400 * 1000).toISOString();
+    const diagCutoffIso = new Date(nowMs - 14 * 86400 * 1000).toISOString();
     this.db.run("DELETE FROM email_otps WHERE created_at < ? OR expires_at < ?", [otpCutoffMs, otpCutoffMs]);
     this.db.run("DELETE FROM ip_trial_claims WHERE created_at < ?", [ipCutoffIso]);
     this.db.run("DELETE FROM usage_logs WHERE created_at < ?", [usageCutoffIso]);
-    return { otpCutoffMs, ipCutoffIso, usageCutoffIso };
+    this.db.run("DELETE FROM diagnostic_events WHERE received_at < ?", [diagCutoffIso]);
+    this.db.run(
+      "DELETE FROM diagnostic_events WHERE id NOT IN (SELECT id FROM diagnostic_events ORDER BY id DESC LIMIT 25000)",
+    );
+    return { otpCutoffMs, ipCutoffIso, usageCutoffIso, diagCutoffIso };
   }
 
   scheduleSave() {
@@ -1100,6 +1153,75 @@ class CloudDB {
 
   listVipCodeApplications(limit = 100) {
     return this.queryAll("SELECT * FROM vip_code_applications ORDER BY id DESC LIMIT ?", [limit]);
+  }
+
+  insertDiagnosticEvents(events) {
+    if (!Array.isArray(events) || events.length === 0) return 0;
+    const sql = `
+      INSERT INTO diagnostic_events (
+        received_at, event_ts, user_id, user_email, device_id,
+        app_ver, app_build, os_ver, arch, mode, asr, llm_provider, model, style,
+        has_custom_style, live_inline, warm_standby, app_bundle,
+        gap_sec, same_app, dialog_ctx_chars, recent_ctx_chars, preceding_chars, selected_chars,
+        asr_raw_chars, draft_chars, emitted_chars, box_len, final_chars,
+        duration_ms, asr_ms, ttft_ms, llm_total_ms, e2e_ms,
+        fast_path, spec_status, guard_hit, finalize_branch, landed, error_code, anomaly_flags
+      ) VALUES (
+        ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?, ?
+      )
+    `;
+    let inserted = 0;
+    for (const e of events) {
+      this.db.run(sql, [
+        e.receivedAt, e.eventTs, e.userId, e.userEmail, e.deviceId,
+        e.appVer, e.appBuild, e.osVer, e.arch, e.mode, e.asr, e.llmProvider, e.model, e.style,
+        e.hasCustomStyle ? 1 : 0, e.liveInline ? 1 : 0, e.warmStandby ? 1 : 0, e.appBundle,
+        e.gapSec, e.sameApp ? 1 : 0, e.dialogCtxChars, e.recentCtxChars, e.precedingChars, e.selectedChars,
+        e.asrRawChars, e.draftChars, e.emittedChars, e.boxLen, e.finalChars,
+        e.durationMs, e.asrMs, e.ttftMs, e.llmTotalMs, e.e2eMs,
+        e.fastPath ? 1 : 0, e.specStatus, e.guardHit, e.finalizeBranch, e.landed ? 1 : 0, e.errorCode, e.anomalyFlags,
+      ]);
+      inserted += 1;
+    }
+    this.scheduleSave();
+    return inserted;
+  }
+
+  queryDiagnosticEvents({ query = "", anomalyOnly = false, limit = 100 } = {}) {
+    const safeLimit = Math.max(1, Math.min(200, Math.round(Number(limit) || 100)));
+    const q = String(query || "").trim().toLowerCase();
+    const clauses = [];
+    const params = [];
+    if (q) {
+      const like = `%${q}%`;
+      clauses.push(
+        "(LOWER(user_email) LIKE ? OR LOWER(device_id) LIKE ? OR LOWER(app_bundle) LIKE ? OR LOWER(guard_hit) LIKE ? OR LOWER(finalize_branch) LIKE ? OR LOWER(error_code) LIKE ? OR LOWER(anomaly_flags) LIKE ?)",
+      );
+      params.push(like, like, like, like, like, like, like);
+    }
+    if (anomalyOnly) {
+      clauses.push("anomaly_flags != ''");
+    }
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const rows = this.queryAll(
+      `SELECT * FROM diagnostic_events ${whereSql} ORDER BY id DESC LIMIT ?`,
+      [...params, safeLimit],
+    );
+    const stats = this.queryOne(
+      `SELECT COUNT(*) AS total, SUM(CASE WHEN anomaly_flags != '' THEN 1 ELSE 0 END) AS anomalies FROM diagnostic_events ${whereSql}`,
+      params,
+    );
+    return {
+      total: Number(stats?.total || 0),
+      anomalyCount: Number(stats?.anomalies || 0),
+      events: rows,
+    };
   }
 }
 

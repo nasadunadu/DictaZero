@@ -1653,7 +1653,150 @@ async function createApp(customDbPath, options = {}) {
     }
   });
 
+  // ---------- 5.6 Ultra-Sanitized Numeric Diagnostic Telemetry ----------
+  function sanitizeDiagId(raw, maxLen = 48) {
+    return String(raw || "")
+      .replace(/[^A-Za-z0-9._:/+-]/g, "")
+      .slice(0, maxLen);
+  }
+
+  function clampDiagInt(raw, min, max, fallback = 0) {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, Math.round(n)));
+  }
+
+  function sanitizeDiagnosticEvent(raw, { receivedAt, userId, userEmail, deviceId }) {
+    if (!raw || typeof raw !== "object") return null;
+    const mode = sanitizeDiagId(raw.mode, 20) || "dictate";
+    const gapSec = clampDiagInt(raw.gapSec, -1, 604_800, -1);
+    const dialogCtxChars = clampDiagInt(raw.dialogCtxChars, 0, 50_000, 0);
+    const recentCtxChars = clampDiagInt(raw.recentCtxChars, 0, 50_000, 0);
+    const asrRawChars = clampDiagInt(raw.asrRawChars, 0, 50_000, 0);
+    const finalChars = clampDiagInt(raw.finalChars, 0, 50_000, 0);
+    const e2eMs = clampDiagInt(raw.e2eMs, 0, 600_000, 0);
+    const guardHit = sanitizeDiagId(raw.guardHit, 32) || "none";
+    const errorCode = sanitizeDiagId(raw.errorCode, 48);
+    const landed = raw.landed === undefined ? true : Boolean(raw.landed);
+
+    const flags = [];
+    if (mode === "dictate" && asrRawChars > 0 && finalChars >= Math.max(asrRawChars * 2 + 6, asrRawChars + 12)) {
+      flags.push("BLEED_SUSPECT");
+    }
+    if (guardHit && guardHit !== "none") {
+      flags.push("GUARD_HIT");
+    }
+    if (gapSec > 120 && (dialogCtxChars > 0 || recentCtxChars > 0)) {
+      flags.push("STALE_CTX");
+    }
+    if (errorCode) {
+      flags.push("ERROR");
+    }
+    if (!landed) {
+      flags.push("NOT_LANDED");
+    }
+    if (e2eMs >= 4500) {
+      flags.push("SLOW_E2E");
+    }
+
+    return {
+      receivedAt,
+      eventTs: clampDiagInt(raw.ts, 0, 9_999_999_999_999, Date.now()),
+      userId: sanitizeDiagId(userId, 64),
+      userEmail: String(userEmail || "").trim().toLowerCase().slice(0, 120),
+      deviceId: sanitizeDiagId(deviceId, 64),
+      appVer: sanitizeDiagId(raw.appVer, 24),
+      appBuild: sanitizeDiagId(raw.appBuild, 16),
+      osVer: sanitizeDiagId(raw.osVer, 24),
+      arch: sanitizeDiagId(raw.arch, 16),
+      mode,
+      asr: sanitizeDiagId(raw.asr, 24),
+      llmProvider: sanitizeDiagId(raw.llmProvider, 24),
+      model: sanitizeDiagId(raw.model, 48),
+      style: sanitizeDiagId(raw.style, 20),
+      hasCustomStyle: Boolean(raw.hasCustomStyle),
+      liveInline: raw.liveInline === undefined ? true : Boolean(raw.liveInline),
+      warmStandby: Boolean(raw.warmStandby),
+      appBundle: sanitizeDiagId(raw.appBundle, 64),
+      gapSec,
+      sameApp: Boolean(raw.sameApp),
+      dialogCtxChars,
+      recentCtxChars,
+      precedingChars: clampDiagInt(raw.precedingChars, 0, 50_000, 0),
+      selectedChars: clampDiagInt(raw.selectedChars, 0, 50_000, 0),
+      asrRawChars,
+      draftChars: clampDiagInt(raw.draftChars, 0, 50_000, 0),
+      emittedChars: clampDiagInt(raw.emittedChars, 0, 50_000, 0),
+      boxLen: clampDiagInt(raw.boxLen, -1, 200_000, -1),
+      finalChars,
+      durationMs: clampDiagInt(raw.durationMs, 0, 600_000, 0),
+      asrMs: clampDiagInt(raw.asrMs, 0, 600_000, 0),
+      ttftMs: clampDiagInt(raw.ttftMs, 0, 600_000, 0),
+      llmTotalMs: clampDiagInt(raw.llmTotalMs, 0, 600_000, 0),
+      e2eMs,
+      fastPath: Boolean(raw.fastPath),
+      specStatus: sanitizeDiagId(raw.specStatus, 32),
+      guardHit,
+      finalizeBranch: sanitizeDiagId(raw.finalizeBranch, 48),
+      landed,
+      errorCode,
+      anomalyFlags: flags.join(","),
+    };
+  }
+
+  app.post("/api/telemetry/diagnostics", (req, res) => {
+    const ip = getClientIp(req);
+    const deviceId = sanitizeDiagId(req.body?.deviceId, 64);
+    if (!deviceId) {
+      return res.status(400).json({ error: "missing deviceId" });
+    }
+    if (!checkRateLimit(`diag:${ip}:${deviceId}`, 60, 10 * 60 * 1000)) {
+      return res.status(429).json({ error: "rate limited" });
+    }
+    const rawEvents = Array.isArray(req.body?.events) ? req.body.events.slice(0, 30) : [];
+    if (rawEvents.length === 0) {
+      return res.json({ ok: true, accepted: 0 });
+    }
+
+    let userId = "";
+    let userEmail = "";
+    const authHeader = String(req.headers.authorization || "");
+    if (authHeader.startsWith("Bearer ")) {
+      const verified = verifyJwt(authHeader.slice(7).trim(), JWT_SECRET);
+      if (verified?.uid) {
+        const user = db.findUserById(verified.uid);
+        if (user) {
+          userId = user.id;
+          userEmail = user.email || "";
+        }
+      }
+    }
+    if (!userId) {
+      const byDevice = db.findUserByDeviceId(deviceId);
+      if (byDevice) {
+        userId = byDevice.id;
+        userEmail = byDevice.email || "";
+      }
+    }
+
+    const receivedAt = new Date().toISOString();
+    const cleaned = rawEvents
+      .map((item) => sanitizeDiagnosticEvent(item, { receivedAt, userId, userEmail, deviceId }))
+      .filter(Boolean);
+
+    const accepted = db.insertDiagnosticEvents(cleaned);
+    res.json({ ok: true, accepted });
+  });
+
   // ---------- 6. Admin API ----------
+  app.get("/api/admin/diagnostics", requireAdmin, (req, res) => {
+    const q = String(req.query?.q || "").trim();
+    const anomalyOnly = req.query?.anomalyOnly === "1" || req.query?.anomalyOnly === "true";
+    const limit = Number(req.query?.limit || 100);
+    const result = db.queryDiagnosticEvents({ query: q, anomalyOnly, limit });
+    res.json({ ok: true, ...result });
+  });
+
   app.get("/api/admin/overview", requireAdmin, (_req, res) => {
     const budget = db.getBudgetSnapshot();
     const feishuCfg = resolveFeishuConfig();

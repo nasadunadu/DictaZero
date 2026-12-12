@@ -720,6 +720,7 @@ public struct LLMConfig: Codable, Equatable {
     public var translationTargetLanguage: TranslationLanguage
     public var appLanguage: AppLanguageOption
     public var personalization: PersonalizationConfig
+    public var enableDiagnosticTelemetry: Bool
 
     public static let maxCustomStylePromptLength = 5000
     public static let customStyleSoftWarningLength = 800
@@ -784,7 +785,8 @@ public struct LLMConfig: Codable, Equatable {
         translationSourceLanguage: String = "auto",
         translationTargetLanguage: TranslationLanguage = .en,
         appLanguage: AppLanguageOption = .system,
-        personalization: PersonalizationConfig = .default
+        personalization: PersonalizationConfig = .default,
+        enableDiagnosticTelemetry: Bool = true
     ) {
         let resolvedProvider = selectedProvider ?? LLMProviderOption.infer(from: baseURL)
         self.selectedProvider = resolvedProvider
@@ -822,6 +824,7 @@ public struct LLMConfig: Codable, Equatable {
         self.translationTargetLanguage = translationTargetLanguage
         self.appLanguage = appLanguage
         self.personalization = personalization
+        self.enableDiagnosticTelemetry = enableDiagnosticTelemetry
     }
 
     public mutating func selectASRProvider(_ provider: ASRProviderOption) {
@@ -923,5 +926,6 @@ public struct LLMConfig: Codable, Equatable {
         self.translationTargetLanguage = (try? c.decode(TranslationLanguage.self, forKey: .translationTargetLanguage)) ?? .en
         self.appLanguage = (try? c.decode(AppLanguageOption.self, forKey: .appLanguage)) ?? .system
         self.personalization = (try? c.decode(PersonalizationConfig.self, forKey: .personalization)) ?? .default
+        self.enableDiagnosticTelemetry = (try? c.decode(Bool.self, forKey: .enableDiagnosticTelemetry)) ?? true
     }
 }

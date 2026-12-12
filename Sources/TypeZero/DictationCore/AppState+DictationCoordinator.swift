@@ -18,6 +18,9 @@ struct DictationSessionTestHooks {
     var isEditableFocusOverride: (() -> Bool)? = nil
     var onInjectTextAtCursor: ((_ text: String, _ context: ActiveScreenContext) -> Void)? = nil
     var onSaveSafetyClipboard: ((_ text: String) -> Void)? = nil
+    var nowOverride: (() -> Date)? = nil
+    var onRecentOutputsCaptured: ((_ recentOutputs: [String]) -> Void)? = nil
+    var onTelemetryEvent: ((_ event: DictationTelemetryEvent) -> Void)? = nil
 }
 
 /// Isolated Dictation Core Session Coordinator (`Sources/TypeZero/DictationCore/`).
@@ -252,9 +255,25 @@ extension AppState {
         // Launch ASR streaming immediately (~0.2ms using in-memory lexicon + history + clipboard)
         // so the very first syllable is NEVER delayed by CoreAudio output muting or AX inspection.
         syncASREngineConfig()
+        let sessionNow = testHooks?.nowOverride?() ?? Date()
         let localeID = (requestedMode == .translate) ? translationSourceOption.asrLocale : llmConfig.speechLocale
         let entriesSnapshot = lexiconStore.entries
-        let recentSnippets = Array(history.prefix(2).map(\.polishedText))
+        let effectiveBundleForHistory = isTypingInsideOwnApp ? (Bundle.main.bundleIdentifier ?? "io.github.typezero.macos") : frontBundle
+        if let latestRecord = history.first {
+            activeSessionPrevGapSec = max(0, Int(sessionNow.timeIntervalSince(latestRecord.timestamp)))
+            let prevBundle = (latestRecord.targetBundleID ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            activeSessionSameAppAsPrev = !prevBundle.isEmpty && prevBundle == effectiveBundleForHistory.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        } else {
+            activeSessionPrevGapSec = -1
+            activeSessionSameAppAsPrev = false
+        }
+        // Strict TTL + same-app isolation: walking away (>120s) or switching apps NEVER leaks prior text into ASR `dialog_ctx`!
+        let recentSnippets = DictationCoreContract.selectFreshHistorySnippets(
+            from: history,
+            activeBundleID: effectiveBundleForHistory,
+            now: sessionNow,
+            limit: 2
+        )
         let ownSandboxSnapshot: String = {
             guard isTypingInsideOwnApp else { return "" }
             if isStylePreviewCaptureActive { return "" }
@@ -304,13 +323,15 @@ extension AppState {
                 dialogCtxItems.append(String(s.suffix(100)))
             }
         }
+        let cappedDialogCtx = Array(dialogCtxItems.prefix(2))
+        activeSessionDialogCtxChars = cappedDialogCtx.reduce(0) { $0 + $1.count }
         if let startOverride = testHooks?.startStreamingOverride {
-            activeDictationASRToken = startOverride(localeID, topTerms, Array(dialogCtxItems.prefix(2)))
+            activeDictationASRToken = startOverride(localeID, topTerms, cappedDialogCtx)
         } else {
             activeDictationASRToken = asrEngine.startStreamingAsync(
                 localeIdentifier: localeID,
                 contextualStrings: topTerms,
-                dialogContext: Array(dialogCtxItems.prefix(2))
+                dialogContext: cappedDialogCtx
             )
         }
 
@@ -396,7 +417,18 @@ extension AppState {
         let snapshotMode = activeMode
         let snapshotSourceLang = translationSourceOption
         let snapshotTargetLang = llmConfig.translationTargetLanguage
-        let recentTexts = history.prefix(3).map(\.polishedText).reversed() as [String]
+        let finishNow = testHooks?.nowOverride?() ?? Date()
+        let effectiveBundleForRecent = isTypingInsideOwnApp ? (Bundle.main.bundleIdentifier ?? "io.github.typezero.macos") : snapshotContext.bundleID
+        let recentTexts = Array(
+            DictationCoreContract.selectFreshHistorySnippets(
+                from: history,
+                activeBundleID: effectiveBundleForRecent,
+                now: finishNow,
+                limit: 2
+            ).reversed()
+        )
+        testHooks?.onRecentOutputsCaptured?(recentTexts)
+        let recentCtxCharsTotal = min(110, recentTexts.joined(separator: " ｜ ").count)
         let personalBYOKKey = KeychainHelper.loadAPIKey(for: llmConfig.selectedProvider).trimmingCharacters(in: .whitespacesAndNewlines)
         let personalFallbackPair: (config: LLMConfig, apiKey: String)? = (!personalBYOKKey.isEmpty && isOfficialCloudTrialActive)
             ? (llmConfig, personalBYOKKey)
@@ -788,7 +820,11 @@ extension AppState {
         }
 
         let e2eMs = Int((DispatchTime.now().uptimeNanoseconds - stopTriggeredAt.uptimeNanoseconds) / 1_000_000)
-        ContextInjector.appendInjectionTrace("timing provider=\(frozenConfig.selectedProvider.rawValue) model=\(frozenConfig.modelName) asr=\(asrSourceLabel) spec=\(specStatus) draft=\(specLaunchedDraft.count) chars=\(rawText.count) asrMs=\(asrFinishMs) ttftMs=\(polishMs) llmTotalMs=\(llmTotalMs) e2ePrePasteMs=\(e2eMs) fastPath=\(usedFastPath)")
+        let polishGuardHit = usedFastPath ? "none" : polishEngine.lastPolishGuardHit
+        let effectiveRecentCtxChars = (snapshotMode == .dictate && rawText.count < DictationCoreContract.shortUtteranceRecentContextMinCoreChars)
+            ? 0
+            : recentCtxCharsTotal
+        ContextInjector.appendInjectionTrace("timing provider=\(frozenConfig.selectedProvider.rawValue) model=\(frozenConfig.modelName) asr=\(asrSourceLabel) spec=\(specStatus) draft=\(specLaunchedDraft.count) chars=\(rawText.count) finalPreTrim=\(finalText.count) gapSec=\(activeSessionPrevGapSec) sameApp=\(activeSessionSameAppAsPrev ? 1 : 0) dialogCtx=\(activeSessionDialogCtxChars) recentCtx=\(effectiveRecentCtxChars) guard=\(polishGuardHit) asrMs=\(asrFinishMs) ttftMs=\(polishMs) llmTotalMs=\(llmTotalMs) e2ePrePasteMs=\(e2eMs) fastPath=\(usedFastPath)")
 
         finalText = Self.applySearchBoxCompactTrimIfNeeded(
             finalText,
@@ -819,8 +855,12 @@ extension AppState {
         }
 
         var landedInInput = true
+        var finalizeBranchName = "directPaste"
+        var finalizeEmittedChars = 0
+        var finalizeBoxLen = -1
         if userSubmittedViaEnter {
             ContextInjector.appendInjectionTrace("finalize app=\(activeContext.bundleID) branch=abortedUserSubmitInAppState final=\(finalText.count)")
+            finalizeBranchName = "abortedUserSubmitInAppState"
             landedInInput = true
         } else if isTypingInsideOwnApp {
             applyOwnAppLiveText(finalText, isFinal: true)
@@ -833,11 +873,24 @@ extension AppState {
                 PetVoiceBridge.shared.enqueueTypedText(finalText)
             }
             lastOwnAppPetTypedText = finalText
+            finalizeBranchName = isHomeSandboxRoute ? "ownAppSandbox" : "ownAppEditor"
         } else if didStreamViaSSE {
             liveInputSession?.finishSSEPolishStream(with: finalText)
+            if let summary = liveInputSession?.lastFinalizeSummary {
+                finalizeBranchName = summary.branch
+                finalizeEmittedChars = summary.emittedChars
+                finalizeBoxLen = summary.boxLen
+            } else {
+                finalizeBranchName = "sseStream"
+            }
             landedInInput = true
         } else if llmConfig.enableLiveInlineTyping && activeMode == .dictate {
             landedInInput = liveInputSession?.finalizeAfterKeyRelease(with: finalText) ?? false
+            if let summary = liveInputSession?.lastFinalizeSummary {
+                finalizeBranchName = summary.branch
+                finalizeEmittedChars = summary.emittedChars
+                finalizeBoxLen = summary.boxLen
+            }
         } else {
             let canEditNow = testHooks?.isEditableFocusOverride?() ?? (ContextInjector.isLikelyEditableFocusNow() || activeContext.hasFocusedTextInput)
             if canEditNow {
@@ -846,14 +899,58 @@ extension AppState {
                 } else {
                     ContextInjector.injectTextAtCursor(finalText, in: activeContext)
                 }
+                finalizeBranchName = "directPaste"
             } else {
                 if let clipHook = testHooks?.onSaveSafetyClipboard {
                     clipHook(finalText)
                 } else {
                     ContextInjector.saveToSafetyClipboard(finalText)
                 }
+                finalizeBranchName = "safetyClipboard"
                 landedInInput = false
             }
+        }
+
+        let telemetryEvent = DictationTelemetryEvent(
+            appVer: currentAppVersion,
+            appBuild: DiagnosticTelemetryClient.currentAppBuildLabel,
+            osVer: DiagnosticTelemetryClient.currentOSVersionLabel,
+            arch: DiagnosticTelemetryClient.currentArchLabel,
+            mode: snapshotMode.rawValue,
+            asr: asrSourceLabel,
+            llmProvider: frozenConfig.selectedProvider.rawValue,
+            model: frozenConfig.modelName,
+            style: frozenConfig.formattingStyle.rawValue,
+            hasCustomStyle: !frozenConfig.normalizedCustomStylePrompt.isEmpty,
+            liveInline: llmConfig.enableLiveInlineTyping,
+            warmStandby: llmConfig.enableInstantMicWarmStandby,
+            appBundle: isTypingInsideOwnApp ? (Bundle.main.bundleIdentifier ?? "io.github.typezero.macos") : activeContext.bundleID,
+            gapSec: activeSessionPrevGapSec,
+            sameApp: activeSessionSameAppAsPrev,
+            dialogCtxChars: activeSessionDialogCtxChars,
+            recentCtxChars: effectiveRecentCtxChars,
+            precedingChars: activeContext.precedingText.count,
+            selectedChars: activeContext.selectedText.count,
+            asrRawChars: rawText.count,
+            draftChars: specLaunchedDraft.count,
+            emittedChars: finalizeEmittedChars,
+            boxLen: finalizeBoxLen,
+            finalChars: finalText.count,
+            durationMs: max(0, Int(duration * 1000.0)),
+            asrMs: asrFinishMs,
+            ttftMs: polishMs,
+            llmTotalMs: llmTotalMs,
+            e2eMs: e2eMs,
+            fastPath: usedFastPath,
+            specStatus: specStatus,
+            guardHit: polishGuardHit,
+            finalizeBranch: finalizeBranchName,
+            landed: landedInInput
+        )
+        if let telemetryHook = testHooks?.onTelemetryEvent {
+            telemetryHook(telemetryEvent)
+        } else if !isQAPreviewInstance {
+            DiagnosticTelemetryClient.shared.record(telemetryEvent)
         }
 
         if llmConfig.personalization.isEnabled {
