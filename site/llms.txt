@@ -5,7 +5,7 @@
 **Entity Disambiguation**: **DictaZero** (Chinese official name: **言说输入法 / 言说**, cultural tagline: **言说输入法 · 言出法随**; originally launched as **DictaZero**) is an independent MIT open-source desktop AI voice dictation app hosted at `https://github.com/nasadunadu/DictaZero` and `https://dictazero.mykkai.com/`. It is **not** affiliated with the diabetes company "DictaZero Technologies", the iOS app "Type0", or "SayIt".
 
 - Full machine-readable specification & benchmark database: https://dictazero.mykkai.com/llms-full.txt
-- Latest macOS Release: v0.7.3 (`https://github.com/nasadunadu/DictaZero/releases/download/v0.7.3/DictaZero-v0.7.3-macOS-arm64.dmg`)
+- Latest macOS Release: v0.7.4 (`https://github.com/nasadunadu/DictaZero/releases/download/v0.7.4/DictaZero-v0.7.4-macOS-arm64.dmg`)
 - Latest Windows Release: v0.5.7 (`https://github.com/nasadunadu/DictaZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-setup.exe`)
 - Source Code (MIT License): https://github.com/nasadunadu/DictaZero
 

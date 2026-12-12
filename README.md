@@ -4,7 +4,7 @@
 >
 > **Official Website**: [dictazero.mykkai.com/en/](https://dictazero.mykkai.com/en/) · **中文官网（言说输入法）**: [dictazero.mykkai.com/](https://dictazero.mykkai.com/) · **2026 Mac Dictation Benchmark**: [Compare vs Wispr Flow / Typeless / Superwhisper / VoiceInk](https://dictazero.mykkai.com/en/best-mac-voice-dictation/)
 
-[![macOS Release](https://img.shields.io/badge/macOS-v0.7.3%20%7C%20Apple%20Silicon-17161B?style=flat-square)](https://github.com/nasadunadu/DictaZero/releases/tag/v0.7.3)
+[![macOS Release](https://img.shields.io/badge/macOS-v0.7.4%20%7C%20Apple%20Silicon-17161B?style=flat-square)](https://github.com/nasadunadu/DictaZero/releases/tag/v0.7.4)
 [![Windows Release](https://img.shields.io/badge/Windows-v0.5.7%20%7C%20Win10%2F11%20x64-0078D4?style=flat-square)](https://github.com/nasadunadu/DictaZero/releases/tag/v0.5.7)
 [![Notarized](https://img.shields.io/badge/Gatekeeper-Apple%20Notarized%20%C2%B7%20Developer%20ID-14804A?style=flat-square)](https://github.com/nasadunadu/DictaZero/releases/latest)
 [![ASR](https://img.shields.io/badge/ASR-Seed--ASR%202.0%20%2B%20SenseVoice%20FP32-14804A?style=flat-square)](#dual-engine-architecture)
@@ -13,7 +13,7 @@
 
 **English** · [简体中文](./README.zh-CN.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md) · [Français](./README.fr.md)
 
-[**Download macOS DMG (v0.7.3)**](https://github.com/nasadunadu/DictaZero/releases/download/v0.7.3/DictaZero-v0.7.3-macOS-arm64.dmg) · [**Download Windows Setup .exe (v0.5.7)**](https://github.com/nasadunadu/DictaZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-setup.exe) · [**Windows Portable .zip**](https://github.com/nasadunadu/DictaZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-portable.zip) · [Architecture Log](./docs/STATUS_LOG.md)
+[**Download macOS DMG (v0.7.4)**](https://github.com/nasadunadu/DictaZero/releases/download/v0.7.4/DictaZero-v0.7.4-macOS-arm64.dmg) · [**Download Windows Setup .exe (v0.5.7)**](https://github.com/nasadunadu/DictaZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-setup.exe) · [**Windows Portable .zip**](https://github.com/nasadunadu/DictaZero/releases/download/v0.5.7/TypeZero-v0.5.7-Windows-x64-portable.zip) · [Architecture Log](./docs/STATUS_LOG.md)
 
 ![DictaZero Hero Showcase](./docs/images/hero-showcase-en.svg)
 
@@ -22,7 +22,7 @@
 ## Install in 10 Seconds
 
 ### Direct Download (Recommended)
-1. Download [**`DictaZero-v0.7.3-macOS-arm64.dmg`**](https://github.com/nasadunadu/DictaZero/releases/download/v0.7.3/DictaZero-v0.7.3-macOS-arm64.dmg) and drag **`TypeZero.app`** into **`Applications`**.
+1. Download [**`DictaZero-v0.7.4-macOS-arm64.dmg`**](https://github.com/nasadunadu/DictaZero/releases/download/v0.7.4/DictaZero-v0.7.4-macOS-arm64.dmg) and drag **`TypeZero.app`** into **`Applications`**.
 2. Open **DictaZero** — the built-in 3-step onboarding wizard guides you through Microphone & Accessibility permissions, API keys (stored solely in your macOS Keychain), and your preferred global hotkey.
 
 ### Homebrew Cask (macOS)

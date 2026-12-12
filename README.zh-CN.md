@@ -4,7 +4,7 @@
 >
 > **中文官网**: [dictazero.mykkai.com](https://dictazero.mykkai.com/) · **2026 AI 语音输入法横评**: [对比 Typeless / Wispr Flow / 闪电说 / 豆包输入法](https://dictazero.mykkai.com/best-ai-voice-input-mac/) · **2 分钟 API 教程**: [图文指南](https://dictazero.mykkai.com/guide/)
 
-[![macOS](https://img.shields.io/badge/macOS-v0.7.3%20%7C%20Apple%20Silicon-17161B?style=flat-square)](https://github.com/nasadunadu/DictaZero/releases/tag/v0.7.3)
+[![macOS](https://img.shields.io/badge/macOS-v0.7.4%20%7C%20Apple%20Silicon-17161B?style=flat-square)](https://github.com/nasadunadu/DictaZero/releases/tag/v0.7.4)
 [![Windows](https://img.shields.io/badge/Windows-v0.5.7%20%7C%20Win10%2F11%20x64-0078D4?style=flat-square)](https://github.com/nasadunadu/DictaZero/releases/tag/v0.5.7)
 [![Notarized](https://img.shields.io/badge/公证签名-Apple%20Notarized%20%C2%B7%20Developer%20ID-14804A?style=flat-square)](https://github.com/nasadunadu/DictaZero/releases/latest)
 [![ASR](https://img.shields.io/badge/双擎声学-Seed--ASR%202.0%20%2B%20SenseVoice%20FP32-14804A?style=flat-square)](#双擎声学与极速管线架构)
@@ -13,7 +13,7 @@
 
 [English](./README.md) · **简体中文** · [日本語](./README.ja.md) · [한국어](./README.ko.md) · [Français](./README.fr.md)
 
-[**下载 macOS DMG (v0.7.3 · 国内高速直连)**](https://dictazero.mykkai.com/downloads/DictaZero-v0.7.3-macOS-arm64.dmg) · [**GitHub 镜像**](https://github.com/nasadunadu/DictaZero/releases/download/v0.7.3/DictaZero-v0.7.3-macOS-arm64.dmg) · [**下载 Windows 安装包 .exe (v0.5.7 · 国内直连)**](https://dictazero.mykkai.com/downloads/TypeZero-v0.5.7-Windows-x64-setup.exe) · [**Windows 绿色便携版 .zip**](https://dictazero.mykkai.com/downloads/TypeZero-v0.5.7-Windows-x64-portable.zip) · [架构演进日志](./docs/STATUS_LOG.md)
+[**下载 macOS DMG (v0.7.4 · 国内高速直连)**](https://dictazero.mykkai.com/downloads/DictaZero-v0.7.4-macOS-arm64.dmg) · [**GitHub 镜像**](https://github.com/nasadunadu/DictaZero/releases/download/v0.7.4/DictaZero-v0.7.4-macOS-arm64.dmg) · [**下载 Windows 安装包 .exe (v0.5.7 · 国内直连)**](https://dictazero.mykkai.com/downloads/TypeZero-v0.5.7-Windows-x64-setup.exe) · [**Windows 绿色便携版 .zip**](https://dictazero.mykkai.com/downloads/TypeZero-v0.5.7-Windows-x64-portable.zip) · [架构演进日志](./docs/STATUS_LOG.md)
 
 ![DictaZero Hero Showcase](./docs/images/hero-showcase-zh.svg)
 
@@ -22,7 +22,7 @@
 ## 10 秒极速安装
 
 ### 方式一：直接下载 DMG（推荐）
-1. 下载 [**`DictaZero-v0.7.3-macOS-arm64.dmg`（国内高速直连）**](https://dictazero.mykkai.com/downloads/DictaZero-v0.7.3-macOS-arm64.dmg)（或 [GitHub Releases](https://github.com/nasadunadu/DictaZero/releases/download/v0.7.3/DictaZero-v0.7.3-macOS-arm64.dmg)），将 **`TypeZero.app`** 拖入右侧 **`Applications`**。
+1. 下载 [**`DictaZero-v0.7.4-macOS-arm64.dmg`（国内高速直连）**](https://dictazero.mykkai.com/downloads/DictaZero-v0.7.4-macOS-arm64.dmg)（或 [GitHub Releases](https://github.com/nasadunadu/DictaZero/releases/download/v0.7.4/DictaZero-v0.7.4-macOS-arm64.dmg)），将 **`TypeZero.app`** 拖入右侧 **`Applications`**。
 2. 打开 **DictaZero**，按内置 **3 步新手引导** 授予麦克风与辅助功能权限、填入个人 API Key（仅加密存于本机 macOS 钥匙串）并选定快捷键即可全局使用。
 
 ### 方式二：Homebrew Cask 一键安装（macOS）
