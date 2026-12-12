@@ -1,6 +1,6 @@
 cask "dictazero" do
-  version "0.7.2"
-  sha256 "a6bb90baec7076ca256e1fa5d6a4d8287b4058869fdc265d7178f1e2fb3ce690"
+  version "0.7.3"
+  sha256 "cb1f8dc8233174982f7bc22092c6bc56a761029a403eed9f100470be19df364a"
 
   url "https://github.com/nasadunadu/DictaZero/releases/download/v#{version}/DictaZero-v#{version}-macOS-arm64.dmg"
   name "DictaZero"
