@@ -278,6 +278,9 @@ public final class AppState: ObservableObject {
     }
 
     var liveInputSession: LiveInputSession? = nil
+    var activeSessionDialogCtxChars: Int = 0
+    var activeSessionPrevGapSec: Int = -1
+    var activeSessionSameAppAsPrev: Bool = false
     var sandboxBaseBeforeSession: String = ""
     var stylePreviewBaseBeforeSession: String = ""
     var lastOwnAppPetTypedText: String = ""
@@ -297,7 +300,7 @@ public final class AppState: ObservableObject {
 
     private let historyURL: URL
     private let configURL: URL
-    private let isQAPreviewInstance: Bool
+    let isQAPreviewInstance: Bool
 
     public init(forQAPreview: Bool = false, isolatedStorageDirectory: URL? = nil) {
         self.isQAPreviewInstance = forQAPreview
@@ -446,6 +449,7 @@ public final class AppState: ObservableObject {
                 object: nil,
                 queue: .main
             ) { [weak self] _ in
+                DiagnosticTelemetryClient.shared.flushAsync()
                 self?.asrEngine.shutdownHardwareImmediately()
                 self?.audioDucker.restoreIfNeeded(scheduleBluetoothRecheck: false, resumeMedia: false)
                 Task { @MainActor in
@@ -2258,13 +2262,18 @@ public final class AppState: ObservableObject {
                 return
             }
             self.llmConfig = decoded
+            if !isQAPreviewInstance {
+                DiagnosticTelemetryClient.shared.isEnabled = decoded.enableDiagnosticTelemetry
+            }
         } else if !isQAPreviewInstance {
             UserDefaults.standard.set(true, forKey: "tz_default_inline_on_v3")
+            DiagnosticTelemetryClient.shared.isEnabled = llmConfig.enableDiagnosticTelemetry
         }
     }
 
     private func saveConfig() {
         guard !isQAPreviewInstance else { return }
+        DiagnosticTelemetryClient.shared.isEnabled = llmConfig.enableDiagnosticTelemetry
         if let data = try? JSONEncoder().encode(llmConfig) {
             try? data.write(to: configURL, options: .atomic)
         }

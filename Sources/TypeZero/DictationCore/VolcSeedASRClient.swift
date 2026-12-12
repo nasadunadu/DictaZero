@@ -451,7 +451,12 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         sessionGeneration &+= 1
         isActive = false
         isRetryingSocket = false
+        hasFailedOver = false
+        latestServerText = ""
         isLastUtteranceDefinite = false
+        didReceiveFinalPacket = false
+        receivedServerFrameCount = 0
+        sentAudioChunkCount = 0
         let task = webSocketTask
         webSocketTask = nil
         let timeoutItem = finalTimeoutWorkItem

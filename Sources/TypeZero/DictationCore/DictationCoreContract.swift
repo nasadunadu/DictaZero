@@ -45,6 +45,46 @@ public enum DictationCoreContract {
     /// Live typewriter fast-catchup threshold: 1..6 chars pop 1-by-1; >=7 char bursts emit 2 chars/7ms so text never lags speech.
     public static let typewriterFastCatchupBacklog: Int = 7
 
+    /// Strict TTL & app-isolation contract for cross-session history context (`dialog_ctx` & LLM `<recent_context>`):
+    /// - Only reuse prior utterances from the SAME app within 120s so walking away and returning NEVER bleeds old prose.
+    /// - Ultra-short utterances (< 4 core chars, e.g. "确认", "好的", "OK") suppress `<recent_context>` in LLM dictation polish.
+    public static let recentContextMaxAgeSeconds: TimeInterval = 120.0
+    public static let shortUtteranceRecentContextMinCoreChars: Int = 4
+
+    /// Selects only fresh, same-app history snippets within `maxAgeSeconds` (newest-first, up to `limit`).
+    /// Prevents stale cross-session or cross-app context from leaking into Seed-ASR `dialog_ctx` or LLM `<recent_context>`.
+    public static func selectFreshHistorySnippets(
+        from records: [DictationRecord],
+        activeBundleID: String,
+        now: Date = Date(),
+        maxAgeSeconds: TimeInterval = recentContextMaxAgeSeconds,
+        limit: Int = 2
+    ) -> [String] {
+        guard limit > 0 else { return [] }
+        let normalizedActive = activeBundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalizedActive.isEmpty else { return [] }
+
+        var selected: [String] = []
+        selected.reserveCapacity(limit)
+        for rec in records {
+            let age = now.timeIntervalSince(rec.timestamp)
+            if age > maxAgeSeconds {
+                // `records` is ordered newest-first; once beyond TTL we can stop scanning early.
+                break
+            }
+            guard age >= -5.0 else { continue }
+            let recBundle = (rec.targetBundleID ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !recBundle.isEmpty, recBundle == normalizedActive else { continue }
+            let clean = rec.polishedText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { continue }
+            selected.append(clean)
+            if selected.count >= limit {
+                break
+            }
+        }
+        return selected
+    }
+
     public static func volcFinalizeTimeoutMs(
         hasNonEmptyDraft: Bool,
         hasDefiniteUtterance: Bool,

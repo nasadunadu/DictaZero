@@ -249,6 +249,8 @@ struct SettingsView: View {
                 settingsSwitchRow(icon: "bubble.left.fill", tint: TZTheme.cyan, title: L10n.t("settings.switch.stripPeriod.title"), subtitle: L10n.t("settings.switch.stripPeriod.subtitle"), isOn: $appState.llmConfig.stripTrailingPeriodInChatApps)
                 TZHairline(leadingInset: 54)
                 settingsSwitchRow(icon: "dock.rectangle", tint: TZTheme.inkSecondary, title: L10n.t("settings.switch.showInDock.title"), subtitle: L10n.t("settings.switch.showInDock.subtitle"), isOn: $appState.llmConfig.showInDock)
+                TZHairline(leadingInset: 54)
+                settingsSwitchRow(icon: "waveform.path.ecg", tint: TZTheme.emerald, title: L10n.t("settings.switch.diagnostics.title"), subtitle: L10n.t("settings.switch.diagnostics.subtitle"), isOn: $appState.llmConfig.enableDiagnosticTelemetry)
             }
 
             // Permissions & Maintenance

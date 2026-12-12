@@ -63,6 +63,7 @@ public final class PolishEngine {
     private var lastCacheWarmAt: Date = .distantPast
     private let metricsLock = NSLock()
     private var _lastPolishTotalMs: Int = 0
+    private var _lastPolishGuardHit: String = "none"
     private var _cloudRelayCircuitOpenUntil: Date = .distantPast
     private var _cloudRelayConsecutiveFailures: Int = 0
 
@@ -70,6 +71,12 @@ public final class PolishEngine {
         metricsLock.lock()
         defer { metricsLock.unlock() }
         return _lastPolishTotalMs
+    }
+
+    public var lastPolishGuardHit: String {
+        metricsLock.lock()
+        defer { metricsLock.unlock() }
+        return _lastPolishGuardHit
     }
 
     public var isCloudRelayTemporarilyDegraded: Bool {
@@ -100,6 +107,12 @@ public final class PolishEngine {
     private func recordLastPolishTotalMs(_ ms: Int) {
         metricsLock.lock()
         _lastPolishTotalMs = ms
+        metricsLock.unlock()
+    }
+
+    private func recordLastPolishGuardHit(_ hit: String) {
+        metricsLock.lock()
+        _lastPolishGuardHit = hit
         metricsLock.unlock()
     }
 
@@ -938,6 +951,7 @@ public final class PolishEngine {
         ) {
             let finalFast = Self.applyPostFormattingRules(locallyFixed, context: screenContext, config: config)
             let ms = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
+            recordLastPolishGuardHit("none")
             return (finalFast, nil, ms, true)
         }
 
@@ -947,7 +961,9 @@ public final class PolishEngine {
 
         let precedingSnippet = screenContext.precedingText.trimmingCharacters(in: .whitespacesAndNewlines)
         let precedingTag = precedingSnippet.isEmpty ? "无" : String(precedingSnippet.suffix(120))
-        let recentJoined = recentOutputs
+        let suppressShortRecentContext = (mode == .dictate)
+            && (Self.coreContentCharacters(locallyFixed).count < DictationCoreContract.shortUtteranceRecentContextMinCoreChars)
+        let recentJoined = suppressShortRecentContext ? "" : recentOutputs
             .map { $0.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
             .suffix(2)
@@ -1275,12 +1291,21 @@ public final class PolishEngine {
                 )
             }
             let guarded: String
+            var guardHit = "none"
             if mode == .dictate {
                 let noTrans = Self.guardAgainstUnexpectedTranslation(rawInput: locallyFixed, llmOutput: result)
-                guarded = Self.guardAgainstHallucinatedAnswer(rawInput: locallyFixed, llmOutput: noTrans)
+                if noTrans != result.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    guardHit = "langRevert"
+                }
+                let hallucChecked = Self.guardAgainstHallucinatedAnswerWithReason(rawInput: locallyFixed, llmOutput: noTrans)
+                guarded = hallucChecked.text
+                if hallucChecked.guardHit != "none" {
+                    guardHit = hallucChecked.guardHit
+                }
             } else {
                 guarded = result
             }
+            recordLastPolishGuardHit(guardHit)
             let formatted = Self.applyPostFormattingRules(
                 guarded,
                 context: screenContext,
@@ -2209,9 +2234,12 @@ public final class PolishEngine {
     }
 
     /// Hard character ceiling during live SSE streaming in `.dictate` mode so a misbehaving model
-    /// cannot flood the user's input box with a multi-paragraph AI answer.
+    /// cannot flood the user's input box with a multi-paragraph AI answer or leaked prior context.
     public static func maxAllowedStreamChars(forRawInput rawInput: String) -> Int {
         let rawCoreCount = max(1, coreContentCharacters(rawInput).count)
+        if rawCoreCount <= 2 {
+            return 18
+        }
         return max(rawCoreCount * 2 + 28, Int(Double(rawCoreCount) * 1.85) + 45)
     }
 
@@ -2222,7 +2250,7 @@ public final class PolishEngine {
     public static func shouldSuppressLiveStreamContinuation(rawInput: String, accumulated: String) -> Bool {
         guard let nlIdx = accumulated.firstIndex(of: "\n") else { return false }
         let rawCore = coreContentCharacters(rawInput)
-        guard rawCore.count >= 3 else { return false }
+        guard rawCore.count >= 1 else { return false }
         let firstBlock = String(accumulated[..<nlIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !firstBlock.isEmpty else { return false }
         let firstCore = coreContentCharacters(firstBlock)
@@ -2232,20 +2260,50 @@ public final class PolishEngine {
     /// Pure information-theoretic 0ms invariant gate for `.dictate` mode (zero keyword blacklists,
     /// language-agnostic & topic-agnostic):
     /// A valid speech-polishing operator `T: X -> Y` preserves/compresses `X` with bounded novelty.
-    /// Rejects or cleanly amputates any LLM output that violates four structural invariants:
+    /// Rejects or cleanly amputates any LLM output that violates five structural invariants:
+    /// 0. Ultra-Short Anti-Bleed (1–2 core chars, e.g. "确认"): blocks context bleed, newline continuation,
+    ///    or runaway expansion past `rawCore.count + 2..3` with high novel characters.
     /// 1. Prefix-Completion + High-Novelty Tail: block 1 already covers >=65% of `X`, yet subsequent blocks
     ///    append substantial fabricated text (>=65% novel characters absent from `X`) -> keep block 1.
     /// 2. Bounded Novelty / Non-Expansion: total core length balloons far past `X` with >=45% novel chars -> revert to `X`.
     /// 3. Semantic Preservation / Anti-Substitution: non-shortened output retains <35% of `X` with >=60% novel chars -> revert to `X`.
     /// 4. Question-Integrity Invariant: spoken question loses its `?`/`？` while introducing >=45% novel chars -> revert to `X`.
     public static func guardAgainstHallucinatedAnswer(rawInput: String, llmOutput: String) -> String {
+        guardAgainstHallucinatedAnswerWithReason(rawInput: rawInput, llmOutput: llmOutput).text
+    }
+
+    public static func guardAgainstHallucinatedAnswerWithReason(
+        rawInput: String,
+        llmOutput: String
+    ) -> (text: String, guardHit: String) {
         let inTrim = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
         let outTrim = llmOutput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !inTrim.isEmpty, !outTrim.isEmpty else { return outTrim }
+        guard !inTrim.isEmpty, !outTrim.isEmpty else { return (outTrim, "none") }
 
         let rawCore = coreContentCharacters(inTrim)
         let outCore = coreContentCharacters(outTrim)
-        guard rawCore.count >= 3, !outCore.isEmpty else { return outTrim }
+        guard rawCore.count >= 1, !outCore.isEmpty else { return (outTrim, "none") }
+
+        let outNovelRatio = 1.0 - multisetCoreCoverage(of: outCore, in: rawCore)
+
+        // Invariant 0: Ultra-Short Utterance Anti-Bleed (1–2 core chars like "确认" / "好的" / "OK")
+        if rawCore.count <= 2 {
+            if outTrim.contains("\n") && outCore.count >= rawCore.count + 3 && outNovelRatio >= 0.45 {
+                return (inTrim, "shortNewlineBleed")
+            }
+            let hasCJKInRaw = rawCore.contains { ch in
+                guard let v = ch.unicodeScalars.first?.value else { return false }
+                return (v >= 0x4E00 && v <= 0x9FFF) || (v >= 0x3400 && v <= 0x4DBF)
+            }
+            let maxAllowedShortCore = hasCJKInRaw ? (rawCore.count + 2) : (rawCore.count + 3)
+            if outCore.count > maxAllowedShortCore && outNovelRatio >= 0.50 {
+                return (inTrim, "shortOverExpand")
+            }
+            if outCore.count >= rawCore.count + 5 && outNovelRatio >= 0.40 {
+                return (inTrim, "shortOverExpand")
+            }
+            return (outTrim, "none")
+        }
 
         // Invariant 1: Prefix-Completion + High-Novelty Tail Amputation
         var splitBlocks = outTrim
@@ -2270,17 +2328,15 @@ public final class PolishEngine {
             let tailNovelRatio = 1.0 - multisetCoreCoverage(of: tailCore, in: rawCore)
 
             if firstCoversRaw >= 0.65 && tailNovelRatio >= 0.65 && tailCore.count >= max(14, rawCore.count) {
-                return firstBlock
+                return (firstBlock, "tailAmputate")
             }
         }
-
-        let outNovelRatio = 1.0 - multisetCoreCoverage(of: outCore, in: rawCore)
 
         // Invariant 2: Bounded Novelty / Non-Expansion
         let isShortRunaway = rawCore.count <= 25 && outCore.count >= max(Int(Double(rawCore.count) * 1.85), rawCore.count + 20)
         let isLongRunaway = rawCore.count > 25 && outCore.count >= Int(Double(rawCore.count) * 1.60) + 20
         if (isShortRunaway || isLongRunaway) && outNovelRatio >= 0.45 {
-            return inTrim
+            return (inTrim, "runawayExpand")
         }
 
         // Invariant 3: Semantic Preservation / Anti-Substitution (never fires on legitimate self-repair shortening)
@@ -2289,7 +2345,7 @@ public final class PolishEngine {
             && outCore.count >= Int(Double(rawCore.count) * 0.85)
             && rawPreservedRatio < 0.35
             && outNovelRatio >= 0.60 {
-            return inTrim
+            return (inTrim, "antiSubst")
         }
 
         // Invariant 4: Question-Integrity Invariant (catches short question -> same-length short answer with shared subject)
@@ -2299,10 +2355,10 @@ public final class PolishEngine {
             && rawCore.count >= 5
             && outCore.count >= Int(Double(rawCore.count) * 0.70)
             && outNovelRatio >= 0.45 {
-            return inTrim
+            return (inTrim, "questionGuard")
         }
 
-        return outTrim
+        return (outTrim, "none")
     }
 
     private static func replaceRegex(in input: String, pattern: String, template: String) -> String {

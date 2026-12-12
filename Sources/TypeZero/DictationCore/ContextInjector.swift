@@ -150,6 +150,25 @@ public final class LiveInputSession: @unchecked Sendable {
     /// Buffers up to 5 chars immediately following a '\n' so we can detect & skip Markdown editor auto-inserted `2. ` / `- ` markers!
     private var postNewlineGuardBuffer: String? = nil
 
+    // Numeric-only diagnostic summary of the finalization branch (no user text stored).
+    private var _lastFinalizeBranch: String = "none"
+    private var _lastFinalizeEmittedChars: Int = 0
+    private var _lastFinalizeBoxLen: Int = -1
+
+    public var lastFinalizeSummary: (branch: String, emittedChars: Int, boxLen: Int) {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return (_lastFinalizeBranch, _lastFinalizeEmittedChars, _lastFinalizeBoxLen)
+    }
+
+    private func recordFinalizeSummary(branch: String, emittedChars: Int, boxLen: Int) {
+        stateLock.lock()
+        _lastFinalizeBranch = branch
+        _lastFinalizeEmittedChars = emittedChars
+        _lastFinalizeBoxLen = boxLen
+        stateLock.unlock()
+    }
+
     private static let unstableTrailingPunctuation = CharacterSet(charactersIn: "。，、！？；：.,!?;:… ")
 
     public init(context: ActiveScreenContext) {
@@ -492,7 +511,9 @@ public final class LiveInputSession: @unchecked Sendable {
     public func finishSSEPolishStream(with finalFormatted: String) {
         stateLock.lock()
         if abortedByUserSubmit {
+            let emittedCnt = emittedText.count
             stateLock.unlock()
+            recordFinalizeSummary(branch: "sseAbortedUserSubmit", emittedChars: emittedCnt, boxLen: -1)
             ContextInjector.appendInjectionTrace("finishSSE branch=abortedUserSubmit final=\(finalFormatted.count)")
             return
         }
@@ -502,9 +523,11 @@ public final class LiveInputSession: @unchecked Sendable {
 
         stateLock.lock()
         let currentOnScreen = sseHasDiverged ? emittedText : draftBeforeSSE
+        let emittedBeforeFinish = currentOnScreen.count
         emittedText = finalFormatted
         targetConfirmedText = finalFormatted
         stateLock.unlock()
+        recordFinalizeSummary(branch: currentOnScreen == finalFormatted ? "sseExact" : "sseDelta", emittedChars: emittedBeforeFinish, boxLen: -1)
 
         if currentOnScreen != finalFormatted {
             ContextInjector.applyCleanUnicodeDelta(from: currentOnScreen, to: finalFormatted)
@@ -763,6 +786,7 @@ public final class LiveInputSession: @unchecked Sendable {
         stateLock.unlock()
 
         if aborted {
+            recordFinalizeSummary(branch: "abortedUserSubmit", emittedChars: alreadyEmitted.count, boxLen: -1)
             ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=abortedUserSubmit emitted=\(alreadyEmitted.count) final=\(finalText.count)")
             return true
         }
@@ -774,6 +798,7 @@ public final class LiveInputSession: @unchecked Sendable {
         guard ContextInjector.isAllowedTarget(bundleID: ctx.bundleID, appName: ctx.appName),
               AXIsProcessTrusted() else {
             ContextInjector.saveToSafetyClipboard(finalText)
+            recordFinalizeSummary(branch: "untrusted", emittedChars: alreadyEmitted.count, boxLen: -1)
             ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=untrusted emitted=\(alreadyEmitted.count) final=\(finalText.count)")
             return false
         }
@@ -781,6 +806,7 @@ public final class LiveInputSession: @unchecked Sendable {
         // If user never clicked into an input field (e.g. Finder or desktop focused), save directly to Safety Vault clipboard!
         if !ContextInjector.isLikelyEditableFocusNow() && !ctx.hasFocusedTextInput {
             ContextInjector.saveToSafetyClipboard(finalText)
+            recordFinalizeSummary(branch: "noFocus", emittedChars: alreadyEmitted.count, boxLen: -1)
             ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=noFocus emitted=\(alreadyEmitted.count) final=\(finalText.count)")
             return false
         }
@@ -792,6 +818,7 @@ public final class LiveInputSession: @unchecked Sendable {
                 prePasteDelayUs: prePasteUs,
                 restoreDelaySeconds: baseRestoreSec
             )
+            recordFinalizeSummary(branch: "emptyEmittedPaste", emittedChars: 0, boxLen: -1)
             ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=emptyEmittedPaste final=\(finalText.count)")
             stateLock.lock()
             emittedText = finalText
@@ -811,6 +838,7 @@ public final class LiveInputSession: @unchecked Sendable {
             alreadyEmitted: alreadyEmitted,
             isRichSlowEditor: isRichSlowEditor
         ) {
+            recordFinalizeSummary(branch: "abortedBoxEmpty", emittedChars: alreadyEmitted.count, boxLen: boxLen)
             ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=abortedBoxEmpty emitted=\(alreadyEmitted.count) boxLen=\(boxLen) final=\(finalText.count)")
             return true
         }
@@ -828,6 +856,7 @@ public final class LiveInputSession: @unchecked Sendable {
                     prePasteDelayUs: prePasteUs,
                     restoreDelaySeconds: baseRestoreSec
                 )
+                recordFinalizeSummary(branch: "axFuzzyCmdA", emittedChars: alreadyEmitted.count, boxLen: boxLen)
                 ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=axFuzzyCmdA emitted=\(alreadyEmitted.count) boxLen=\(boxLen) final=\(finalText.count)")
             } else if let fuzzyMerged = Self.buildFuzzyTailMergedReplacement(
                 boxText: actualValue,
@@ -841,6 +870,7 @@ public final class LiveInputSession: @unchecked Sendable {
                     prePasteDelayUs: prePasteUs,
                     restoreDelaySeconds: baseRestoreSec
                 )
+                recordFinalizeSummary(branch: "axFuzzyMergeCmdA", emittedChars: alreadyEmitted.count, boxLen: boxLen)
                 ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=axFuzzyMergeCmdA emitted=\(alreadyEmitted.count) boxLen=\(boxLen) final=\(finalText.count)")
             } else {
                 ContextInjector.pasteViaClipboardPreservingSnapshot(
@@ -848,6 +878,7 @@ public final class LiveInputSession: @unchecked Sendable {
                     prePasteDelayUs: prePasteUs,
                     restoreDelaySeconds: baseRestoreSec
                 )
+                recordFinalizeSummary(branch: "axMismatchPaste", emittedChars: alreadyEmitted.count, boxLen: boxLen)
                 ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=axMismatchPaste emitted=\(alreadyEmitted.count) boxLen=\(boxLen) final=\(finalText.count)")
             }
             stateLock.lock()
@@ -858,6 +889,7 @@ public final class LiveInputSession: @unchecked Sendable {
         }
 
         if finalText == alreadyEmitted {
+            recordFinalizeSummary(branch: "exactMatch", emittedChars: alreadyEmitted.count, boxLen: boxLen)
             ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=exactMatch emitted=\(alreadyEmitted.count) boxLen=\(boxLen)")
             return true
         }
@@ -866,6 +898,7 @@ public final class LiveInputSession: @unchecked Sendable {
             let tail = String(finalText.dropFirst(alreadyEmitted.count))
             if !tail.contains("\n") {
                 ContextInjector.typeCleanUnicode(tail)
+                recordFinalizeSummary(branch: "appendTail", emittedChars: alreadyEmitted.count, boxLen: boxLen)
                 ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=appendTail emitted=\(alreadyEmitted.count) tail=\(tail.count) boxLen=\(boxLen)")
                 stateLock.lock()
                 emittedText = finalText
@@ -885,6 +918,7 @@ public final class LiveInputSession: @unchecked Sendable {
                 prePasteDelayUs: prePasteUs,
                 restoreDelaySeconds: baseRestoreSec
             )
+            recordFinalizeSummary(branch: "cmdA", emittedChars: alreadyEmitted.count, boxLen: boxLen)
             ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=cmdA emitted=\(alreadyEmitted.count) boxLen=\(boxLen) final=\(finalText.count)")
         } else {
             let diff = Self.computeAtomicReplacementDiff(emitted: alreadyEmitted, finalText: finalText)
@@ -897,9 +931,11 @@ public final class LiveInputSession: @unchecked Sendable {
                         restoreDelaySeconds: baseRestoreSec
                     )
                 }
+                recordFinalizeSummary(branch: "diffAppend", emittedChars: alreadyEmitted.count, boxLen: boxLen)
                 ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=diffAppend emitted=\(alreadyEmitted.count) boxLen=\(boxLen) suffix=\(diff.replacementSuffix.count)")
             } else if diff.replacementSuffix.isEmpty {
                 ContextInjector.sendCleanBackspaces(count: diff.replaceCount)
+                recordFinalizeSummary(branch: "diffTrimBackspace", emittedChars: alreadyEmitted.count, boxLen: boxLen)
                 ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=diffTrimBackspace emitted=\(alreadyEmitted.count) boxLen=\(boxLen) replace=\(diff.replaceCount)")
             } else if ContextInjector.trySelectTrailingCharactersViaAX(count: diff.replaceCount) {
                 usleep(20_000)
@@ -908,6 +944,7 @@ public final class LiveInputSession: @unchecked Sendable {
                     prePasteDelayUs: prePasteUs,
                     restoreDelaySeconds: baseRestoreSec
                 )
+                recordFinalizeSummary(branch: "axRangeSelect", emittedChars: alreadyEmitted.count, boxLen: boxLen)
                 ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=axRangeSelect emitted=\(alreadyEmitted.count) boxLen=\(boxLen) common=\(diff.commonPrefixCount) replace=\(diff.replaceCount) suffix=\(diff.replacementSuffix.count)")
             } else if (isRichSlowEditor && diff.replaceCount >= 6) || diff.replaceCount > 12 {
                 // Zero-rewind one-frame replacement for editors that hide kAXValueAttribute (notably WeChat 4.0 Qt):
@@ -919,10 +956,12 @@ public final class LiveInputSession: @unchecked Sendable {
                     restoreDelaySeconds: baseRestoreSec
                 )
                 if probe.succeeded {
+                    recordFinalizeSummary(branch: "cmdACopyPaste_\(probe.reason)", emittedChars: alreadyEmitted.count, boxLen: boxLen)
                     ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=cmdACopyPaste emitted=\(alreadyEmitted.count) boxLen=\(boxLen) final=\(finalText.count) detail=\(probe.reason)")
                 } else if Self.shouldAbortOnAtomicProbeFailure(probeReason: probe.reason, alreadyEmitted: alreadyEmitted) {
                     // `Cmd+A` + `Cmd+C` timed out (>220ms) after we already emitted live text -> box is empty (already sent)!
                     // Abort cleanly instead of blind-pasting a ghost duplicate into an empty compose box!
+                    recordFinalizeSummary(branch: "abortedCopyTimeoutEmptyBox", emittedChars: alreadyEmitted.count, boxLen: boxLen)
                     ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=abortedCopyTimeoutEmptyBox emitted=\(alreadyEmitted.count) boxLen=\(boxLen) final=\(finalText.count)")
                     return true
                 } else {
@@ -939,6 +978,7 @@ public final class LiveInputSession: @unchecked Sendable {
                         prePasteDelayUs: prePasteUs,
                         restoreDelaySeconds: restoreSec
                     )
+                    recordFinalizeSummary(branch: "shiftLeftFallback_\(probe.reason)", emittedChars: alreadyEmitted.count, boxLen: boxLen)
                     ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=shiftLeftFallback(\(probe.reason)) emitted=\(alreadyEmitted.count) boxLen=\(boxLen) common=\(diff.commonPrefixCount) replace=\(diff.replaceCount) suffix=\(diff.replacementSuffix.count) settleMs=\(settleUs / 1000) restoreMs=\(Int(restoreSec * 1000))")
                 }
             } else {
@@ -957,6 +997,7 @@ public final class LiveInputSession: @unchecked Sendable {
                     prePasteDelayUs: prePasteUs,
                     restoreDelaySeconds: restoreSec
                 )
+                recordFinalizeSummary(branch: "shiftLeft", emittedChars: alreadyEmitted.count, boxLen: boxLen)
                 ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=shiftLeft emitted=\(alreadyEmitted.count) boxLen=\(boxLen) common=\(diff.commonPrefixCount) replace=\(diff.replaceCount) suffix=\(diff.replacementSuffix.count) settleMs=\(settleUs / 1000) restoreMs=\(Int(restoreSec * 1000))")
             }
         }

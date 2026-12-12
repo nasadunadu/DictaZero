@@ -515,6 +515,8 @@
 "settings.switch.stripPeriod.subtitle" = "在飞书、微信与终端中输出更自然";
 "settings.switch.showInDock.title" = "在程序坞 (Dock) 显示图标";
 "settings.switch.showInDock.subtitle" = "关闭后仅静默常驻顶部菜单栏";
+"settings.switch.diagnostics.title" = "匿名诊断日志";
+"settings.switch.diagnostics.subtitle" = "仅上传耗时、字数与状态码用于排查偶发问题，绝不含任何语音或文字内容";
 "settings.section.permissions" = "系统权限与维护";
 "settings.perm.accessibility" = "辅助功能上屏";
 "settings.perm.request" = "请求权限";
