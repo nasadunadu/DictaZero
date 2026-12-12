@@ -204,6 +204,58 @@ function extractSha256FromText(text) {
   return m ? m[1].toLowerCase() : "";
 }
 
+function extractSha256FromDigest(digest) {
+  const raw = String(digest || "").trim();
+  const m = raw.match(/^(?:sha256:)?([a-f0-9]{64})$/i);
+  return m ? m[1].toLowerCase() : "";
+}
+
+function readLocalSha256Sidecar(downloadsDir, fileName) {
+  if (!downloadsDir || !fileName) return "";
+  try {
+    const shaPath = path.join(downloadsDir, `${fileName}.sha256`);
+    if (fs.existsSync(shaPath)) {
+      return extractSha256FromText(fs.readFileSync(shaPath, "utf8"));
+    }
+  } catch {
+    // Non-fatal
+  }
+  return "";
+}
+
+/**
+ * 5-tier resilient SHA-256 resolver for release assets:
+ * 1) Local ECS downloads/<file>.sha256 sidecar (0ms, zero network)
+ * 2) GitHub Releases API native asset.digest (`sha256:<hex>`, zero extra HTTP)
+ * 3) Release notes body text
+ * 4) Remote GitHub `.sha256` asset fetch (6s timeout)
+ * 5) Previous cached valid SHA-256 for the exact same tag (prevents cache poisoning on transient timeout)
+ */
+async function resolveAssetSha256({
+  downloadsDir,
+  asset,
+  shaAsset,
+  releaseBody,
+  readShaAssetFn,
+  prevSameTagSha,
+}) {
+  const localSha = readLocalSha256Sidecar(downloadsDir, asset?.name);
+  if (localSha) return localSha;
+
+  const digestSha = extractSha256FromDigest(asset?.digest);
+  if (digestSha) return digestSha;
+
+  const bodySha = extractSha256FromText(releaseBody);
+  if (bodySha) return bodySha;
+
+  if (shaAsset && typeof readShaAssetFn === "function") {
+    const remoteSha = extractSha256FromText(await readShaAssetFn(shaAsset));
+    if (remoteSha) return remoteSha;
+  }
+
+  return extractSha256FromText(prevSameTagSha);
+}
+
 function fetchWithTimeout(url, opts = {}, timeoutMs = 4500) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -306,7 +358,7 @@ async function refreshReleaseManifestFromGitHub(db) {
         const r = await fetchWithTimeout(
           asset.browser_download_url,
           { headers: { "User-Agent": "typezero-cloud-updater/1.0" } },
-          2500,
+          6000,
         );
         if (!r.ok) return "";
         return extractSha256FromText(await r.text());
@@ -315,20 +367,35 @@ async function refreshReleaseManifestFromGitHub(db) {
       }
     };
 
-    const macBodySha = extractSha256FromText(macRel?.body);
-    const [macSha, winSha] = await Promise.all([
-      macBodySha ? Promise.resolve(macBodySha) : readShaAsset(macShaAsset),
-      readShaAsset(winSetupShaAsset),
-    ]);
-
     const macTag = String(macRel?.tag_name || tag).trim();
     const winTag = String(winRel?.tag_name || tag).trim();
+    const prevMac = cachedVersionManifest?.macos;
+    const prevWin = cachedVersionManifest?.windows;
+    const prevMacSameTagSha = prevMac && prevMac.tag === macTag ? prevMac.sha256 : "";
+    const prevWinSameTagSha = prevWin && prevWin.tag === winTag ? prevWin.sha256 : "";
+
+    const [macSha, winSha] = await Promise.all([
+      resolveAssetSha256({
+        downloadsDir: SITE_DOWNLOADS_DIR,
+        asset: macDmg,
+        shaAsset: macShaAsset,
+        releaseBody: macRel?.body,
+        readShaAssetFn: readShaAsset,
+        prevSameTagSha: prevMacSameTagSha,
+      }),
+      resolveAssetSha256({
+        downloadsDir: SITE_DOWNLOADS_DIR,
+        asset: winSetup,
+        shaAsset: winSetupShaAsset,
+        releaseBody: "",
+        readShaAssetFn: readShaAsset,
+        prevSameTagSha: prevWinSameTagSha,
+      }),
+    ]);
+
     const ecsMacUrl = checkEcsMirror(macDmg?.name);
     const ecsWinSetupUrl = checkEcsMirror(winSetup?.name);
     const ecsWinPortableUrl = checkEcsMirror(winPortable?.name);
-
-    const prevMac = cachedVersionManifest?.macos;
-    const prevWin = cachedVersionManifest?.windows;
 
     const macosEntry = macDmg
       ? {
@@ -338,7 +405,7 @@ async function refreshReleaseManifestFromGitHub(db) {
           fallbackDmgUrl: macDmg.browser_download_url || ecsMacUrl || "",
           fileName: macDmg.name || `DictaZero-${macTag}-macOS-arm64.dmg`,
           sizeBytes: Number(macDmg.size || 0),
-          sha256: macSha || macBodySha,
+          sha256: macSha,
         }
       : prevMac && prevMac.dmgUrl
         ? prevMac
@@ -773,6 +840,13 @@ function checkRateLimit(key, maxCount, windowMs, now = Date.now()) {
   return true;
 }
 
+function releaseRateLimit(key) {
+  const entry = rateWindows.get(key);
+  if (!entry || !Array.isArray(entry.timestamps) || entry.timestamps.length === 0) return;
+  entry.timestamps.pop();
+  if (entry.timestamps.length === 0) rateWindows.delete(key);
+}
+
 function pruneRateWindows(now = Date.now()) {
   for (const [k, entry] of rateWindows.entries()) {
     const win = Math.max(1_000, Number(entry.windowMs || 120_000));
@@ -798,19 +872,42 @@ setInterval(() => {
   pruneRateWindows(now);
 }, 60_000).unref();
 
+function createMailerTransportConfig(env = process.env) {
+  const host = String(env.SMTP_HOST || "").trim();
+  const port = Number(env.SMTP_PORT || 465);
+  const user = String(env.SMTP_USER || "").trim();
+  const pass = String(env.SMTP_PASS || "").trim();
+  if (!host || !user || !pass) return null;
+  return {
+    host,
+    port,
+    secure: port === 465,
+    // Force IPv4 so hosts without public IPv6 routing never stall on unreachable AAAA records (e.g. smtp.gmail.com)
+    family: 4,
+    pool: true,
+    maxConnections: 3,
+    maxMessages: 100,
+    connectionTimeout: 8000,
+    greetingTimeout: 8000,
+    socketTimeout: 12000,
+    auth: { user, pass },
+  };
+}
+
 function buildMailer() {
-  if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS) return null;
-  return nodemailer.createTransport({
-    host: SMTP_HOST,
-    port: SMTP_PORT,
-    secure: SMTP_PORT === 465,
-    auth: { user: SMTP_USER, pass: SMTP_PASS },
+  const cfg = createMailerTransportConfig({
+    SMTP_HOST,
+    SMTP_PORT,
+    SMTP_USER,
+    SMTP_PASS,
   });
+  if (!cfg) return null;
+  return nodemailer.createTransport(cfg);
 }
 
 async function createApp(customDbPath, options = {}) {
   const db = await new CloudDB(customDbPath || DB_PATH).init();
-  const mailer = buildMailer();
+  const mailer = options.mailer !== undefined ? options.mailer : buildMailer();
   const effectiveVolcKey = String(options.volcSpeechApiKey ?? VOLC_SPEECH_API_KEY).trim();
   const effectiveDeepseekKey = String(options.deepseekApiKey ?? DEEPSEEK_API_KEY).trim();
   const effectiveDeepseekBaseUrl = String(options.deepseekBaseUrl || DEEPSEEK_BASE_URL).replace(/\/+$/, "");
@@ -1000,13 +1097,12 @@ async function createApp(customDbPath, options = {}) {
       });
     }
 
-    try {
-      await mailer.sendMail({
-        from: SMTP_FROM,
-        to: email,
-        subject: `言说输入法（DictaZero）登录验证码：${code}`,
-        text: `您的言说输入法（DictaZero）登录验证码为：${code}（10 分钟内有效）。如非本人操作请忽略。`,
-        html: `
+    const mailPayload = {
+      from: SMTP_FROM,
+      to: email,
+      subject: `言说输入法（DictaZero）登录验证码：${code}`,
+      text: `您的言说输入法（DictaZero）登录验证码为：${code}（10 分钟内有效）。如非本人操作请忽略。`,
+      html: `
           <div style="font-family: -apple-system, 'Segoe UI', sans-serif; max-width: 460px; margin: 0 auto; padding: 28px; background: #F6F5F0; border-radius: 14px; color: #17161B;">
             <h2 style="margin: 0 0 8px; font-size: 20px;">言说输入法（DictaZero）登录验证码</h2>
             <p style="margin: 0 0 18px; color: #66646D; font-size: 14px;">欢迎使用言说输入法（DictaZero）！新用户首次登录即可免费领取 1 个月言说自研云端引擎体验（30 天 · 300 分钟语音 + 1,500 次智能成文）。</p>
@@ -1016,10 +1112,23 @@ async function createApp(customDbPath, options = {}) {
             <p style="margin: 16px 0 0; color: #908D97; font-size: 12px;">验证码 10 分钟内有效，请勿转发给他人。</p>
           </div>
         `,
-      });
+    };
+
+    try {
+      try {
+        await mailer.sendMail(mailPayload);
+      } catch (firstErr) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        await mailer.sendMail(mailPayload);
+      }
       res.json({ ok: true, message: "验证码已发送至您的邮箱，请查收（如未收到请检查垃圾邮件箱）" });
     } catch (err) {
-      res.status(500).json({ error: `发送验证码邮件失败：${err.message}` });
+      // Roll back per-email cooldown & invalidate undelivered OTP so user can retry immediately without hitting 429
+      releaseRateLimit(`otp_email:${email}`);
+      db.exec("UPDATE email_otps SET used = 1 WHERE email = ? AND created_at = ?", [email, now]);
+      const errCode = String(err?.code || err?.name || "MAIL_ERROR");
+      console.error(`[mail] send-code failed (${errCode}): ${String(err?.message || err)}`);
+      res.status(502).json({ error: `发送验证码邮件失败（${errCode}），请稍后重试或改用 Google 登录` });
     }
   });
 
@@ -2336,4 +2445,14 @@ if (require.main === module) {
     });
 }
 
-module.exports = { createApp, MICRO_PER_CNY, resolveLocalWindowsFallback, checkRateLimit, pruneRateWindows };
+module.exports = {
+  createApp,
+  MICRO_PER_CNY,
+  resolveLocalWindowsFallback,
+  resolveAssetSha256,
+  extractSha256FromDigest,
+  createMailerTransportConfig,
+  checkRateLimit,
+  releaseRateLimit,
+  pruneRateWindows,
+};
