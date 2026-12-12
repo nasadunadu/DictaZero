@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 
 @MainActor
 final class TypeZeroAppDelegate: NSObject, NSApplicationDelegate {
@@ -91,6 +92,8 @@ private final class MenuBarKeyablePanel: NSPanel {
 final class TZMenuBarPopoverController: NSObject {
     private let appState: AppState
     private let statusItem: NSStatusItem
+    private var updateDotView: NSView?
+    private var updateBadgeCancellables: Set<AnyCancellable> = []
     private var panel: MenuBarKeyablePanel?
     private var hostingView: NSHostingView<TypeZeroMenuBarPopover>?
     nonisolated(unsafe) private var globalMouseMonitor: Any?
@@ -104,6 +107,7 @@ final class TZMenuBarPopoverController: NSObject {
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         super.init()
         configureStatusButton()
+        observeUpdateBadgeState()
     }
 
     deinit {
@@ -128,6 +132,50 @@ final class TZMenuBarPopoverController: NSObject {
         button.target = self
         button.action = #selector(handleStatusButtonClick(_:))
         button.sendAction(on: [.leftMouseDown, .rightMouseDown])
+        installUpdateDotBadge(on: button)
+        refreshUpdateDotBadge()
+    }
+
+    private func installUpdateDotBadge(on button: NSStatusBarButton) {
+        let dotSize: CGFloat = 6.5
+        let dot = NSView(frame: NSRect(
+            x: max(12, button.bounds.width - dotSize - 3.5),
+            y: max(11, button.bounds.height - dotSize - 3.5),
+            width: dotSize,
+            height: dotSize
+        ))
+        dot.autoresizingMask = [.minXMargin, .minYMargin]
+        dot.wantsLayer = true
+        dot.layer?.backgroundColor = NSColor.systemRed.cgColor
+        dot.layer?.cornerRadius = dotSize / 2.0
+        dot.isHidden = true
+        button.addSubview(dot)
+        self.updateDotView = dot
+    }
+
+    private func observeUpdateBadgeState() {
+        Publishers.CombineLatest3(
+            appState.$availableUpdate,
+            appState.$skippedUpdateVersion,
+            appState.$isInstallingUpdate
+        )
+        .receive(on: RunLoop.main)
+        .sink { [weak self] _, _, _ in
+            self?.refreshUpdateDotBadge()
+        }
+        .store(in: &updateBadgeCancellables)
+    }
+
+    private func refreshUpdateDotBadge() {
+        let showDot = appState.shouldShowMenuBarUpdateDot
+        updateDotView?.isHidden = !showDot
+        if let button = statusItem.button {
+            if showDot, let tag = appState.availableUpdate?.tag {
+                button.toolTip = L10n.f("update.menubar.tooltip", L10n.t("brand.name"), tag)
+            } else {
+                button.toolTip = L10n.t("brand.name")
+            }
+        }
     }
 
     @objc private func handleStatusButtonClick(_ sender: AnyObject?) {

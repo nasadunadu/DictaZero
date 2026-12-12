@@ -535,6 +535,8 @@ public final class AppState: ObservableObject {
                     skippedUpdateVersion = ""
                     UserDefaults.standard.removeObject(forKey: "tz_skipped_update_version")
                     statusBanner = "🎉 发现新版本 \(L10n.t("brand.name")) \(manifest.tag)（当前 v\(currentAppVersion)），可一键自动更新并重启"
+                } else {
+                    maybePresentOneTimeUpdateBanner(for: manifest)
                 }
             } else {
                 availableUpdate = nil

@@ -67,6 +67,9 @@
 "update.banner.title" = "DictaZero %@ is available";
 "update.banner.subtitle" = "In-app SHA-256 verified update — preserves all settings and dictionary entries";
 "update.banner.action" = "Update Now";
+"update.toast.title" = "Update Available: %@";
+"update.toast.later" = "Later";
+"update.menubar.tooltip" = "%@ · Update %@ Available";
 
 /* Language Tab */
 "language.page.title" = "Language & Region";

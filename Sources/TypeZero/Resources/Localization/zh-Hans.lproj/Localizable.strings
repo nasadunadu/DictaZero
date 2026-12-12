@@ -67,6 +67,9 @@
 "update.banner.title" = "发现新版本 言说输入法 %@";
 "update.banner.subtitle" = "支持应用内校验 SHA-256 无损升级，保留全部配置与词库";
 "update.banner.action" = "一键升级";
+"update.toast.title" = "发现新版本 %@";
+"update.toast.later" = "稍后";
+"update.menubar.tooltip" = "%@ · 有新版本 %@";
 
 /* Language Tab */
 "language.page.title" = "语言与区域";
