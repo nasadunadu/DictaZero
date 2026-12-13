@@ -93,7 +93,7 @@ impl VolcSeedASRClient {
             *last = Some(Instant::now());
         }
         let client = self.direct_http.clone();
-        tokio::spawn(async move {
+        tauri::async_runtime::spawn(async move {
             let _ = client.head("https://openspeech.bytedance.com/").send().await;
         });
     }
