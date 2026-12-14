@@ -448,6 +448,7 @@ public struct PersonalizationConfig: Codable, Equatable, Sendable {
     public var privacyExcludedBundleIDs: [String]
     public var sceneStyleOverrides: [String: String]
     public var enableSearchBoxCompactMode: Bool
+    public var allowClipboardContextHint: Bool
 
     public static let `default` = PersonalizationConfig()
 
@@ -459,7 +460,8 @@ public struct PersonalizationConfig: Codable, Equatable, Sendable {
         enableLiveScreenContext: Bool = true,
         privacyExcludedBundleIDs: [String] = [],
         sceneStyleOverrides: [String: String] = [:],
-        enableSearchBoxCompactMode: Bool = true
+        enableSearchBoxCompactMode: Bool = true,
+        allowClipboardContextHint: Bool = false
     ) {
         self.isEnabled = isEnabled
         self.enableHabitLearning = enableHabitLearning
@@ -469,6 +471,7 @@ public struct PersonalizationConfig: Codable, Equatable, Sendable {
         self.privacyExcludedBundleIDs = privacyExcludedBundleIDs
         self.sceneStyleOverrides = sceneStyleOverrides
         self.enableSearchBoxCompactMode = enableSearchBoxCompactMode
+        self.allowClipboardContextHint = allowClipboardContextHint
     }
 
     public init(from decoder: Decoder) throws {
@@ -481,6 +484,7 @@ public struct PersonalizationConfig: Codable, Equatable, Sendable {
         self.privacyExcludedBundleIDs = (try? c.decode([String].self, forKey: .privacyExcludedBundleIDs)) ?? []
         self.sceneStyleOverrides = (try? c.decode([String: String].self, forKey: .sceneStyleOverrides)) ?? [:]
         self.enableSearchBoxCompactMode = (try? c.decode(Bool.self, forKey: .enableSearchBoxCompactMode)) ?? true
+        self.allowClipboardContextHint = (try? c.decode(Bool.self, forKey: .allowClipboardContextHint)) ?? false
     }
 
     public func styleOverride(for domain: SceneDomain) -> String {

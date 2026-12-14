@@ -519,7 +519,7 @@
 "settings.switch.showInDock.title" = "Dock にアプリアイコンを表示";
 "settings.switch.showInDock.subtitle" = "オフにするとメニューバーのみに静かに常駐します";
 "settings.switch.diagnostics.title" = "匿名診断ログ";
-"settings.switch.diagnostics.subtitle" = "不具合調査のため所要時間・文字数・状態コードのみ送信します（音声や文章は一切含みません）";
+"settings.switch.diagnostics.subtitle" = "匿名の所要時間・文字数・状態コード・OSバージョンのみ送信（14日間保持・アカウント非紐付け・音声や文章は一切含みません）";
 "settings.section.permissions" = "システム権限とメンテナンス";
 "settings.perm.accessibility" = "アクセシビリティ";
 "settings.perm.request" = "権限を許可";

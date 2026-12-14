@@ -18,7 +18,8 @@ public enum KeychainHelper {
         cacheLock.unlock()
     }
 
-    public static func saveCloudJWT(_ token: String) {
+    @discardableResult
+    public static func saveCloudJWT(_ token: String) -> Bool {
         saveAPIKeyInSlot(token, slot: cloudJWTAccount)
     }
 
@@ -26,41 +27,18 @@ public enum KeychainHelper {
         return readSlot(cloudJWTAccount) ?? ""
     }
 
-    public static func saveVolcSpeechAPIKey(_ key: String) {
-        let cleaned = key.trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-        deleteSlot(volcSpeechAccount)
-        guard !cleaned.isEmpty, let data = cleaned.data(using: .utf8) else { return }
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: volcSpeechAccount,
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
-        ]
-        SecItemAdd(query as CFDictionary, nil)
-        setCachedSlot(volcSpeechAccount, value: cleaned)
+    @discardableResult
+    public static func saveVolcSpeechAPIKey(_ key: String) -> Bool {
+        saveSecretInSlot(key, slot: volcSpeechAccount, stripBearer: true, uppercase: false)
     }
 
     public static func loadVolcSpeechAPIKey() -> String {
         return readSlot(volcSpeechAccount) ?? ""
     }
 
-    public static func saveDoubaoVoucherCode(_ code: String) {
-        let cleaned = code.trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-            .uppercased()
-        deleteSlot(doubaoVoucherAccount)
-        guard !cleaned.isEmpty, let data = cleaned.data(using: .utf8) else { return }
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: doubaoVoucherAccount,
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
-        ]
-        SecItemAdd(query as CFDictionary, nil)
-        setCachedSlot(doubaoVoucherAccount, value: cleaned)
+    @discardableResult
+    public static func saveDoubaoVoucherCode(_ code: String) -> Bool {
+        saveSecretInSlot(code, slot: doubaoVoucherAccount, stripBearer: false, uppercase: true)
     }
 
     public static func loadDoubaoVoucherCode() -> String {
@@ -88,7 +66,8 @@ public enum KeychainHelper {
         return voucher
     }
 
-    public static func saveOpenAIASRAPIKey(_ key: String) {
+    @discardableResult
+    public static func saveOpenAIASRAPIKey(_ key: String) -> Bool {
         saveAPIKeyInSlot(key, slot: openAIASRAccount)
     }
 
@@ -137,7 +116,8 @@ public enum KeychainHelper {
         return !loadAPIKey(for: provider).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    public static func saveAPIKey(_ key: String, for provider: LLMProviderOption) {
+    @discardableResult
+    public static func saveAPIKey(_ key: String, for provider: LLMProviderOption) -> Bool {
         saveAPIKeyInSlot(key, slot: providerSlot(for: provider))
     }
 
@@ -156,28 +136,57 @@ public enum KeychainHelper {
         return ""
     }
 
-    public static func saveAPIKey(_ key: String, for baseURL: String = "https://api.deepseek.com/v1") {
+    @discardableResult
+    public static func saveAPIKey(_ key: String, for baseURL: String = "https://api.deepseek.com/v1") -> Bool {
         saveAPIKeyInSlot(key, slot: providerSlot(for: baseURL))
     }
 
-    private static func saveAPIKeyInSlot(_ key: String, slot: String) {
-        var cleaned = key.trimmingCharacters(in: .whitespacesAndNewlines)
+    @discardableResult
+    private static func saveAPIKeyInSlot(_ key: String, slot: String) -> Bool {
+        saveSecretInSlot(key, slot: slot, stripBearer: true, uppercase: false)
+    }
+
+    /// Atomic Keychain upsert (`SecItemUpdate` -> `SecItemAdd` on `errSecItemNotFound`):
+    /// Never deletes an existing working secret before confirming the write succeeded, and updates in-memory cache ONLY on `errSecSuccess`.
+    @discardableResult
+    private static func saveSecretInSlot(_ rawKey: String, slot: String, stripBearer: Bool, uppercase: Bool) -> Bool {
+        var cleaned = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-        if cleaned.lowercased().hasPrefix("bearer ") {
+        if stripBearer && cleaned.lowercased().hasPrefix("bearer ") {
             cleaned = String(cleaned.dropFirst(7)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        deleteSlot(slot)
-        guard !cleaned.isEmpty, let data = cleaned.data(using: .utf8) else { return }
+        if uppercase {
+            cleaned = cleaned.uppercased()
+        }
+        if cleaned.isEmpty {
+            return deleteSlot(slot)
+        }
+        guard let data = cleaned.data(using: .utf8) else { return false }
 
-        let query: [String: Any] = [
+        let matchQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: slot,
+            kSecAttrAccount as String: slot
+        ]
+        let updateAttrs: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
         ]
-        SecItemAdd(query as CFDictionary, nil)
+        var status = SecItemUpdate(matchQuery as CFDictionary, updateAttrs as CFDictionary)
+        if status == errSecItemNotFound {
+            var addQuery = matchQuery
+            addQuery[kSecValueData as String] = data
+            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            status = SecItemAdd(addQuery as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else {
+            cacheLock.lock()
+            slotCache.removeValue(forKey: slot)
+            cacheLock.unlock()
+            return false
+        }
         setCachedSlot(slot, value: cleaned)
+        return true
     }
 
     public static func loadAPIKey(for baseURL: String = "https://api.deepseek.com/v1") -> String {
@@ -219,13 +228,18 @@ public enum KeychainHelper {
         return resolved
     }
 
-    private static func deleteSlot(_ account: String) {
+    @discardableResult
+    private static func deleteSlot(_ account: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
-        SecItemDelete(query as CFDictionary)
-        setCachedSlot(account, value: nil)
+        let status = SecItemDelete(query as CFDictionary)
+        if status == errSecSuccess || status == errSecItemNotFound {
+            setCachedSlot(account, value: nil)
+            return true
+        }
+        return false
     }
 }

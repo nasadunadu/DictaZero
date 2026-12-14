@@ -420,6 +420,13 @@ public final class AppState: ObservableObject {
             }
             self.asrEngine.warmUp(localeIdentifier: self.llmConfig.speechLocale)
             self.polishEngine.prewarmConnection(baseURL: self.llmConfig.baseURL, apiKey: self.apiKeyInput)
+            self.hotkeyMonitor.onGlobalMonitorUnavailable = { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.refreshPermissionStatus()
+                    if !self.accessibilityGranted { self.statusBanner = "⚠️ 全局快捷键监听未就绪，请在「系统设置 → 辅助功能」中重新勾选授权" }
+                }
+            }
             self.hotkeyMonitor.start()
             self.startPermissionWatcher()
             Task { [weak self] in
@@ -1646,24 +1653,33 @@ public final class AppState: ObservableObject {
             return false
         }
 
-        // Persist key & model draft first so user doesn't lose edits, without switching active provider yet.
-        KeychainHelper.saveAPIKey(cleanKey, for: provider)
-        llmConfig.providerModels[provider.rawValue] = finalModel
-        if provider == .custom {
-            llmConfig.customBaseURL = finalURL
-        }
-        if provider == .volcengine && finalModel.hasPrefix("ep-") {
-            UserDefaults.standard.set(finalModel, forKey: "tz_ark_ep_id")
-        }
-        refreshSavedKeyFlags()
-
+        // Validate connectivity on a temporary probe config FIRST so a typo or failed test NEVER corrupts
+        // an already-working Keychain secret or active provider configuration!
         var probeConfig = llmConfig
         probeConfig.selectedProvider = provider
         probeConfig.baseURL = finalURL
         probeConfig.modelName = finalModel
+        if provider == .custom {
+            probeConfig.customBaseURL = finalURL
+        }
 
         do {
             let res = try await polishEngine.benchmarkLatency(config: probeConfig, apiKey: cleanKey)
+            if !isKeylessLocal || !cleanKey.isEmpty {
+                guard KeychainHelper.saveAPIKey(cleanKey, for: provider) else {
+                    let err = "❌ 钥匙串写入失败，请解锁系统钥匙串后重试"
+                    llmActivationErrors[provider] = err
+                    statusBanner = err
+                    return false
+                }
+            }
+            llmConfig.providerModels[provider.rawValue] = finalModel
+            if provider == .custom {
+                llmConfig.customBaseURL = finalURL
+            }
+            if provider == .volcengine && finalModel.hasPrefix("ep-") {
+                UserDefaults.standard.set(finalModel, forKey: "tz_ark_ep_id")
+            }
             llmConfig.selectProvider(provider)
             llmConfig.baseURL = finalURL
             llmConfig.modelName = finalModel
@@ -2284,10 +2300,14 @@ public final class AppState: ObservableObject {
         self.history = decoded
     }
 
+    private static let persistenceIOQueue = DispatchQueue(label: "io.github.typezero.persistence.io", qos: .utility)
+
     func saveHistory() {
         guard !isQAPreviewInstance else { return }
-        if let data = try? JSONEncoder().encode(history) {
-            try? data.write(to: historyURL, options: .atomic)
+        let snapshot = self.history, destURL = self.historyURL
+        Self.persistenceIOQueue.async {
+            do { try JSONEncoder().encode(snapshot).write(to: destURL, options: .atomic) }
+            catch { ContextInjector.appendInjectionTrace("historySaveFailed err=\(error.localizedDescription.prefix(48))") }
         }
     }
 
@@ -2305,16 +2325,19 @@ public final class AppState: ObservableObject {
             }
             self.llmConfig = decoded
             if !isQAPreviewInstance {
+                DiagnosticTelemetryClient.shared.includeAccountIdentity = decoded.enableAccountLinkedDiagnostics
                 DiagnosticTelemetryClient.shared.isEnabled = decoded.enableDiagnosticTelemetry
             }
         } else if !isQAPreviewInstance {
             UserDefaults.standard.set(true, forKey: "tz_default_inline_on_v3")
+            DiagnosticTelemetryClient.shared.includeAccountIdentity = llmConfig.enableAccountLinkedDiagnostics
             DiagnosticTelemetryClient.shared.isEnabled = llmConfig.enableDiagnosticTelemetry
         }
     }
 
     private func saveConfig() {
         guard !isQAPreviewInstance else { return }
+        DiagnosticTelemetryClient.shared.includeAccountIdentity = llmConfig.enableAccountLinkedDiagnostics
         DiagnosticTelemetryClient.shared.isEnabled = llmConfig.enableDiagnosticTelemetry
         if let data = try? JSONEncoder().encode(llmConfig) {
             try? data.write(to: configURL, options: .atomic)

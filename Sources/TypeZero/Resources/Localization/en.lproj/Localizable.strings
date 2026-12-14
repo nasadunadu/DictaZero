@@ -519,7 +519,7 @@
 "settings.switch.showInDock.title" = "Show App Icon in Dock";
 "settings.switch.showInDock.subtitle" = "Turn off to run quietly in the macOS menu bar only";
 "settings.switch.diagnostics.title" = "Anonymous Diagnostics";
-"settings.switch.diagnostics.subtitle" = "Uploads timing, char counts & status codes only to debug issues; never includes voice or text";
+"settings.switch.diagnostics.subtitle" = "Uploads anonymous timing, char counts, engine status & OS version only (14-day retention; unlinked to account/app; zero voice or text)";
 "settings.section.permissions" = "Permissions & Maintenance";
 "settings.perm.accessibility" = "Accessibility";
 "settings.perm.request" = "Grant Access";
