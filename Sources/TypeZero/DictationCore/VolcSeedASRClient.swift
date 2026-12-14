@@ -27,6 +27,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
     private var pendingPCM16Bytes = Data()
     private var sessionGeneration: UInt64 = 0
     private var isActive: Bool = false
+    private var isFinishing: Bool = false
     private var isRetryingSocket: Bool = false
     private var hasFailedOver: Bool = false
     private var latestServerText: String = ""
@@ -222,6 +223,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         sessionGeneration &+= 1
         let gen = sessionGeneration
         isActive = true
+        isFinishing = false
         isRetryingSocket = false
         hasFailedOver = false
         latestServerText = ""
@@ -301,7 +303,9 @@ public final class VolcSeedASRClient: @unchecked Sendable {
                 guard let self else { return }
                 for chunk in chunksToSend {
                     self.stateLock.lock()
-                    let stillValid = (self.sessionGeneration == gen && self.webSocketTask === task && self.isActive && !self.hasFailedOver)
+                    // Keep draining queued audio packets while `isFinishing` is true so `sendQueue` transmits all buffered
+                    // speech frames in strict FIFO order BEFORE `finishAndAwaitFinalTranscript` sends the `flags = 0x2` end frame!
+                    let stillValid = (self.sessionGeneration == gen && self.webSocketTask === task && (self.isActive || self.isFinishing) && !self.hasFailedOver)
                     self.stateLock.unlock()
                     guard stillValid else { return }
 
@@ -352,10 +356,12 @@ public final class VolcSeedASRClient: @unchecked Sendable {
             return .immediate(text: partialIfAny, generation: gen, reason: reason, rxFrames: rx, txChunks: tx)
         }
         isActive = false
+        isFinishing = true
         isRetryingSocket = false
         let remainingPCM = pendingPCM16Bytes
         pendingPCM16Bytes.removeAll(keepingCapacity: false)
         if didReceiveFinalPacket {
+            isFinishing = false
             let ready = latestServerText
             return .immediate(text: ready.isEmpty ? nil : ready, generation: gen, reason: "alreadyFinalPacket", rxFrames: rx, txChunks: tx)
         }
@@ -424,12 +430,16 @@ public final class VolcSeedASRClient: @unchecked Sendable {
                 self.finalContinuation = nil
                 self.finalTimeoutWorkItem = nil
                 self.finalizationIntermediateHandler = nil
-                let bestSoFar = self.hasFailedOver ? nil : (self.latestServerText.isEmpty ? nil : self.latestServerText)
+                // Return `latestServerText` directly on timeout ONLY when Seed-ASR already confirmed `isLastUtteranceDefinite`
+                // (e.g. 240ms fast-finalize after a pause). If the stream timed out mid-clause without definite/final confirmation,
+                // return `nil` so `StreamingASREngine` can run local SenseVoice FP32 failover (falling back to cached partial draft if offline model is absent)!
+                let isConfirmedComplete = self.didReceiveFinalPacket || (self.isLastUtteranceDefinite && remainingPCM.count <= DictationCoreContract.volcSteadyPacketBytes)
+                let bestSoFar = (self.hasFailedOver || !isConfirmedComplete) ? nil : (self.latestServerText.isEmpty ? nil : self.latestServerText)
                 let rx = self.receivedServerFrameCount
                 let tx = self.sentAudioChunkCount
                 self.stateLock.unlock()
                 if bestSoFar == nil {
-                    ContextInjector.appendInjectionTrace("seedASR finishTimeout gen=\(gen) budgetMs=\(timeoutMs) rxFrames=\(rx) txChunks=\(tx)")
+                    ContextInjector.appendInjectionTrace("seedASR finishTimeout gen=\(gen) budgetMs=\(timeoutMs) rxFrames=\(rx) txChunks=\(tx) definite=\(isConfirmedComplete ? 1 : 0)")
                 }
                 waiting.resume(returning: bestSoFar)
             }
@@ -450,6 +460,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         stateLock.lock()
         sessionGeneration &+= 1
         isActive = false
+        isFinishing = false
         isRetryingSocket = false
         hasFailedOver = false
         latestServerText = ""

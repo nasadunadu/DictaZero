@@ -1,5 +1,19 @@
 import Foundation
 
+public enum LLMStreamIncompleteError: LocalizedError, Sendable, Equatable {
+    case prematureEOF
+    case truncatedByLength(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .prematureEOF:
+            return "大模型流式连接未返回完成标志即中断"
+        case .truncatedByLength(let reason):
+            return "大模型响应被长度或策略截断（\(reason)）"
+        }
+    }
+}
+
 public final class PolishEngine {
     /// Default session honoring system VPN/proxy for overseas endpoints (OpenAI, Gemini, Anthropic, etc.)
     private let session: URLSession
@@ -771,8 +785,11 @@ public final class PolishEngine {
 
         if let sOpen = sourceOpen {
             let onlySource = stripCodeFencesAndEnvelopeTags(String(cleaned[sOpen.upperBound...]))
+            // Unclosed `<source>` without `</source>` or `<translation>` indicates a truncated structured output:
+            // never overwrite `fallbackClean` with a shorter half-sentence fragment!
+            let safeSource = (onlySource.count >= max(1, (fallbackClean.count * 4) / 5)) ? onlySource : fallbackClean
             return StructuredTranslationResult(
-                correctedSource: onlySource.isEmpty ? fallbackClean : onlySource,
+                correctedSource: safeSource.isEmpty ? fallbackClean : safeSource,
                 translation: "",
                 usedStructuredTags: true
             )
@@ -1198,8 +1215,10 @@ public final class PolishEngine {
                 var rawTranslation = parsed.translation
                 var usedConfigForTrans = out.usedConfig
 
-                // Safety net: if a model only emitted `<source>...</source>` without `<translation>`, run a clean direct translate pass on `finalCorrectedSource`
-                if rawTranslation.isEmpty {
+                // Safety net: ONLY if `<source>...</source>` closed cleanly (`</source>` present) without `<translation>`,
+                // run a direct translate pass on `finalCorrectedSource`. Never re-translate an unclosed truncated `<source>`!
+                let closedSourceTag = out.raw.range(of: "</source>", options: [.caseInsensitive]) != nil
+                if rawTranslation.isEmpty && closedSourceTag {
                     let retrySys = Self.composeDirectTranslateFromCorrectedSourcePrompt(
                         source: translationSource,
                         target: translationTarget
@@ -1236,9 +1255,13 @@ public final class PolishEngine {
                 if Task.isCancelled {
                     return ("", nil, 0, true)
                 }
+                if error is LLMStreamIncompleteError {
+                    recordLastPolishGuardHit("streamTruncatedTranslateAbort")
+                }
+                let preservedSource = formatCorrectedSource(locallyFixed, config)
                 let ms = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
                 recordLastPolishTotalMs(ms)
-                return ("", nil, ms, true)
+                return ("", preservedSource, ms, false)
             }
         }
 
@@ -1332,9 +1355,13 @@ public final class PolishEngine {
             if Task.isCancelled {
                 return ("", nil, 0, true)
             }
+            let isIncompleteStream = (error is LLMStreamIncompleteError)
+            if isIncompleteStream {
+                recordLastPolishGuardHit("streamTruncatedRevert")
+            }
             let ms = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
             recordLastPolishTotalMs(ms)
-            return (Self.applyPostFormattingRules(locallyFixed, context: screenContext, config: config), nil, ms, true)
+            return (Self.applyPostFormattingRules(locallyFixed, context: screenContext, config: config), nil, ms, !isIncompleteStream)
         }
     }
 
@@ -1693,17 +1720,30 @@ public final class PolishEngine {
         var isFirst = true
         var ttftMs = 0
         var suppressLiveStream = false
+        var sawDoneMarker = false
+        var finishReason: String?
+        var hitStreamCeiling = false
 
         for try await line in bytes.lines {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             guard trimmed.hasPrefix("data:") else { continue }
             let dataStr = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespaces)
-            if dataStr == "[DONE]" { break }
+            if dataStr == "[DONE]" {
+                sawDoneMarker = true
+                break
+            }
 
             guard let jsonData = dataStr.data(using: .utf8),
                   let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
                   let choices = obj["choices"] as? [[String: Any]],
-                  let delta = choices.first?["delta"] as? [String: Any],
+                  let firstChoice = choices.first else {
+                continue
+            }
+            if let reason = firstChoice["finish_reason"] as? String,
+               !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                finishReason = reason.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            }
+            guard let delta = firstChoice["delta"] as? [String: Any],
                   let token = delta["content"] as? String,
                   !token.isEmpty else {
                 continue
@@ -1716,6 +1756,7 @@ public final class PolishEngine {
             accumulated.append(spacedToken)
             if let limit = maxStreamChars, accumulated.count > limit {
                 // Hard real-time ceiling: cut off runaway hallucinated answers immediately before they flood the input box
+                hitStreamCeiling = true
                 break
             }
 
@@ -1740,6 +1781,17 @@ public final class PolishEngine {
                 isFirst = false
             } else if let onStreamChunk, let emit = chunkToEmit {
                 await onStreamChunk(emit, false)
+            }
+        }
+
+        if !hitStreamCeiling {
+            if let reason = finishReason, reason == "length" || reason == "max_tokens" || reason == "content_filter" {
+                throw LLMStreamIncompleteError.truncatedByLength(reason)
+            }
+            let normalStopReasons: Set<String> = ["stop", "end_turn", "eos"]
+            let hasExplicitCompleteReason = finishReason.map { normalStopReasons.contains($0) } ?? false
+            if !sawDoneMarker && !hasExplicitCompleteReason {
+                throw LLMStreamIncompleteError.prematureEOF
             }
         }
 
@@ -1883,6 +1935,9 @@ public final class PolishEngine {
         var isFirst = true
         var ttftMs = 0
         var suppressLiveStream = false
+        var sawMessageStop = false
+        var stopReason: String?
+        var hitStreamCeiling = false
 
         for try await line in bytes.lines {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1890,7 +1945,21 @@ public final class PolishEngine {
             let dataStr = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespaces)
             guard let jsonData = dataStr.data(using: .utf8),
                   let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
-                  (obj["type"] as? String) == "content_block_delta",
+                  let eventType = obj["type"] as? String else {
+                continue
+            }
+            if eventType == "message_stop" {
+                sawMessageStop = true
+                break
+            }
+            if eventType == "message_delta",
+               let deltaObj = obj["delta"] as? [String: Any],
+               let reason = deltaObj["stop_reason"] as? String,
+               !reason.isEmpty {
+                stopReason = reason.lowercased()
+                continue
+            }
+            guard eventType == "content_block_delta",
                   let delta = obj["delta"] as? [String: Any],
                   let token = delta["text"] as? String,
                   !token.isEmpty else {
@@ -1903,6 +1972,7 @@ public final class PolishEngine {
             let prevAccumulated = accumulated
             accumulated.append(spacedToken)
             if let limit = maxStreamChars, accumulated.count > limit {
+                hitStreamCeiling = true
                 break
             }
 
@@ -1927,6 +1997,15 @@ public final class PolishEngine {
                 isFirst = false
             } else if let onStreamChunk, let emit = chunkToEmit {
                 await onStreamChunk(emit, false)
+            }
+        }
+
+        if !hitStreamCeiling {
+            if let reason = stopReason, reason == "max_tokens" || reason == "refusal" {
+                throw LLMStreamIncompleteError.truncatedByLength(reason)
+            }
+            if !sawMessageStop && stopReason != "end_turn" && stopReason != "stop_sequence" {
+                throw LLMStreamIncompleteError.prematureEOF
             }
         }
 
@@ -2339,26 +2418,274 @@ public final class PolishEngine {
             return (inTrim, "runawayExpand")
         }
 
-        // Invariant 3: Semantic Preservation / Anti-Substitution (never fires on legitimate self-repair shortening)
+        // Invariant 3: Semantic Preservation / Anti-Substitution (covers 3+ core chars; never fires on legitimate self-repair shortening)
         let rawPreservedRatio = multisetCoreCoverage(of: rawCore, in: outCore)
-        if rawCore.count >= 6
+        if rawCore.count >= 3
             && outCore.count >= Int(Double(rawCore.count) * 0.85)
             && rawPreservedRatio < 0.35
             && outNovelRatio >= 0.60 {
             return (inTrim, "antiSubst")
         }
 
-        // Invariant 4: Question-Integrity Invariant (catches short question -> same-length short answer with shared subject)
+        // Invariant 4: Question-Integrity Invariant (catches short 2+ char questions like "你是谁？" -> "我是人工智能助手。")
         let rawHasQuestionMark = inTrim.contains("?") || inTrim.contains("？")
         let outHasQuestionMark = outTrim.contains("?") || outTrim.contains("？")
         if rawHasQuestionMark && !outHasQuestionMark
-            && rawCore.count >= 5
+            && rawCore.count >= 2
             && outCore.count >= Int(Double(rawCore.count) * 0.70)
             && outNovelRatio >= 0.45 {
             return (inTrim, "questionGuard")
         }
 
+        // Invariant 5: Version & Numeric/Amount Fact Preservation (allows Chinese<->Arabic ITN & explicit spoken self-repairs)
+        let selfRepairDetected = hasExplicitSpokenSelfRepair(inTrim)
+        let rawVersions = extractCanonicalVersionTokens(inTrim)
+        if !rawVersions.isEmpty {
+            let outVersions = extractCanonicalVersionTokens(outTrim)
+            let versionOK = selfRepairDetected
+                ? (!outVersions.isEmpty && outVersions.allSatisfy { rawVersions.contains($0) })
+                : (rawVersions == outVersions)
+            if !versionOK {
+                return (inTrim, "versionFactGuard")
+            }
+        }
+
+        let rawNumbers = extractCanonicalFactualNumbers(inTrim)
+        if !rawNumbers.isEmpty {
+            let outNumbers = extractCanonicalFactualNumbers(outTrim)
+            let rawSet = Set(rawNumbers)
+            let outSet = Set(outNumbers)
+            let numbersOK: Bool
+            if selfRepairDetected {
+                numbersOK = !outSet.isEmpty && outSet.isSubset(of: rawSet)
+            } else {
+                numbersOK = (rawSet == outSet)
+            }
+            if !numbersOK {
+                return (inTrim, "numericFactGuard")
+            }
+        }
+
+        // Invariant 6: Negation Polarity Preservation (blocks silent "不要发布" -> "要发布" directive inversions)
+        if !selfRepairDetected && hasUnpreservedNegativePolarity(rawInput: inTrim, llmOutput: outTrim, rawPreservedRatio: rawPreservedRatio) {
+            return (inTrim, "negationGuard")
+        }
+
         return (outTrim, "none")
+    }
+
+    private static let spokenSelfRepairMarkers: [String] = [
+        "不对", "不是，", "不是,", "改成", "改为", "改到", "更正", "应该是", "说错了",
+        "口误", "算了", "重说", "我是说", "我的意思是", "no wait", "i mean", "actually "
+    ]
+
+    private static func hasExplicitSpokenSelfRepair(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        if spokenSelfRepairMarkers.contains(where: { lower.contains($0) }) {
+            return true
+        }
+        if replaceRegex(in: lower, pattern: #"[零〇一二两三四五六七八九十百千万亿\d]+[^，。！？,\n]{0,3}不是[零〇一二两三四五六七八九十百千万亿\d]+"#, template: "§") != lower {
+            return true
+        }
+        return false
+    }
+
+    public static func extractCanonicalVersionTokens(_ text: String) -> [String] {
+        let pattern = #"(?i)\bv\d+(?:\.\d+)+(?:-[a-z0-9.]+)?\b|\b\d+(?:\.\d+){2,}(?:-[a-z0-9.]+)?\b"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.matches(in: text, range: nsRange).compactMap { m -> String? in
+            guard let r = Range(m.range, in: text) else { return nil }
+            var tok = text[r].lowercased()
+            if tok.hasPrefix("v") {
+                tok.removeFirst()
+            }
+            return tok
+        }
+    }
+
+    private static let nonNumericChineseYiCompounds: [String] = [
+        "一下", "一起", "一定", "一般", "一直", "一样", "一些", "一点", "一会儿", "一旦",
+        "一再", "一共", "一律", "一致", "一并", "一面", "一边", "万一", "唯一", "统一",
+        "一会", "一概", "一向", "一味", "一时", "一带", "一齐", "一览", "一贯"
+    ]
+
+    public static func extractCanonicalFactualNumbers(_ text: String) -> [String] {
+        var working = replaceRegex(
+            in: text,
+            pattern: #"(?i)\bv\d+(?:\.\d+)+(?:-[a-z0-9.]+)?\b|\b\d+(?:\.\d+){2,}(?:-[a-z0-9.]+)?\b"#,
+            template: " "
+        )
+        working = replaceRegex(in: working, pattern: #"(?m)^\s*\d+[.、)\]]\s+"#, template: " ")
+        working = replaceRegex(in: working, pattern: #"第[一二三四五六七八九十百\d]+(?:个|件事|件|条|点|步|项|部分|方面|块|阶段)?"#, template: " ")
+        for word in nonNumericChineseYiCompounds {
+            working = working.replacingOccurrences(of: word, with: " ")
+        }
+
+        let measuredUnitClass = #"[元块角毛分万亿千百年月日号周天岁个位名条件次倍折%度米克斤吨页行版期层楼室秒]|小时|分钟|星期|美元|人民币|公里"#
+        let tokenPattern = #"\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*[万亿千百]?|\d+(?:\.\d+)?\s*[万亿千百]?|[零〇一二两三四五六七八九十百千万亿点]{2,}|[零〇一二两三四五六七八九十](?=\#(measuredUnitClass))"#
+        guard let regex = try? NSRegularExpression(pattern: tokenPattern) else { return [] }
+        let nsRange = NSRange(working.startIndex..<working.endIndex, in: working)
+        var results: [String] = []
+        for match in regex.matches(in: working, range: nsRange) {
+            guard let r = Range(match.range, in: working) else { continue }
+            let rawTok = String(working[r]).trimmingCharacters(in: .whitespaces)
+            if let canonical = canonicalizeNumberToken(rawTok) {
+                results.append(canonical)
+            }
+        }
+        return results
+    }
+
+    private static func canonicalizeNumberToken(_ raw: String) -> String? {
+        var token = raw.replacingOccurrences(of: ",", with: "").replacingOccurrences(of: " ", with: "")
+        guard !token.isEmpty else { return nil }
+
+        var arabicMultiplier: Double = 1.0
+        if let last = token.last, token.dropLast().allSatisfy({ $0.isASCII && ($0.isNumber || $0 == ".") }) && !token.dropLast().isEmpty {
+            switch last {
+            case "亿": arabicMultiplier = 100_000_000; token.removeLast()
+            case "万": arabicMultiplier = 10_000; token.removeLast()
+            case "千": arabicMultiplier = 1_000; token.removeLast()
+            case "百": arabicMultiplier = 100; token.removeLast()
+            default: break
+            }
+        }
+        if token.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == ".") }) {
+            guard let val = Double(token) else { return nil }
+            return formatCanonicalDouble(val * arabicMultiplier)
+        }
+        return parseChineseNumeralToCanonical(token)
+    }
+
+    private static func parseChineseNumeralToCanonical(_ token: String) -> String? {
+        if token.contains("点") {
+            let parts = token.split(separator: "点", omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
+            guard let intPart = parseChineseInteger(parts[0]) else { return nil }
+            let digitMap: [Character: Character] = [
+                "零": "0", "〇": "0", "一": "1", "二": "2", "两": "2", "三": "3",
+                "四": "4", "五": "5", "六": "6", "七": "7", "八": "8", "九": "9"
+            ]
+            var frac = ""
+            for ch in parts[1] {
+                guard let d = digitMap[ch] else { return nil }
+                frac.append(d)
+            }
+            while frac.last == "0" { frac.removeLast() }
+            return frac.isEmpty ? "\(intPart)" : "\(intPart).\(frac)"
+        }
+        guard let intVal = parseChineseInteger(token) else { return nil }
+        return "\(intVal)"
+    }
+
+    private static func parseChineseInteger(_ s: String) -> Int64? {
+        let digits: [Character: Int64] = [
+            "零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3,
+            "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9
+        ]
+        let smallUnits: [Character: Int64] = ["十": 10, "百": 100, "千": 1_000]
+        let bigUnits: [Character: Int64] = ["万": 10_000, "亿": 100_000_000]
+        let chars = Array(s)
+        guard !chars.isEmpty else { return nil }
+
+        let hasUnit = chars.contains { smallUnits[$0] != nil || bigUnits[$0] != nil }
+        if !hasUnit && chars.count >= 2 {
+            var acc: Int64 = 0
+            for ch in chars {
+                guard let d = digits[ch] else { return nil }
+                acc = acc * 10 + d
+            }
+            return acc
+        }
+
+        var total: Int64 = 0
+        var section: Int64 = 0
+        var currentDigit: Int64 = 0
+        var hasPendingDigit = false
+        var lastUnitApplied: Int64 = 0
+        var sawZeroAfterUnit = false
+
+        for ch in chars {
+            if let d = digits[ch] {
+                if d == 0 {
+                    sawZeroAfterUnit = true
+                    currentDigit = 0
+                    hasPendingDigit = false
+                } else {
+                    currentDigit = d
+                    hasPendingDigit = true
+                }
+            } else if let u = smallUnits[ch] {
+                let mult = hasPendingDigit ? currentDigit : 1
+                section += mult * u
+                currentDigit = 0
+                hasPendingDigit = false
+                lastUnitApplied = u
+                sawZeroAfterUnit = false
+            } else if let big = bigUnits[ch] {
+                section += hasPendingDigit ? currentDigit : 0
+                if section == 0 { section = 1 }
+                total += section * big
+                section = 0
+                currentDigit = 0
+                hasPendingDigit = false
+                lastUnitApplied = big
+                sawZeroAfterUnit = false
+            } else {
+                return nil
+            }
+        }
+
+        if hasPendingDigit {
+            if !sawZeroAfterUnit && lastUnitApplied >= 100 {
+                section += currentDigit * (lastUnitApplied / 10)
+            } else {
+                section += currentDigit
+            }
+        }
+        return total + section
+    }
+
+    private static func formatCanonicalDouble(_ value: Double) -> String {
+        let roundedInt = value.rounded()
+        if abs(value - roundedInt) < 1e-6 && abs(roundedInt) < Double(Int64.max) {
+            return "\(Int64(roundedInt))"
+        }
+        var str = String(format: "%.6f", value)
+        while str.last == "0" { str.removeLast() }
+        if str.last == "." { str.removeLast() }
+        return str
+    }
+
+    private static func hasUnpreservedNegativePolarity(
+        rawInput: String,
+        llmOutput: String,
+        rawPreservedRatio: Double
+    ) -> Bool {
+        guard rawPreservedRatio >= 0.40 else { return false }
+
+        var cleanedRaw = replaceRegex(
+            in: rawInput.lowercased(),
+            pattern: #"可不可以|知不知道|喜不喜欢|愿不愿意|同不同意|有[没]有|([是否好行对能要会敢肯该懂想])不\1|不得不|不能不|不是不|并非不|未尝不|无不|没什么不"#,
+            template: " "
+        )
+        cleanedRaw = cleanedRaw.replacingOccurrences(of: "不对", with: " ")
+
+        let explicitRawNegatives = [
+            "不要", "不能", "不可", "不得", "不准", "不许", "不该", "不必", "不用", "无需", "不会", "不是",
+            "切勿", "禁止", "千万别", "别", "没有", "没", "未",
+            "do not", "don't", "cannot", "can't", "must not", "mustn't", "should not", "shouldn't", "never", "not "
+        ]
+        let rawHasNegative = explicitRawNegatives.contains { cleanedRaw.contains($0) }
+        guard rawHasNegative else { return false }
+
+        let outLower = llmOutput.lowercased()
+        let preservedNegativeSignals = [
+            "不", "别", "勿", "禁", "没", "未", "无", "非", "否", "拒绝", "阻止", "避免", "暂停", "取消",
+            "not", "n't", "never", "no ", "avoid", "prevent", "forbid", "prohibit", "disable", "without"
+        ]
+        return !preservedNegativeSignals.contains { outLower.contains($0) }
     }
 
     private static func replaceRegex(in input: String, pattern: String, template: String) -> String {

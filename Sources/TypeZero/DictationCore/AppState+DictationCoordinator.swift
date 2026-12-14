@@ -843,8 +843,9 @@ extension AppState {
         guard !finalText.isEmpty else {
             liveInputSession = nil
             if snapshotMode == .translate {
-                phase = .error(message: "翻译失败，请检查超级 VIP 或大模型配置")
-                scheduleIdleReset(after: 2.6)
+                let hasPreservedSource = !liveTranslationSourceDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                phase = .error(message: hasPreservedSource ? "翻译响应未完整返回，已保留识别原文，请重试" : "翻译失败，请检查超级 VIP 或大模型配置")
+                scheduleIdleReset(after: 2.8)
             } else {
                 phase = .idle
             }
