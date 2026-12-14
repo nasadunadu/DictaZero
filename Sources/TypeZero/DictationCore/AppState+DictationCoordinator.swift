@@ -6,6 +6,7 @@ import AppKit
 struct DictationSessionTestHooks {
     var permissionsOverride: (() -> (mic: Bool, speech: Bool, accessibility: Bool))? = nil
     var frontmostAppOverride: (() -> (bundleID: String, localizedName: String))? = nil
+    var currentFrontmostAppOverride: (() -> (pid: pid_t, bundleID: String))? = nil
     var captureContextOverride: (@Sendable () -> ActiveScreenContext)? = nil
     var onDuckerMute: (() -> Void)? = nil
     var onDuckerRestore: (() -> Void)? = nil
@@ -98,7 +99,9 @@ extension AppState {
         if activeMode != .translate {
             if isTypingInsideOwnApp {
                 revertOwnAppSessionText()
-            } else if let emitted = liveInputSession?.currentText, !emitted.isEmpty {
+            } else if let emitted = liveInputSession?.currentText,
+                      !emitted.isEmpty,
+                      ContextInjector.isTargetAppStillFrontmost(for: activeContext, currentFrontApp: testHooks?.currentFrontmostAppOverride?()) {
                 ContextInjector.sendCleanBackspaces(count: emitted.count)
             }
         }
@@ -185,14 +188,17 @@ extension AppState {
 
         let frontBundle: String
         let frontName: String
+        let frontPID: pid_t
         if let appOverride = testHooks?.frontmostAppOverride {
             let info = appOverride()
             frontBundle = info.bundleID
             frontName = info.localizedName
+            frontPID = 0
         } else {
             let frontApp = NSWorkspace.shared.frontmostApplication
             frontBundle = frontApp?.bundleIdentifier ?? ""
             frontName = frontApp?.localizedName ?? ""
+            frontPID = frontApp?.processIdentifier ?? 0
         }
         let wantStylePreviewReplace = (requestedMode != .translate) && pendingStylePreviewVoiceCapture
         pendingStylePreviewVoiceCapture = false
@@ -239,7 +245,8 @@ extension AppState {
             windowTitle: "",
             selectedText: "",
             precedingText: "",
-            hasFocusedTextInput: frontBundle != "com.apple.finder"
+            hasFocusedTextInput: frontBundle != "com.apple.finder",
+            targetPID: frontPID
         )
         activeContext = fastInitialContext
         activeMode = requestedMode
@@ -819,12 +826,12 @@ extension AppState {
             }
         }
 
-        let e2eMs = Int((DispatchTime.now().uptimeNanoseconds - stopTriggeredAt.uptimeNanoseconds) / 1_000_000)
+        let prePasteMs = Int((DispatchTime.now().uptimeNanoseconds - stopTriggeredAt.uptimeNanoseconds) / 1_000_000)
         let polishGuardHit = usedFastPath ? "none" : polishEngine.lastPolishGuardHit
         let effectiveRecentCtxChars = (snapshotMode == .dictate && rawText.count < DictationCoreContract.shortUtteranceRecentContextMinCoreChars)
             ? 0
             : recentCtxCharsTotal
-        ContextInjector.appendInjectionTrace("timing provider=\(frozenConfig.selectedProvider.rawValue) model=\(frozenConfig.modelName) asr=\(asrSourceLabel) spec=\(specStatus) draft=\(specLaunchedDraft.count) chars=\(rawText.count) finalPreTrim=\(finalText.count) gapSec=\(activeSessionPrevGapSec) sameApp=\(activeSessionSameAppAsPrev ? 1 : 0) dialogCtx=\(activeSessionDialogCtxChars) recentCtx=\(effectiveRecentCtxChars) guard=\(polishGuardHit) asrMs=\(asrFinishMs) ttftMs=\(polishMs) llmTotalMs=\(llmTotalMs) e2ePrePasteMs=\(e2eMs) fastPath=\(usedFastPath)")
+        ContextInjector.appendInjectionTrace("timing provider=\(frozenConfig.selectedProvider.rawValue) model=\(frozenConfig.modelName) asr=\(asrSourceLabel) spec=\(specStatus) draft=\(specLaunchedDraft.count) chars=\(rawText.count) finalPreTrim=\(finalText.count) gapSec=\(activeSessionPrevGapSec) sameApp=\(activeSessionSameAppAsPrev ? 1 : 0) dialogCtx=\(activeSessionDialogCtxChars) recentCtx=\(effectiveRecentCtxChars) guard=\(polishGuardHit) asrMs=\(asrFinishMs) ttftMs=\(polishMs) llmTotalMs=\(llmTotalMs) e2ePrePasteMs=\(prePasteMs) fastPath=\(usedFastPath)")
 
         finalText = Self.applySearchBoxCompactTrimIfNeeded(
             finalText,
@@ -875,7 +882,7 @@ extension AppState {
             lastOwnAppPetTypedText = finalText
             finalizeBranchName = isHomeSandboxRoute ? "ownAppSandbox" : "ownAppEditor"
         } else if didStreamViaSSE {
-            liveInputSession?.finishSSEPolishStream(with: finalText)
+            let sseLanded = liveInputSession?.finishSSEPolishStream(with: finalText) ?? false
             if let summary = liveInputSession?.lastFinalizeSummary {
                 finalizeBranchName = summary.branch
                 finalizeEmittedChars = summary.emittedChars
@@ -883,7 +890,7 @@ extension AppState {
             } else {
                 finalizeBranchName = "sseStream"
             }
-            landedInInput = true
+            landedInInput = sseLanded
         } else if llmConfig.enableLiveInlineTyping && activeMode == .dictate {
             landedInInput = liveInputSession?.finalizeAfterKeyRelease(with: finalText) ?? false
             if let summary = liveInputSession?.lastFinalizeSummary {
@@ -892,7 +899,20 @@ extension AppState {
                 finalizeBoxLen = summary.boxLen
             }
         } else {
-            let canEditNow = testHooks?.isEditableFocusOverride?() ?? (ContextInjector.isLikelyEditableFocusNow() || activeContext.hasFocusedTextInput)
+            let stillSameTargetApp = ContextInjector.isTargetAppStillFrontmost(
+                for: activeContext,
+                currentFrontApp: testHooks?.currentFrontmostAppOverride?()
+            )
+            let canEditNow: Bool
+            if !stillSameTargetApp {
+                canEditNow = false
+            } else if let editOverride = testHooks?.isEditableFocusOverride {
+                canEditNow = editOverride()
+            } else if ContextInjector.hasExplicitNonEditableFocusNow() {
+                canEditNow = false
+            } else {
+                canEditNow = ContextInjector.isLikelyEditableFocusNow() || activeContext.hasFocusedTextInput
+            }
             if canEditNow {
                 if let injectHook = testHooks?.onInjectTextAtCursor {
                     injectHook(finalText, activeContext)
@@ -906,10 +926,11 @@ extension AppState {
                 } else {
                     ContextInjector.saveToSafetyClipboard(finalText)
                 }
-                finalizeBranchName = "safetyClipboard"
+                finalizeBranchName = stillSameTargetApp ? "safetyClipboard" : "focusSwitchedSafety"
                 landedInInput = false
             }
         }
+        let e2eMs = Int((DispatchTime.now().uptimeNanoseconds - stopTriggeredAt.uptimeNanoseconds) / 1_000_000)
 
         let telemetryEvent = DictationTelemetryEvent(
             appVer: currentAppVersion,

@@ -19,6 +19,7 @@ public struct ActiveScreenContext {
     public let hasFocusedTextInput: Bool
     public let inputKind: InputFieldKind
     public let siteHint: String
+    public let targetPID: pid_t
 
     public init(
         appName: String,
@@ -28,7 +29,8 @@ public struct ActiveScreenContext {
         precedingText: String,
         hasFocusedTextInput: Bool,
         inputKind: InputFieldKind = .unknown,
-        siteHint: String = ""
+        siteHint: String = "",
+        targetPID: pid_t = 0
     ) {
         self.appName = appName
         self.bundleID = bundleID
@@ -38,6 +40,7 @@ public struct ActiveScreenContext {
         self.hasFocusedTextInput = hasFocusedTextInput
         self.inputKind = inputKind
         self.siteHint = siteHint
+        self.targetPID = targetPID
     }
 
     public var sceneDomain: SceneDomain {
@@ -147,6 +150,7 @@ public final class LiveInputSession: @unchecked Sendable {
     private var draftBeforeSSE: String = ""
     private var sseAccumulated: String = ""
     private var sseHasDiverged: Bool = false
+    private var sseAbortedByFocusSwitch: Bool = false
     /// Buffers up to 5 chars immediately following a '\n' so we can detect & skip Markdown editor auto-inserted `2. ` / `- ` markers!
     private var postNewlineGuardBuffer: String? = nil
 
@@ -314,11 +318,40 @@ public final class LiveInputSession: @unchecked Sendable {
     }
 
     public static func isApproximateDraftInBox(boxText: String, alreadyEmitted: String) -> Bool {
-        let boxCore = alphanumericOnly(boxText)
-        let emittedCore = alphanumericOnly(alreadyEmitted)
+        let trimmedBox = boxText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let boxCore = alphanumericOnly(trimmedBox).lowercased()
+        let emittedCore = alphanumericOnly(alreadyEmitted).lowercased()
         guard emittedCore.count >= 6, boxCore.count >= max(4, emittedCore.count / 2) else { return false }
         let maxExpectedBoxLen = Int(Double(emittedCore.count) * 1.18) + 6
         guard boxCore.count <= maxExpectedBoxLen else { return false }
+
+        // Boundary invariant: reject whole-box Cmd+A whenever `boxText` carries foreign user text at the head or tail
+        // (e.g. "备注：今天我们讨论发版计划", "客户甲：...", or "...（待确认）") while still allowing dropped-clause drafts
+        // where both the leading and trailing regions of `boxText` come from `alreadyEmitted`.
+        let headSlice = String(boxCore.prefix(min(3, boxCore.count)))
+        let headAligned = boxCore.prefix(2) == emittedCore.prefix(2)
+            || String(emittedCore.prefix(min(8, emittedCore.count))).contains(boxCore.prefix(2))
+            || (headSlice.count >= 2 && coreBigramOverlapRatio(headSlice, String(emittedCore.prefix(min(10, emittedCore.count)))) > 0)
+        guard headAligned else { return false }
+
+        let tailSlice = String(boxCore.suffix(min(5, boxCore.count)))
+        let tailAligned = boxCore.suffix(2) == emittedCore.suffix(2)
+            || (tailSlice.count >= 2 && coreBigramOverlapRatio(tailSlice, emittedCore) >= 0.50)
+        guard tailAligned else { return false }
+
+        if let firstCoreIdx = trimmedBox.firstIndex(where: { isCoreChar($0) }),
+           firstCoreIdx > trimmedBox.startIndex {
+            let leadingNonCore = trimmedBox[..<firstCoreIdx]
+            if !leadingNonCore.allSatisfy({ $0.isWhitespace }) {
+                return false
+            }
+        }
+        if let lastCoreIdx = trimmedBox.lastIndex(where: { isCoreChar($0) }) {
+            let tailAfterLastCore = trimmedBox[trimmedBox.index(after: lastCoreIdx)...]
+            if !tailAfterLastCore.unicodeScalars.allSatisfy({ unstableTrailingPunctuation.contains($0) || CharacterSet.whitespacesAndNewlines.contains($0) }) {
+                return false
+            }
+        }
         return coreBigramOverlapRatio(boxCore, emittedCore) >= 0.55
     }
 
@@ -329,9 +362,13 @@ public final class LiveInputSession: @unchecked Sendable {
     ) -> String? {
         let emittedCore = alphanumericOnly(alreadyEmitted)
         let boxCore = alphanumericOnly(boxText)
-        guard emittedCore.count >= 8, boxCore.count > emittedCore.count else { return nil }
+        guard emittedCore.count >= 6, boxCore.count >= emittedCore.count else { return nil }
+        if boxCore.count == emittedCore.count && boxText.trimmingCharacters(in: .whitespacesAndNewlines).count <= alreadyEmitted.trimmingCharacters(in: .whitespacesAndNewlines).count {
+            return nil
+        }
 
-        let eChars = Array(emittedCore)
+        let emittedLower = emittedCore.lowercased()
+        let eChars = Array(emittedLower)
         var coreWithIndices: [(char: Character, rawIndex: String.Index)] = []
         var idx = boxText.startIndex
         while idx < boxText.endIndex {
@@ -343,19 +380,55 @@ public final class LiveInputSession: @unchecked Sendable {
         }
         let boxCoreLower = coreWithIndices.map(\.char)
 
-        let anchorSpecs: [(offset: Int, len: Int)] = [(0, 8), (0, 6), (2, 6), (0, 5)]
+        let anchorSpecs: [(offset: Int, len: Int)] = [(0, 8), (0, 6), (2, 6), (4, 5), (0, 4)]
         for spec in anchorSpecs {
             guard spec.offset + spec.len <= eChars.count else { continue }
-            let anchor = Array(eChars[spec.offset..<(spec.offset + spec.len)].map { Character(String($0).lowercased()) })
+            let anchor = Array(eChars[spec.offset..<(spec.offset + spec.len)])
             guard boxCoreLower.count >= anchor.count else { continue }
-            let minStart = max(0, boxCoreLower.count - Int(Double(emittedCore.count) * 1.25) - 12)
-            for pos in stride(from: boxCoreLower.count - anchor.count, through: minStart, by: -1) {
-                if Array(boxCoreLower[pos..<(pos + anchor.count)]) == anchor {
-                    let tailCore = String(boxCoreLower[pos...])
-                    if coreBigramOverlapRatio(tailCore, emittedCore.lowercased()) >= 0.55 {
-                        let startRawIdx = coreWithIndices[max(0, pos - spec.offset)].rawIndex
-                        let prefix = String(boxText[..<startRawIdx])
-                        return prefix + finalText
+            for pos in stride(from: boxCoreLower.count - anchor.count, through: 0, by: -1) {
+                guard Array(boxCoreLower[pos..<(pos + anchor.count)]) == anchor else { continue }
+                let draftCoreStart = max(0, pos - spec.offset)
+                let remainingCore = boxCoreLower.count - draftCoreStart
+                let minSpan = max(4, eChars.count - 3)
+                let maxSpan = min(remainingCore, eChars.count + 3)
+                guard minSpan <= maxSpan else { continue }
+
+                var bestEndCore: Int?
+                var bestScore: Double = -1.0
+                for candLen in minSpan...maxSpan {
+                    let endCore = draftCoreStart + candLen
+                    let spanStr = String(boxCoreLower[draftCoreStart..<endCore])
+                    let overlap = coreBigramOverlapRatio(spanStr, emittedLower)
+                    guard overlap >= 0.55 else { continue }
+                    var score = overlap - Double(abs(candLen - eChars.count)) * 0.03
+                    if boxCoreLower[endCore - 1] == eChars[eChars.count - 1] {
+                        score += 0.25
+                    }
+                    if candLen >= 2 && eChars.count >= 2 && boxCoreLower[endCore - 2] == eChars[eChars.count - 2] {
+                        score += 0.15
+                    }
+                    if score > bestScore {
+                        bestScore = score
+                        bestEndCore = endCore
+                    }
+                }
+
+                if let resolvedEndCore = bestEndCore {
+                    let startRawIdx = coreWithIndices[draftCoreStart].rawIndex
+                    let lastMatchedRawIdx = coreWithIndices[resolvedEndCore - 1].rawIndex
+                    var endRawIdx = boxText.index(after: lastMatchedRawIdx)
+                    while endRawIdx < boxText.endIndex {
+                        let ch = boxText[endRawIdx]
+                        if ch != " " && ch.unicodeScalars.allSatisfy({ unstableTrailingPunctuation.contains($0) }) {
+                            endRawIdx = boxText.index(after: endRawIdx)
+                        } else {
+                            break
+                        }
+                    }
+                    let prefix = String(boxText[..<startRawIdx])
+                    let suffix = String(boxText[endRawIdx...])
+                    if !prefix.isEmpty || !suffix.isEmpty {
+                        return prefix + finalText + suffix
                     }
                 }
             }
@@ -389,14 +462,16 @@ public final class LiveInputSession: @unchecked Sendable {
         draftBeforeSSE = emittedText
         sseAccumulated = ""
         sseHasDiverged = false
+        sseAbortedByFocusSwitch = false
         postNewlineGuardBuffer = nil
         stateLock.unlock()
 
         guard ContextInjector.isAllowedTarget(bundleID: ctx.bundleID, appName: ctx.appName),
-              AXIsProcessTrusted() else {
+              AXIsProcessTrusted(),
+              ContextInjector.isTargetAppStillFrontmost(for: ctx) else {
             return false
         }
-        if !ctx.hasFocusedTextInput && !ContextInjector.isLikelyEditableFocusNow() {
+        if ContextInjector.hasExplicitNonEditableFocusNow() || (!ctx.hasFocusedTextInput && !ContextInjector.isLikelyEditableFocusNow()) {
             return false
         }
         return true
@@ -405,7 +480,14 @@ public final class LiveInputSession: @unchecked Sendable {
     public func consumeSSEChunk(_ delta: String) {
         guard !delta.isEmpty else { return }
         stateLock.lock()
-        if abortedByUserSubmit {
+        if abortedByUserSubmit || sseAbortedByFocusSwitch {
+            stateLock.unlock()
+            return
+        }
+        let ctx = self.context
+        if !ContextInjector.isTargetAppStillFrontmost(for: ctx) {
+            sseAbortedByFocusSwitch = true
+            postNewlineGuardBuffer = nil
             stateLock.unlock()
             return
         }
@@ -508,14 +590,27 @@ public final class LiveInputSession: @unchecked Sendable {
     }
 
     /// Reconciles final post-formatted text AND cleans up any residual duplicated list prefixes (`2. 2. ` -> `2. `).
-    public func finishSSEPolishStream(with finalFormatted: String) {
+    /// Returns `false` and diverts to Safety Clipboard if focus switched away from target app mid-stream.
+    @discardableResult
+    public func finishSSEPolishStream(with finalFormatted: String) -> Bool {
         stateLock.lock()
         if abortedByUserSubmit {
             let emittedCnt = emittedText.count
             stateLock.unlock()
             recordFinalizeSummary(branch: "sseAbortedUserSubmit", emittedChars: emittedCnt, boxLen: -1)
             ContextInjector.appendInjectionTrace("finishSSE branch=abortedUserSubmit final=\(finalFormatted.count)")
-            return
+            return true
+        }
+        let ctx = self.context
+        let lostFocus = sseAbortedByFocusSwitch || !ContextInjector.isTargetAppStillFrontmost(for: ctx)
+        if lostFocus {
+            let emittedCnt = emittedText.count
+            postNewlineGuardBuffer = nil
+            stateLock.unlock()
+            ContextInjector.saveToSafetyClipboard(finalFormatted)
+            recordFinalizeSummary(branch: "sseFocusSwitchedSafety", emittedChars: emittedCnt, boxLen: -1)
+            ContextInjector.appendInjectionTrace("finishSSE app=\(ctx.bundleID) branch=sseFocusSwitchedSafety emitted=\(emittedCnt) final=\(finalFormatted.count)")
+            return false
         }
         stateLock.unlock()
 
@@ -529,14 +624,15 @@ public final class LiveInputSession: @unchecked Sendable {
         stateLock.unlock()
         recordFinalizeSummary(branch: currentOnScreen == finalFormatted ? "sseExact" : "sseDelta", emittedChars: emittedBeforeFinish, boxLen: -1)
 
-        if currentOnScreen != finalFormatted {
+        if currentOnScreen != finalFormatted, ContextInjector.isTargetAppStillFrontmost(for: ctx) {
             ContextInjector.applyCleanUnicodeDelta(from: currentOnScreen, to: finalFormatted)
         }
 
         // Final DOM truth verification for multi-line lists: if an editor asynchronously inserted `2. 2. `, snap it clean!
-        if finalFormatted.contains("\n") {
+        if finalFormatted.contains("\n"), ContextInjector.isTargetAppStillFrontmost(for: ctx) {
             usleep(12_000)
-            if let actualBox = ContextInjector.readCurrentFocusedValue(),
+            if ContextInjector.isTargetAppStillFrontmost(for: ctx),
+               let actualBox = ContextInjector.readCurrentFocusedValue(),
                ContextInjector.containsDuplicatedListMarker(in: actualBox, expected: finalFormatted) {
                 let collapsed = ContextInjector.collapseDuplicatedListMarkers(actualBox)
                 if collapsed.trimmingCharacters(in: .whitespacesAndNewlines) == finalFormatted.trimmingCharacters(in: .whitespacesAndNewlines) {
@@ -546,6 +642,7 @@ public final class LiveInputSession: @unchecked Sendable {
                 }
             }
         }
+        return true
     }
 
     /// Starts a 6ms high-refresh real-time clock on dedicated `pacerQueue` driving the ProMotion Single-Char Pacer.
@@ -576,6 +673,12 @@ public final class LiveInputSession: @unchecked Sendable {
 
         stateLock.lock()
         if isPacerStopped {
+            stateLock.unlock()
+            return
+        }
+        let ctx = self.context
+        if !ContextInjector.isTargetAppStillFrontmost(for: ctx) {
+            isPacerStopped = true
             stateLock.unlock()
             return
         }
@@ -803,8 +906,18 @@ public final class LiveInputSession: @unchecked Sendable {
             return false
         }
 
-        // If user never clicked into an input field (e.g. Finder or desktop focused), save directly to Safety Vault clipboard!
-        if !ContextInjector.isLikelyEditableFocusNow() && !ctx.hasFocusedTextInput {
+        // Guard Focus Identity: if the user switched applications during recording or delayed LLM polish,
+        // NEVER send Backspace / Cmd+A / Cmd+V into the newly focused application!
+        guard ContextInjector.isTargetAppStillFrontmost(for: ctx) else {
+            ContextInjector.saveToSafetyClipboard(finalText)
+            recordFinalizeSummary(branch: "focusSwitchedSafety", emittedChars: alreadyEmitted.count, boxLen: -1)
+            ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=focusSwitchedSafety emitted=\(alreadyEmitted.count) final=\(finalText.count)")
+            return false
+        }
+
+        // If user never clicked into an input field (or explicitly clicked a non-editable control like a button/toolbar),
+        // save directly to Safety Vault clipboard!
+        if ContextInjector.hasExplicitNonEditableFocusNow() || (!ContextInjector.isLikelyEditableFocusNow() && !ctx.hasFocusedTextInput) {
             ContextInjector.saveToSafetyClipboard(finalText)
             recordFinalizeSummary(branch: "noFocus", emittedChars: alreadyEmitted.count, boxLen: -1)
             ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=noFocus emitted=\(alreadyEmitted.count) final=\(finalText.count)")
@@ -848,16 +961,25 @@ public final class LiveInputSession: @unchecked Sendable {
         if let actualValue = currentBoxText,
            !actualValue.isEmpty,
            !actualValue.contains(alreadyEmitted) {
-            if Self.isApproximateDraftInBox(boxText: actualValue, alreadyEmitted: alreadyEmitted) {
+            // Order of precedence MUST preserve user pre-existing prefixes & suffixes FIRST:
+            // 1) Exact / trailing-punctuation-tolerant substring merge (`buildMergedBoxReplacement`)
+            // 2) Fuzzy span merge preserving both prefix & suffix (`buildFuzzyTailMergedReplacement`, e.g. "备注：今天我们讨论发版计划")
+            // 3) Whole-box fuzzy replacement ONLY when boundary invariant proves no external prefix/suffix exists (`isApproximateDraftInBox`)
+            // 4) Otherwise, user switched to a different non-empty input field in the same app -> NEVER overwrite or blind-paste!
+            if let exactPunctMerged = Self.buildMergedBoxReplacement(
+                boxText: actualValue,
+                alreadyEmitted: alreadyEmitted,
+                finalText: finalText
+            ) {
                 ContextInjector.sendSelectAllEvent()
                 usleep(isRichSlowEditor ? 55_000 : 20_000)
                 ContextInjector.pasteViaClipboardPreservingSnapshot(
-                    finalText,
+                    exactPunctMerged,
                     prePasteDelayUs: prePasteUs,
                     restoreDelaySeconds: baseRestoreSec
                 )
-                recordFinalizeSummary(branch: "axFuzzyCmdA", emittedChars: alreadyEmitted.count, boxLen: boxLen)
-                ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=axFuzzyCmdA emitted=\(alreadyEmitted.count) boxLen=\(boxLen) final=\(finalText.count)")
+                recordFinalizeSummary(branch: "axExactPunctMergeCmdA", emittedChars: alreadyEmitted.count, boxLen: boxLen)
+                ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=axExactPunctMergeCmdA emitted=\(alreadyEmitted.count) boxLen=\(boxLen) final=\(finalText.count)")
             } else if let fuzzyMerged = Self.buildFuzzyTailMergedReplacement(
                 boxText: actualValue,
                 alreadyEmitted: alreadyEmitted,
@@ -872,14 +994,21 @@ public final class LiveInputSession: @unchecked Sendable {
                 )
                 recordFinalizeSummary(branch: "axFuzzyMergeCmdA", emittedChars: alreadyEmitted.count, boxLen: boxLen)
                 ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=axFuzzyMergeCmdA emitted=\(alreadyEmitted.count) boxLen=\(boxLen) final=\(finalText.count)")
-            } else {
+            } else if Self.isApproximateDraftInBox(boxText: actualValue, alreadyEmitted: alreadyEmitted) {
+                ContextInjector.sendSelectAllEvent()
+                usleep(isRichSlowEditor ? 55_000 : 20_000)
                 ContextInjector.pasteViaClipboardPreservingSnapshot(
                     finalText,
                     prePasteDelayUs: prePasteUs,
                     restoreDelaySeconds: baseRestoreSec
                 )
-                recordFinalizeSummary(branch: "axMismatchPaste", emittedChars: alreadyEmitted.count, boxLen: boxLen)
-                ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=axMismatchPaste emitted=\(alreadyEmitted.count) boxLen=\(boxLen) final=\(finalText.count)")
+                recordFinalizeSummary(branch: "axFuzzyCmdA", emittedChars: alreadyEmitted.count, boxLen: boxLen)
+                ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=axFuzzyCmdA emitted=\(alreadyEmitted.count) boxLen=\(boxLen) final=\(finalText.count)")
+            } else {
+                ContextInjector.saveToSafetyClipboard(finalText)
+                recordFinalizeSummary(branch: "axBoxMismatchSafetyClipboard", emittedChars: alreadyEmitted.count, boxLen: boxLen)
+                ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=axBoxMismatchSafetyClipboard emitted=\(alreadyEmitted.count) boxLen=\(boxLen) final=\(finalText.count)")
+                return false
             }
             stateLock.lock()
             emittedText = finalText
@@ -1148,8 +1277,58 @@ public enum ContextInjector {
     }
 
     public static func isAllowedTarget(bundleID: String, appName: String) -> Bool {
-        // Universal macOS dictation input: allow typing & pasting into all user-focused apps
+        // Historical app-level blocklist hook (opened to universal macOS input in v0.4.2; control-level focus checks run separately).
         return true
+    }
+
+    /// Zero-IPC (<0.01ms) check verifying the user has not switched to a different application since dictation started.
+    /// Returns `true` for unbound synthetic contexts (`targetPID == 0 && bundleID.isEmpty`) used in unit tests.
+    public static func isTargetAppStillFrontmost(
+        for context: ActiveScreenContext,
+        currentFrontApp: (pid: pid_t, bundleID: String)? = nil
+    ) -> Bool {
+        if context.targetPID == 0 && context.bundleID.isEmpty {
+            return true
+        }
+        let live: (pid: pid_t, bundleID: String)
+        if let currentFrontApp {
+            live = currentFrontApp
+        } else if let front = NSWorkspace.shared.frontmostApplication {
+            live = (front.processIdentifier, front.bundleIdentifier ?? "")
+        } else {
+            return false
+        }
+        if context.targetPID > 0 && live.pid > 0 {
+            return live.pid == context.targetPID
+        }
+        if !context.bundleID.isEmpty && !live.bundleID.isEmpty {
+            return live.bundleID.caseInsensitiveCompare(context.bundleID) == .orderedSame
+        }
+        return true
+    }
+
+    /// Returns `true` ONLY when macOS Accessibility positively identifies the current focus as Finder or an explicit
+    /// non-editable UI control (`AXDesktop`, `AXButton`, `AXImage`, `AXToolbar`), without penalizing Qt/Electron/Canvas windows.
+    public static func hasExplicitNonEditableFocusNow() -> Bool {
+        guard let frontApp = NSWorkspace.shared.frontmostApplication else { return false }
+        if frontApp.bundleIdentifier == "com.apple.finder" {
+            return true
+        }
+        guard AXIsProcessTrusted() else { return false }
+        let appElement = AXUIElementCreateApplication(frontApp.processIdentifier)
+        AXUIElementSetMessagingTimeout(appElement, 0.025)
+        var focusedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appElement, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+              let elem = asAXElement(focusedRef) else {
+            return false
+        }
+        var roleRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(elem, kAXRoleAttribute as CFString, &roleRef) == .success,
+           let role = roleRef as? String {
+            let nonEditableRoles: Set<String> = ["AXDesktop", "AXButton", "AXImage", "AXToolbar"]
+            return nonEditableRoles.contains(role)
+        }
+        return false
     }
 
     private static func asAXElement(_ ref: CFTypeRef?) -> AXUIElement? {
@@ -1462,7 +1641,8 @@ public enum ContextInjector {
             precedingText: precedingText,
             hasFocusedTextInput: editableFocus,
             inputKind: detectedInputKind,
-            siteHint: detectedSiteHint
+            siteHint: detectedSiteHint,
+            targetPID: pid
         )
     }
 
@@ -1760,30 +1940,62 @@ public enum ContextInjector {
         }
     }
 
-    private static func snapshotPasteboard(_ pasteboard: NSPasteboard, maxBytes: Int = 8 * 1024 * 1024) -> [[NSPasteboard.PasteboardType: Data]] {
+    public struct PasteboardSnapshot {
+        public let items: [[NSPasteboard.PasteboardType: Data]]
+        public let wasOriginallyEmpty: Bool
+        public let isComplete: Bool
+
+        public init(items: [[NSPasteboard.PasteboardType: Data]], wasOriginallyEmpty: Bool, isComplete: Bool) {
+            self.items = items
+            self.wasOriginallyEmpty = wasOriginallyEmpty
+            self.isComplete = isComplete
+        }
+    }
+
+    public static func capturePasteboardSnapshot(
+        _ pasteboard: NSPasteboard,
+        maxBytes: Int = 8 * 1024 * 1024
+    ) -> PasteboardSnapshot {
+        let rawItems = pasteboard.pasteboardItems ?? []
+        if rawItems.isEmpty {
+            return PasteboardSnapshot(items: [], wasOriginallyEmpty: true, isComplete: true)
+        }
         var totalSavedBytes = 0
         var savedItems: [[NSPasteboard.PasteboardType: Data]] = []
-        for item in (pasteboard.pasteboardItems ?? []) {
+        var complete = true
+        for item in rawItems {
+            let types = item.types
+            if types.isEmpty { continue }
             var dict: [NSPasteboard.PasteboardType: Data] = [:]
-            for type in item.types {
+            for type in types {
                 if let data = item.data(forType: type) {
                     if totalSavedBytes + data.count <= maxBytes {
                         dict[type] = data
                         totalSavedBytes += data.count
+                    } else {
+                        complete = false
                     }
+                } else {
+                    complete = false
                 }
             }
             if !dict.isEmpty {
                 savedItems.append(dict)
+            } else {
+                complete = false
             }
         }
-        return savedItems
+        return PasteboardSnapshot(items: savedItems, wasOriginallyEmpty: false, isComplete: complete)
     }
 
-    private static func restorePasteboard(_ pasteboard: NSPasteboard, items: [[NSPasteboard.PasteboardType: Data]]) {
-        guard !items.isEmpty else { return }
+    public static func restorePasteboardSnapshot(_ pasteboard: NSPasteboard, snapshot: PasteboardSnapshot) {
+        if snapshot.wasOriginallyEmpty {
+            pasteboard.clearContents()
+            return
+        }
+        guard !snapshot.items.isEmpty else { return }
         pasteboard.clearContents()
-        let restored: [NSPasteboardItem] = items.map { dict in
+        let restored: [NSPasteboardItem] = snapshot.items.map { dict in
             let pbItem = NSPasteboardItem()
             for (type, data) in dict {
                 pbItem.setData(data, forType: type)
@@ -1814,7 +2026,10 @@ public enum ContextInjector {
         }
 
         let pasteboard = NSPasteboard.general
-        let savedItems = snapshotPasteboard(pasteboard)
+        let savedSnapshot = capturePasteboardSnapshot(pasteboard)
+        if !savedSnapshot.isComplete {
+            return (false, "largeOrPromiseClipboardGuard")
+        }
         let preCopyCC = pasteboard.changeCount
 
         sendSelectAllEvent()
@@ -1840,7 +2055,7 @@ public enum ContextInjector {
         let copiedTypes: [String] = (pasteboard.pasteboardItems ?? []).flatMap { $0.types.map(\.rawValue) }
         if pasteboardContainsNonTextRichObject(typeNames: copiedTypes) {
             sendRightArrowEvent()
-            restorePasteboard(pasteboard, items: savedItems)
+            restorePasteboardSnapshot(pasteboard, snapshot: savedSnapshot)
             usleep(18_000)
             return (false, "richMediaGuard")
         }
@@ -1852,7 +2067,7 @@ public enum ContextInjector {
                 finalText: finalText
               ) else {
             sendRightArrowEvent()
-            restorePasteboard(pasteboard, items: savedItems)
+            restorePasteboardSnapshot(pasteboard, snapshot: savedSnapshot)
             usleep(18_000)
             return (false, "noMatch")
         }
@@ -1876,12 +2091,11 @@ public enum ContextInjector {
 
         let safeRestoreDelay = max(1.35, restoreDelaySeconds)
         DispatchQueue.main.asyncAfter(deadline: .now() + safeRestoreDelay) {
-            guard !savedItems.isEmpty else { return }
             guard pasteboard.changeCount == writtenChangeCount else {
                 appendInjectionTrace("cmdACopyRestore skipped=changeCountMoved expected=\(writtenChangeCount) actual=\(pasteboard.changeCount)")
                 return
             }
-            restorePasteboard(pasteboard, items: savedItems)
+            restorePasteboardSnapshot(pasteboard, snapshot: savedSnapshot)
         }
 
         return (true, merged == finalText ? "exactFull" : "mergedPrefix")
@@ -1903,7 +2117,26 @@ public enum ContextInjector {
         }
 
         let pasteboard = NSPasteboard.general
-        let savedItems = snapshotPasteboard(pasteboard)
+        let savedSnapshot = capturePasteboardSnapshot(pasteboard)
+
+        // Protect >8 MiB / lazy-promise clipboard items from truncation or loss: type directly via CGEvent Unicode without touching NSPasteboard!
+        if !savedSnapshot.isComplete {
+            appendInjectionTrace("pasteFallback reason=incompleteClipboardSnapshot chars=\(text.count)")
+            let lines = text.components(separatedBy: "\n")
+            for (lineIdx, line) in lines.enumerated() {
+                if !line.isEmpty {
+                    if lineIdx > 0 {
+                        typePostNewlineSkippingEditorAutoMarker(line)
+                    } else {
+                        typeRawUnicodeLine(line)
+                    }
+                }
+                if lineIdx < lines.count - 1 {
+                    sendSoftNewlineShiftReturn()
+                }
+            }
+            return
+        }
 
         pasteboard.clearContents()
         if !pasteboard.setString(text, forType: .string) {
@@ -1924,12 +2157,11 @@ public enum ContextInjector {
 
         let safeRestoreDelay = max(0.85, restoreDelaySeconds)
         DispatchQueue.main.asyncAfter(deadline: .now() + safeRestoreDelay) {
-            guard !savedItems.isEmpty else { return }
             guard pasteboard.changeCount == writtenChangeCount else {
                 appendInjectionTrace("pasteRestore skipped=changeCountMoved expected=\(writtenChangeCount) actual=\(pasteboard.changeCount)")
                 return
             }
-            restorePasteboard(pasteboard, items: savedItems)
+            restorePasteboardSnapshot(pasteboard, snapshot: savedSnapshot)
         }
     }
 
@@ -1944,17 +2176,57 @@ public enum ContextInjector {
     }
 
     private static let traceLock = NSLock()
+    nonisolated(unsafe) private static var customTraceLogURL: URL?
+    private static let isAutomatedTestProcess: Bool = {
+        let env = ProcessInfo.processInfo.environment
+        if env["XCTestConfigurationFilePath"] != nil || env["XCTestSessionIdentifier"] != nil || env["TZ_ISOLATE_TRACE_LOG"] == "1" {
+            return true
+        }
+        if NSClassFromString("XCTestCase") != nil {
+            return true
+        }
+        return CommandLine.arguments.contains { arg in
+            arg.contains("swiftpm-testing-helper") || arg.contains(".xctest") || arg.contains("TypeZeroPackageTests")
+        }
+    }()
 
-    /// Non-sensitive structural trace (lengths, branch names, and pasteboard changeCount only — NEVER logs user text).
-    public static func appendInjectionTrace(_ line: String) {
+    public static func setTraceLogURLForTesting(_ url: URL?) {
         traceLock.lock()
-        defer { traceLock.unlock() }
+        customTraceLogURL = url
+        traceLock.unlock()
+    }
+
+    public static func resolvedTraceLogURL() -> URL? {
+        if let override = customTraceLogURL {
+            try? FileManager.default.createDirectory(at: override.deletingLastPathComponent(), withIntermediateDirectories: true)
+            return override
+        }
+        if let envPath = ProcessInfo.processInfo.environment["TYPEZERO_TRACE_LOG_PATH"], !envPath.isEmpty {
+            let envURL = URL(fileURLWithPath: envPath)
+            try? FileManager.default.createDirectory(at: envURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            return envURL
+        }
+        if isAutomatedTestProcess {
+            let testDir = FileManager.default.temporaryDirectory.appendingPathComponent("TypeZero-TestTrace", isDirectory: true)
+            try? FileManager.default.createDirectory(at: testDir, withIntermediateDirectories: true)
+            return testDir.appendingPathComponent("injection-trace.log")
+        }
         guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            return
+            return nil
         }
         let dir = appSupport.appendingPathComponent("TypeZero", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let logURL = dir.appendingPathComponent("injection-trace.log")
+        return dir.appendingPathComponent("injection-trace.log")
+    }
+
+    /// Non-sensitive structural trace (lengths, branch names, and pasteboard changeCount only — NEVER logs user text).
+    /// Automatically isolated to a temporary directory under `swift test` / `XCTest` so stress tests never pollute user logs.
+    public static func appendInjectionTrace(_ line: String) {
+        traceLock.lock()
+        defer { traceLock.unlock() }
+        guard let logURL = resolvedTraceLogURL() else {
+            return
+        }
         let entry = "\(Int(Date().timeIntervalSince1970)) \(line)\n"
         guard let data = entry.data(using: .utf8) else { return }
         if FileManager.default.fileExists(atPath: logURL.path),
