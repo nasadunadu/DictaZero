@@ -560,12 +560,12 @@ public final class AppState: ObservableObject {
 
         do {
             let manifest = try await AppUpdater.fetchLatestManifest(forceRefresh: manual)
-            if AppUpdater.isNewerVersion(manifest.version, than: currentAppVersion) {
+            if AppUpdater.isNewerVersion(manifest.effectiveMacOSVersion, than: currentAppVersion) {
                 availableUpdate = manifest
                 if manual {
                     skippedUpdateVersion = ""
                     UserDefaults.standard.removeObject(forKey: "tz_skipped_update_version")
-                    statusBanner = "🎉 发现新版本 \(L10n.t("brand.name")) \(manifest.tag)（当前 v\(currentAppVersion)），可一键自动更新并重启"
+                    statusBanner = "🎉 发现新版本 \(L10n.t("brand.name")) \(manifest.effectiveMacOSTag)（当前 v\(currentAppVersion)），可一键自动更新并重启"
                 } else {
                     maybePresentOneTimeUpdateBanner(for: manifest)
                 }
@@ -586,22 +586,22 @@ public final class AppState: ObservableObject {
 
     public func dismissUpdateBanner() {
         guard let upd = availableUpdate else { return }
-        skippedUpdateVersion = upd.version
-        UserDefaults.standard.set(upd.version, forKey: "tz_skipped_update_version")
+        skippedUpdateVersion = upd.effectiveMacOSVersion
+        UserDefaults.standard.set(upd.effectiveMacOSVersion, forKey: "tz_skipped_update_version")
     }
 
     public func installAvailableUpdate() async {
         guard !isInstallingUpdate, var manifest = availableUpdate else { return }
         isInstallingUpdate = true
         updateDownloadProgress = 0.02
-        updateStatusText = "正在准备下载 \(L10n.t("brand.name")) \(manifest.tag)…"
+        updateStatusText = "正在准备下载 \(L10n.t("brand.name")) \(manifest.effectiveMacOSTag)…"
 
         do {
-            // Self-heal stale/incomplete cached manifest missing a valid SHA-256 before downloading DMG.
+            // Self-heal stale/incomplete cached manifest missing a valid SHA-256 via synchronous server refresh (`sync=1`).
             if !AppUpdater.isValidSHA256(manifest.macos?.sha256) {
-                updateStatusText = "正在刷新最新更新校验清单…"
-                if let refreshed = try? await AppUpdater.fetchLatestManifest(forceRefresh: true),
-                   AppUpdater.isNewerVersion(refreshed.version, than: currentAppVersion) {
+                updateStatusText = "正在同步刷新最新更新校验清单…"
+                if let refreshed = try? await AppUpdater.fetchLatestManifest(forceRefresh: true, waitSync: true),
+                   AppUpdater.isNewerVersion(refreshed.effectiveMacOSVersion, than: currentAppVersion) {
                     manifest = refreshed
                     availableUpdate = refreshed
                 }
