@@ -2518,12 +2518,16 @@ public final class PolishEngine {
         )
         working = replaceRegex(in: working, pattern: #"(?m)^\s*\d+[.、)\]]\s+"#, template: " ")
         working = replaceRegex(in: working, pattern: #"第[一二三四五六七八九十百\d]+(?:个|件事|件|条|点|步|项|部分|方面|块|阶段)?"#, template: " ")
+        // Mask Mandarin degree adverb "十分" ("very", e.g. "十分感谢"/"十分重要") while preserving "十分钟", "十分之一", "得十分。"
+        working = replaceRegex(in: working, pattern: #"十分(?=[^钟钱之，。！？、；：,.;:!?\s\d])"#, template: " ")
         for word in nonNumericChineseYiCompounds {
             working = working.replacingOccurrences(of: word, with: " ")
         }
 
         let measuredUnitClass = #"[元块角毛分万亿千百年月日号周天岁个位名条件次倍折%度米克斤吨页行版期层楼室秒]|小时|分钟|星期|美元|人民币|公里"#
-        let tokenPattern = #"\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*[万亿千百]?|\d+(?:\.\d+)?\s*[万亿千百]?|[零〇一二两三四五六七八九十百千万亿点]{2,}|[零〇一二两三四五六七八九十](?=\#(measuredUnitClass))"#
+        // In Mandarin grammar, real factual numerals ALWAYS begin with a digit or `十` (`[零〇一二两三四五六七八九十]`),
+        // never with bare `[百千万亿]` (which only start adverbs/idioms like "千万不要", "万分抱歉", "百忙之中")!
+        let tokenPattern = #"\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*[万亿千百]?|\d+(?:\.\d+)?\s*[万亿千百]?|[零〇一二两三四五六七八九十][零〇一二两三四五六七八九十百千万亿点]+|[零〇一二两三四五六七八九十](?=\#(measuredUnitClass))"#
         guard let regex = try? NSRegularExpression(pattern: tokenPattern) else { return [] }
         let nsRange = NSRange(working.startIndex..<working.endIndex, in: working)
         var results: [String] = []

@@ -1,0 +1,275 @@
+"use strict";
+
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+const { WebSocketServer, WebSocket } = require("ws");
+
+process.env.ADMIN_TOKEN = "secondary-audit-admin-token";
+process.env.JWT_SECRET = "secondary-audit-jwt-secret";
+
+const { CloudDB } = require("../db");
+const { createApp } = require("../server");
+
+describe("Secondary Audit v0.7.5 — Cloud Accounting, Pruning, Mail, SSE/WS & Privacy Hardening", () => {
+  it("preserves <35d ip_trial_claims integer timestamps and never rolls back cumulative budget across 90d pruning or restart", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tz-audit-db-"));
+    const dbFile = path.join(tmpDir, "audit.sqlite");
+    try {
+      const db = await new CloudDB(dbFile).init();
+      const now = Date.now();
+
+      // 1. Codex Reproduction 4.2a: 0d, 1d, 40d ip_trial_claims -> must leave exact 2 rows (NOT 0!)
+      db.exec("INSERT INTO ip_trial_claims (ip, user_id, created_at) VALUES (?, ?, ?)", ["198.51.100.8", "u1", now]);
+      db.exec("INSERT INTO ip_trial_claims (ip, user_id, created_at) VALUES (?, ?, ?)", ["198.51.100.8", "u2", now - 86400 * 1000]);
+      db.exec("INSERT INTO ip_trial_claims (ip, user_id, created_at) VALUES (?, ?, ?)", ["198.51.100.8", "u3", now - 40 * 86400 * 1000]);
+
+      // 2. Codex Reproduction 4.2b: Budget cap ¥1,000 (100,000,000 micro-CNY); 91d ago ¥999.999 + 1d ago ¥0.001
+      db.updateSettings({ totalBudgetMicroCny: 100_000_000, dailyBudgetMicroCny: 5_000_000 });
+      const iso91d = new Date(now - 91 * 86400 * 1000).toISOString();
+      const iso1d = new Date(now - 1 * 86400 * 1000).toISOString();
+      db.exec(
+        "INSERT INTO usage_logs (user_id, email, service, model, units, cost_micro_cny, created_at, day_key) VALUES (?, ?, 'llm', 'ds', 100, ?, ?, '2026-01-01')",
+        ["u-hist", "hist@example.com", 99_999_900, iso91d],
+      );
+      db.exec(
+        "INSERT INTO usage_logs (user_id, email, service, model, units, cost_micro_cny, created_at, day_key) VALUES (?, ?, 'llm', 'ds', 100, ?, ?, '2026-04-01')",
+        ["u-recent", "rec@example.com", 100, iso1d],
+      );
+
+      const beforePrune = db.getBudgetSnapshot();
+      assert.equal(beforePrune.totalSpentMicroCny, 100_000_000);
+      assert.equal(beforePrune.withinBudget, false);
+
+      db.pruneExpiredRecords(now);
+      db.flushSync();
+
+      const remainingClaims = db.queryOne("SELECT COUNT(*) AS cnt FROM ip_trial_claims WHERE ip = '198.51.100.8'");
+      assert.equal(Number(remainingClaims.cnt), 2, "Recent <35d integer ip_trial_claims must survive pruning");
+
+      const remainingLogs = db.queryOne("SELECT COUNT(*) AS cnt FROM usage_logs");
+      assert.equal(Number(remainingLogs.cnt), 1, ">90d usage_logs detail row should be pruned");
+
+      const afterPrune = db.getBudgetSnapshot();
+      assert.equal(afterPrune.totalSpentMicroCny, 100_000_000, "Cumulative total spend must NOT roll back after pruning");
+      assert.equal(afterPrune.withinBudget, false, "Total budget circuit breaker must stay tripped after pruning");
+
+      // Persist & reload fresh CloudDB instance -> cumulative spend & setSetting/getSetting survive restart!
+      db.setSetting("cached_version_manifest_json", JSON.stringify({ ok: true, version: "0.7.5" }));
+      const reloaded = await new CloudDB(dbFile).init();
+      const afterRestart = reloaded.getBudgetSnapshot();
+      assert.equal(afterRestart.totalSpentMicroCny, 100_000_000);
+      assert.equal(afterRestart.withinBudget, false);
+      assert.deepEqual(JSON.parse(reloaded.getSetting("cached_version_manifest_json", "{}")), { ok: true, version: "0.7.5" });
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("checks mailer availability BEFORE OTP write/cooldown and skips retry on permanent 5xx SMTP rejection", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tz-audit-mail-"));
+    const dbFile = path.join(tmpDir, "mail.sqlite");
+    let sendCalls = 0;
+
+    // 1. Unconfigured mailer (mailer: null) -> 503 with ZERO unused OTP rows and ZERO email cooldown lockout
+    const unconfigured = await createApp(dbFile, { mailer: null });
+    await new Promise((r) => unconfigured.server.listen(0, "127.0.0.1", r));
+    const base1 = `http://127.0.0.1:${unconfigured.server.address().port}`;
+    const email = "audit-otp-check@gmail.com";
+
+    try {
+      const r503 = await fetch(`${base1}/api/auth/email/send-code`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      assert.equal(r503.status, 503);
+      const otpRows = unconfigured.db.queryOne("SELECT COUNT(*) AS cnt FROM email_otps WHERE email = ?", [email]);
+      assert.equal(Number(otpRows.cnt), 0, "mailer=null must not insert orphan unused OTP records");
+    } finally {
+      await new Promise((r) => unconfigured.server.close(r));
+    }
+
+    // 2. Permanent 550 mailbox rejection -> must NOT retry (1 call only) and must release cooldown
+    const permanentFailMailer = {
+      async sendMail() {
+        sendCalls += 1;
+        const err = new Error("Mailbox unavailable");
+        err.responseCode = 550;
+        throw err;
+      },
+    };
+    const configured = await createApp(dbFile, { mailer: permanentFailMailer });
+    await new Promise((r) => configured.server.listen(0, "127.0.0.1", r));
+    const base2 = `http://127.0.0.1:${configured.server.address().port}`;
+    try {
+      const r502 = await fetch(`${base2}/api/auth/email/send-code`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      assert.equal(r502.status, 502);
+      assert.equal(sendCalls, 1, "Permanent 5xx SMTP failure must not wastefully retry");
+    } finally {
+      await new Promise((r) => configured.server.close(r));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("unifies streaming & non-streaming token cost across split TCP chunks, enforces stream idle timeout, anonymizes anon-* telemetry, and skips failed-upstream ASR billing", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tz-audit-relay-"));
+    let mode = "split_usage";
+
+    const upstreamServer = http.createServer((req, res) => {
+      if (req.url === "/v1/chat/completions") {
+        let raw = "";
+        req.on("data", (c) => { raw += c; });
+        req.on("end", () => {
+          const body = JSON.parse(raw || "{}");
+          if (!body.stream) {
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({
+              choices: [{ message: { content: "统一计价终稿" } }],
+              usage: { prompt_tokens: 1000, completion_tokens: 200, total_tokens: 1200 },
+            }));
+            return;
+          }
+          if (mode === "stalled_body") {
+            res.writeHead(200, { "Content-Type": "text/event-stream" });
+            res.write('data: {"choices":[{"delta":{"content":"半途卡死"}}]}\n\n');
+            // Intentionally never end response -> must trigger gateway streamIdleTimeoutMs!
+            return;
+          }
+          res.writeHead(200, { "Content-Type": "text/event-stream" });
+          res.write('data: {"choices":[{"delta":{"content":"统一计价终稿"}}]}\n\n');
+          // Deliberately split the usage JSON frame across 4 tiny TCP chunks!
+          const usageLine = 'data: {"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":200,"total_tokens":1200}}\n\ndata: [DONE]\n\n';
+          res.write(usageLine.slice(0, 19));
+          setTimeout(() => {
+            res.write(usageLine.slice(19, 44));
+            setTimeout(() => {
+              res.write(usageLine.slice(44, 71));
+              setTimeout(() => res.end(usageLine.slice(71)), 8);
+            }, 8);
+          }, 8);
+        });
+      }
+    });
+
+    const upstreamWss = new WebSocketServer({ server: upstreamServer, path: "/sauc" });
+    upstreamWss.on("connection", (ws) => {
+      // Simulate upstream Volcengine internal failure (1011) with 0 frames returned
+      ws.close(1011, "Upstream crash before frame");
+    });
+
+    await new Promise((r) => upstreamServer.listen(0, "127.0.0.1", r));
+    const upPort = upstreamServer.address().port;
+
+    const gw = await createApp(path.join(tmpDir, "gw.sqlite"), {
+      volcSpeechApiKey: "mock-volc",
+      deepseekApiKey: "mock-ds",
+      deepseekBaseUrl: `http://127.0.0.1:${upPort}/v1`,
+      upstreamAsrWsUrl: `ws://127.0.0.1:${upPort}/sauc`,
+      llmStreamIdleTimeoutMs: 120,
+    });
+    await new Promise((r) => gw.server.listen(0, "127.0.0.1", r));
+    const gwPort = gw.server.address().port;
+    const base = `http://127.0.0.1:${gwPort}`;
+
+    try {
+      const { user } = gw.db.upsertUserAndMaybeGrantTrial({
+        id: "u-audit-1",
+        email: "audit@example.com",
+        deviceId: "dev-audit-known",
+        platform: "macos",
+        ip: "203.0.113.77",
+      });
+      const token = gw.signJwt({ uid: user.id, email: user.email });
+
+      // 1. Non-streaming vs split-chunk streaming cost parity (both 1000*0.025 + 200*0.25 = 75 micro-CNY!)
+      const rNonStream = await fetch(`${base}/api/llm/v1/chat/completions`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ stream: false, messages: [{ role: "user", content: "<raw_speech>测试计费一致性</raw_speech>" }] }),
+      });
+      assert.equal(rNonStream.status, 200);
+
+      const rStream = await fetch(`${base}/api/llm/v1/chat/completions`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ stream: true, messages: [{ role: "user", content: "<raw_speech>测试计费一致性</raw_speech>" }] }),
+      });
+      assert.equal(rStream.status, 200);
+      await rStream.text();
+
+      const logs = gw.db.queryAll("SELECT cost_micro_cny, units FROM usage_logs WHERE user_id = ? ORDER BY id ASC", [user.id]);
+      assert.equal(logs.length, 2);
+      assert.equal(Number(logs[0].cost_micro_cny), 75);
+      assert.equal(Number(logs[1].cost_micro_cny), 75, "Split-chunk streaming SSE must compute identical 75 micro-CNY cost");
+      assert.equal(Number(logs[1].units), 1200);
+
+      // 2. Stalled SSE body aborts via streamIdleTimeoutMs (120ms) and releases concurrency slot
+      mode = "stalled_body";
+      const t0 = Date.now();
+      const rStalled = await fetch(`${base}/api/llm/v1/chat/completions`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ stream: true, messages: [{ role: "user", content: "<raw_speech>测试流空闲超时</raw_speech>" }] }),
+      });
+      await rStalled.text().catch(() => {});
+      const elapsed = Date.now() - t0;
+      assert.ok(elapsed < 1500, `Stalled stream should abort promptly via idle watchdog (took ${elapsed}ms)`);
+
+      // Verify concurrency slot was released by running a clean request immediately after
+      mode = "split_usage";
+      const rAfterStall = await fetch(`${base}/api/llm/v1/chat/completions`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ stream: false, messages: [{ role: "user", content: "<raw_speech>恢复正常</raw_speech>" }] }),
+      });
+      assert.equal(rAfterStall.status, 200);
+
+      // 3. Anonymous telemetry (`anonymous: true` / `anon-*`) never links user_id or user_email
+      const diagRes = await fetch(`${base}/api/telemetry/diagnostics`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deviceId: "anon-ephemeral1234",
+          anonymous: true,
+          events: [{ ts: Date.now(), mode: "dictate", asrRawChars: 5, finalChars: 5, e2eMs: 180, landed: true }],
+        }),
+      });
+      assert.equal(diagRes.status, 200);
+      const diagRow = gw.db.queryOne("SELECT user_id, user_email FROM diagnostic_events ORDER BY id DESC LIMIT 1");
+      assert.equal(diagRow.user_id, "");
+      assert.equal(diagRow.user_email, "");
+
+      // 4. Failed upstream ASR WS (1011 with 0 frames) bills ZERO balance and ZERO ASR seconds
+      const userBeforeWs = gw.db.findUserById(user.id);
+      const ws = new WebSocket(`ws://127.0.0.1:${gwPort}/api/asr/ws`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      await new Promise((resolve) => {
+        ws.on("close", resolve);
+        ws.on("error", resolve);
+      });
+      await new Promise((r) => setTimeout(r, 40));
+      const userAfterWs = gw.db.findUserById(user.id);
+      assert.equal(Number(userAfterWs.balance_micro_cny), Number(userBeforeWs.balance_micro_cny));
+      assert.equal(Number(userAfterWs.asr_seconds_used), Number(userBeforeWs.asr_seconds_used));
+    } finally {
+      for (const c of upstreamWss.clients) c.terminate();
+      upstreamWss.close();
+      gw.server.closeAllConnections?.();
+      upstreamServer.closeAllConnections?.();
+      await Promise.all([
+        new Promise((r) => gw.server.close(r)),
+        new Promise((r) => upstreamServer.close(r)),
+      ]);
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});

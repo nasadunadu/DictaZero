@@ -264,7 +264,7 @@ public enum TranslationSourceOption: Equatable, Hashable, Identifiable, Sendable
     }
 }
 
-public enum DictationMode: String, Codable {
+public enum DictationMode: String, Codable, Sendable {
     case dictate = "口述成稿"
     case rewriteSelection = "选中改写"
     case translate = "语音翻译"
@@ -612,7 +612,7 @@ public struct LexiconEntry: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
-public struct DictationRecord: Identifiable, Codable {
+public struct DictationRecord: Identifiable, Codable, Sendable {
     public var id: UUID
     public var timestamp: Date
     public var rawTranscript: String

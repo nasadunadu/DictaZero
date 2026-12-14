@@ -1089,10 +1089,12 @@ public enum SelfTestSuite {
 
         // Test: DirectAUHALMicCapture live hardware callback verification (guarantees non-zero PCM frames on Built-In Mic without touching Bluetooth HFP)
         var directAUHALPassed = true
-        var directAUHALDetail = "skipped (fast T1 mode; runs in T2/T3 via TZ_RUN_HARDWARE_AUDIO_TEST=1)"
-        if ProcessInfo.processInfo.environment["TZ_RUN_HARDWARE_AUDIO_TEST"] == "1",
-           StreamingASREngine.isMicrophoneAuthorized,
-           let builtInMicID = StreamingASREngine.findLiveBuiltInInputDeviceID() {
+        let directAUHALDetail: String
+        if ProcessInfo.processInfo.environment["TZ_RUN_HARDWARE_AUDIO_TEST"] != "1" {
+            directAUHALDetail = "skipped (TZ_RUN_HARDWARE_AUDIO_TEST!=1; fast T1 mode)"
+        } else if !StreamingASREngine.isMicrophoneAuthorized {
+            directAUHALDetail = "skipped (microphone permission not authorized on runner)"
+        } else if let builtInMicID = StreamingASREngine.findLiveBuiltInInputDeviceID() {
             let countLock = NSLock()
             var cbCount = 0
             var totalFrames = 0
@@ -1118,6 +1120,8 @@ public enum SelfTestSuite {
                 directAUHALPassed = false
                 directAUHALDetail = "error=\(error.localizedDescription)"
             }
+        } else {
+            directAUHALDetail = "skipped (no built-in input device on runner)"
         }
         expect(
             directAUHALPassed,

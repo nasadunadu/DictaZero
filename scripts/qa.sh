@@ -126,7 +126,7 @@ fi
 # ---------------- T1: Fast Hermetic Swift Testing + Snapshot + Cloud ----------------
 if [ "$TIER" = "t1" ]; then
     echo "==> [T1-Swift] Running hermetic Swift Testing + Golden Corpus + Visual Snapshots..."
-    swift test --scratch-path "$SWIFT_TEST_SCRATCH" "${SWIFT_TYPECHECK_FLAGS[@]}" --filter "GoldenCorpusTests|storageEmojiAndSemVerBoundaries|LegacyCoreParityTests/runAllHistoricalInvariants|VisualSnapshotTests|PersonalizationEngineTests|LocalizationTests|AuditP0RegressionTests"
+    swift test --scratch-path "$SWIFT_TEST_SCRATCH" "${SWIFT_TYPECHECK_FLAGS[@]}" --filter "GoldenCorpusTests|storageEmojiAndSemVerBoundaries|LegacyCoreParityTests/runAllHistoricalInvariants|VisualSnapshotTests|PersonalizationEngineTests|LocalizationTests|AuditP0RegressionTests|SecondaryAuditV075RegressionTests"
     if [ "$CLOUD_TOUCHED" -eq 1 ]; then
         echo "==> [T1-Cloud] Running Cloud Gateway REST + WS test suite..."
         (cd "$ROOT_DIR/cloud" && npm test)
@@ -136,10 +136,10 @@ fi
 # ---------------- T2 & T3: Release -O Compiler, Coordinator Races, 200x Chaos, RSS, Cloud Coverage & .app Verify ----------------
 if [ "$TIER" = "t2" ] || [ "$TIER" = "t3" ]; then
     if [ "$TIER" = "t3" ]; then
-        echo "==> [T3-Swift-Release] Running ALL 22 Swift Testing suites + Live Dual-ASR SLA Smoke in single Release (-O) pass..."
+        echo "==> [T3-Swift-Release] Running ALL Swift Testing suites + Live Dual-ASR SLA Smoke in single Release (-O) pass..."
         TZ_RUN_HARDWARE_AUDIO_TEST=1 TZ_RUN_LIVE_ASR_SMOKE=1 swift test -c release --scratch-path "$SWIFT_TEST_SCRATCH" "${SWIFT_TYPECHECK_FLAGS[@]}"
     else
-        echo "==> [T2-Swift-Release] Running ALL 22 Swift Testing suites under Release (-O) + Live Mic AUHAL check..."
+        echo "==> [T2-Swift-Release] Running ALL Swift Testing suites under Release (-O) + Live Mic AUHAL check..."
         TZ_RUN_HARDWARE_AUDIO_TEST=1 swift test -c release --scratch-path "$SWIFT_TEST_SCRATCH" "${SWIFT_TYPECHECK_FLAGS[@]}"
     fi
 

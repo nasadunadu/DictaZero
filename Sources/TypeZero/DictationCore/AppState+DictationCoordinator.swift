@@ -101,7 +101,10 @@ extension AppState {
                 revertOwnAppSessionText()
             } else if let emitted = liveInputSession?.currentText,
                       !emitted.isEmpty,
-                      ContextInjector.isTargetAppStillFrontmost(for: activeContext, currentFrontApp: testHooks?.currentFrontmostAppOverride?()) {
+                      ContextInjector.isTargetAppStillFrontmost(
+                        for: activeContext,
+                        currentFrontApp: testHooks?.currentFrontmostAppOverride?() ?? testHooks?.frontmostAppOverride.map { (0, $0().bundleID) }
+                      ) {
                 ContextInjector.sendCleanBackspaces(count: emitted.count)
             }
         }
@@ -903,16 +906,25 @@ extension AppState {
                 finalizeBoxLen = summary.boxLen
             }
         } else {
+            let resolvedCurrentFront: (pid: pid_t, bundleID: String)? = {
+                if let curOverride = testHooks?.currentFrontmostAppOverride {
+                    return curOverride()
+                }
+                if let startOverride = testHooks?.frontmostAppOverride {
+                    return (0, startOverride().bundleID)
+                }
+                return nil
+            }()
             let stillSameTargetApp = ContextInjector.isTargetAppStillFrontmost(
                 for: activeContext,
-                currentFrontApp: testHooks?.currentFrontmostAppOverride?()
+                currentFrontApp: resolvedCurrentFront
             )
             let canEditNow: Bool
             if !stillSameTargetApp {
                 canEditNow = false
             } else if let editOverride = testHooks?.isEditableFocusOverride {
                 canEditNow = editOverride()
-            } else if ContextInjector.hasExplicitNonEditableFocusNow() {
+            } else if testHooks == nil && ContextInjector.hasExplicitNonEditableFocusNow() {
                 canEditNow = false
             } else {
                 canEditNow = ContextInjector.isLikelyEditableFocusNow() || activeContext.hasFocusedTextInput
