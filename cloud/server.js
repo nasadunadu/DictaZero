@@ -262,11 +262,39 @@ function fetchWithTimeout(url, opts = {}, timeoutMs = 4500) {
   return fetch(url, { ...opts, signal: controller.signal }).finally(() => clearTimeout(timer));
 }
 
-async function refreshReleaseManifestFromGitHub(db) {
-  if (inflightVersionRefresh) {
-    return inflightVersionRefresh;
+function readCachedManifestState(db) {
+  if (db && typeof db === "object") {
+    return {
+      manifest: db._cachedVersionManifest || null,
+      fetchedAt: Number(db._cachedVersionFetchedAt || 0),
+      inflight: db._inflightVersionRefresh || null,
+    };
   }
-  inflightVersionRefresh = (async () => {
+  return {
+    manifest: cachedVersionManifest,
+    fetchedAt: cachedVersionFetchedAt,
+    inflight: inflightVersionRefresh,
+  };
+}
+
+function writeCachedManifestState(db, patch) {
+  if (db && typeof db === "object") {
+    if ("manifest" in patch) db._cachedVersionManifest = patch.manifest;
+    if ("fetchedAt" in patch) db._cachedVersionFetchedAt = patch.fetchedAt;
+    if ("inflight" in patch) db._inflightVersionRefresh = patch.inflight;
+    return;
+  }
+  if ("manifest" in patch) cachedVersionManifest = patch.manifest;
+  if ("fetchedAt" in patch) cachedVersionFetchedAt = patch.fetchedAt;
+  if ("inflight" in patch) inflightVersionRefresh = patch.inflight;
+}
+
+async function refreshReleaseManifestFromGitHub(db) {
+  const curState = readCachedManifestState(db);
+  if (curState.inflight) {
+    return curState.inflight;
+  }
+  const refreshPromise = (async () => {
     const resp = await fetchWithTimeout(
       `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`,
       {
@@ -369,8 +397,9 @@ async function refreshReleaseManifestFromGitHub(db) {
 
     const macTag = String(macRel?.tag_name || tag).trim();
     const winTag = String(winRel?.tag_name || tag).trim();
-    const prevMac = cachedVersionManifest?.macos;
-    const prevWin = cachedVersionManifest?.windows;
+    const priorManifest = readCachedManifestState(db).manifest;
+    const prevMac = priorManifest?.macos;
+    const prevWin = priorManifest?.windows;
     const prevMacSameTagSha = prevMac && prevMac.tag === macTag ? prevMac.sha256 : "";
     const prevWinSameTagSha = prevWin && prevWin.tag === winTag ? prevWin.sha256 : "";
 
@@ -397,12 +426,23 @@ async function refreshReleaseManifestFromGitHub(db) {
     const ecsWinSetupUrl = checkEcsMirror(winSetup?.name);
     const ecsWinPortableUrl = checkEcsMirror(winPortable?.name);
 
+    const primaryMacUrl = ecsMacUrl || macDmg?.browser_download_url || "";
+    const secondaryMacUrl =
+      macDmg?.browser_download_url && macDmg.browser_download_url !== primaryMacUrl
+        ? macDmg.browser_download_url
+        : "";
+    const primaryWinSetupUrl = ecsWinSetupUrl || winSetup?.browser_download_url || "";
+    const secondaryWinSetupUrl =
+      winSetup?.browser_download_url && winSetup.browser_download_url !== primaryWinSetupUrl
+        ? winSetup.browser_download_url
+        : "";
+
     const macosEntry = macDmg
       ? {
           version: macTag.replace(/^v/i, ""),
           tag: macTag,
-          dmgUrl: ecsMacUrl || macDmg.browser_download_url || "",
-          fallbackDmgUrl: macDmg.browser_download_url || ecsMacUrl || "",
+          dmgUrl: primaryMacUrl,
+          fallbackDmgUrl: secondaryMacUrl,
           fileName: macDmg.name || `DictaZero-${macTag}-macOS-arm64.dmg`,
           sizeBytes: Number(macDmg.size || 0),
           sha256: macSha,
@@ -427,8 +467,8 @@ async function refreshReleaseManifestFromGitHub(db) {
       ? {
           version: winTag.replace(/^v/i, ""),
           tag: winTag,
-          setupUrl: ecsWinSetupUrl || winSetup.browser_download_url || "",
-          fallbackSetupUrl: winSetup.browser_download_url || ecsWinSetupUrl || "",
+          setupUrl: primaryWinSetupUrl,
+          fallbackSetupUrl: secondaryWinSetupUrl,
           portableUrl: ecsWinPortableUrl || winPortable?.browser_download_url || "",
           fileName: winSetup.name || `TypeZero-${winTag}-Windows-x64-setup.exe`,
           sizeBytes: Number(winSetup.size || 0),
@@ -458,9 +498,8 @@ async function refreshReleaseManifestFromGitHub(db) {
       macos: macosEntry,
       windows: windowsEntry,
     };
-    cachedVersionManifest = manifest;
-    cachedVersionFetchedAt = Date.now();
-    if (db) {
+    writeCachedManifestState(db, { manifest, fetchedAt: Date.now() });
+    if (db && typeof db.setSetting === "function") {
       try {
         db.setSetting("cached_version_manifest_json", JSON.stringify(manifest));
       } catch {
@@ -469,19 +508,22 @@ async function refreshReleaseManifestFromGitHub(db) {
     }
     return manifest;
   })().finally(() => {
-    inflightVersionRefresh = null;
+    writeCachedManifestState(db, { inflight: null });
   });
-  return inflightVersionRefresh;
+  writeCachedManifestState(db, { inflight: refreshPromise });
+  return refreshPromise;
 }
 
 async function getLatestReleaseManifest(db, { forceRefresh = false, waitSync = false } = {}) {
-  if (!cachedVersionManifest && db) {
+  let state = readCachedManifestState(db);
+  if (!state.manifest && db && typeof db.getSetting === "function") {
     try {
       const saved = db.getSetting("cached_version_manifest_json", "");
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed && parsed.version) {
-          cachedVersionManifest = parsed;
+          writeCachedManifestState(db, { manifest: parsed });
+          state = readCachedManifestState(db);
         }
       }
     } catch {
@@ -490,23 +532,24 @@ async function getLatestReleaseManifest(db, { forceRefresh = false, waitSync = f
   }
 
   const now = Date.now();
-  const isStale = !cachedVersionManifest || now - cachedVersionFetchedAt >= VERSION_CACHE_TTL_MS;
+  const isStale = !state.manifest || now - state.fetchedAt >= VERSION_CACHE_TTL_MS;
 
   if (waitSync) {
     try {
       return await refreshReleaseManifestFromGitHub(db);
     } catch (err) {
-      if (cachedVersionManifest) return cachedVersionManifest;
+      const latest = readCachedManifestState(db).manifest;
+      if (latest) return latest;
       throw err;
     }
   }
 
   // Instant Stale-While-Revalidate: return cached manifest in <50ms, refresh GitHub asynchronously
-  if (cachedVersionManifest) {
+  if (state.manifest) {
     if (forceRefresh || isStale) {
       refreshReleaseManifestFromGitHub(db).catch(() => {});
     }
-    return cachedVersionManifest;
+    return state.manifest;
   }
 
   return refreshReleaseManifestFromGitHub(db);
@@ -1079,6 +1122,12 @@ async function createApp(customDbPath, options = {}) {
     if (!checkRateLimit(`otp_ip:${ip}`, 12, 3600_000)) {
       return res.status(429).json({ error: "当前网络请求过于频繁，请稍后再试" });
     }
+    // Check mail transport availability BEFORE consuming per-email cooldown or inserting unused OTP rows!
+    if (!mailer) {
+      return res.status(503).json({
+        error: "服务器邮件发信服务尚未配置（请管理员在 ECS 配置 SMTP 或 Google OAuth）",
+      });
+    }
     if (!checkRateLimit(`otp_email:${email}`, 1, 55_000)) {
       return res.status(429).json({ error: "验证码已发送，请 60 秒后再重试" });
     }
@@ -1090,12 +1139,6 @@ async function createApp(customDbPath, options = {}) {
       "INSERT INTO email_otps (email, code_hash, ip, expires_at, used, created_at) VALUES (?, ?, ?, ?, 0, ?)",
       [email, hashOtp(email, code), ip, expiresAt, now],
     );
-
-    if (!mailer) {
-      return res.status(503).json({
-        error: "服务器邮件发信服务尚未配置（请管理员在 ECS 配置 SMTP 或 Google OAuth）",
-      });
-    }
 
     const mailPayload = {
       from: SMTP_FROM,
@@ -1114,10 +1157,25 @@ async function createApp(customDbPath, options = {}) {
         `,
     };
 
+    const isTransientSmtpError = (err) => {
+      const codeName = String(err?.code || "").toUpperCase();
+      if (codeName === "EAUTH" || codeName === "EENVELOPE" || codeName === "EMESSAGE") {
+        return false;
+      }
+      const respCode = Number(err?.responseCode || 0);
+      if (respCode >= 500 && respCode < 600) {
+        return false;
+      }
+      return true;
+    };
+
     try {
       try {
         await mailer.sendMail(mailPayload);
       } catch (firstErr) {
+        if (!isTransientSmtpError(firstErr)) {
+          throw firstErr;
+        }
         await new Promise((resolve) => setTimeout(resolve, 250));
         await mailer.sendMail(mailPayload);
       }
@@ -1654,8 +1712,27 @@ async function createApp(customDbPath, options = {}) {
         upstreamPayload.stream_options = { include_usage: true };
       }
 
+      const computeLlmCostMicroCny = (promptTokens, completionTokens) =>
+        Math.max(
+          LLM_MIN_MICRO_CNY_PER_REQ,
+          Math.round(Math.max(0, promptTokens) * 0.025 + Math.max(0, completionTokens) * 0.25),
+        );
+
+      const upstreamConnectTimeoutMs = Math.max(50, Number(options.llmConnectTimeoutMs || 45_000));
+      const streamIdleTimeoutMs = Math.max(50, Number(options.llmStreamIdleTimeoutMs || 25_000));
+      const streamMaxTotalMs = Math.max(100, Number(options.llmMaxStreamDurationMs || 90_000));
+
       const upstreamAbort = new AbortController();
-      const upstreamTimeout = setTimeout(() => upstreamAbort.abort(), 45_000);
+      let clientDisconnected = false;
+      const onEarlyClientClose = () => {
+        if (!res.writableEnded) {
+          clientDisconnected = true;
+          upstreamAbort.abort();
+        }
+      };
+      res.on("close", onEarlyClientClose);
+
+      const upstreamTimeout = setTimeout(() => upstreamAbort.abort(), upstreamConnectTimeoutMs);
       let upstreamResp;
       try {
         upstreamResp = await fetch(`${effectiveDeepseekBaseUrl}/chat/completions`, {
@@ -1670,6 +1747,11 @@ async function createApp(customDbPath, options = {}) {
         });
       } finally {
         clearTimeout(upstreamTimeout);
+        res.off("close", onEarlyClientClose);
+      }
+
+      if (clientDisconnected) {
+        return;
       }
 
       if (!upstreamResp.ok) {
@@ -1680,12 +1762,9 @@ async function createApp(customDbPath, options = {}) {
 
       if (!wantStream) {
         const json = await upstreamResp.json();
-        const promptToks = Number(json?.usage?.prompt_tokens || Math.ceil(totalChars * 0.7));
-        const compToks = Number(json?.usage?.completion_tokens || 120);
-        const costMicro = Math.max(
-          LLM_MIN_MICRO_CNY_PER_REQ,
-          Math.round((promptToks * 0.025 + compToks * 0.25)),
-        );
+        const promptToks = Number(json?.usage?.prompt_tokens ?? Math.ceil(totalChars * 0.7));
+        const compToks = Number(json?.usage?.completion_tokens ?? 120);
+        const costMicro = computeLlmCostMicroCny(promptToks, compToks);
         db.deductUsage({
           userId: req.user.id,
           email: req.user.email,
@@ -1703,27 +1782,89 @@ async function createApp(customDbPath, options = {}) {
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("X-Accel-Buffering", "no");
 
-      let outputChars = 0;
-      let usageTokens = null;
+      let outputRawBytes = 0;
+      let streamedContentChars = 0;
+      let usagePromptTokens = null;
+      let usageCompletionTokens = null;
+      let usageTotalTokens = null;
+      let sseLineRemainder = "";
       let billedStream = false;
       const reader = upstreamResp.body.getReader();
       const decoder = new TextDecoder();
 
+      const inspectSseLine = (rawLine) => {
+        const trimmed = rawLine.trim();
+        if (!trimmed.startsWith("data:")) return;
+        const payloadStr = trimmed.slice(5).trim();
+        if (!payloadStr || payloadStr === "[DONE]") return;
+        try {
+          const parsed = JSON.parse(payloadStr);
+          const token = parsed?.choices?.[0]?.delta?.content;
+          if (typeof token === "string" && token.length > 0) {
+            streamedContentChars += token.length;
+          }
+          if (parsed?.usage && typeof parsed.usage === "object") {
+            if (Number.isFinite(Number(parsed.usage.prompt_tokens))) {
+              usagePromptTokens = Number(parsed.usage.prompt_tokens);
+            }
+            if (Number.isFinite(Number(parsed.usage.completion_tokens))) {
+              usageCompletionTokens = Number(parsed.usage.completion_tokens);
+            }
+            if (Number.isFinite(Number(parsed.usage.total_tokens))) {
+              usageTotalTokens = Number(parsed.usage.total_tokens);
+            }
+          }
+        } catch {
+          // Ignore malformed non-JSON comments/keepalives
+        }
+      };
+
       const deductStreamIfNeeded = () => {
-        if (billedStream || outputChars <= 0) return;
+        if (billedStream || (outputRawBytes <= 0 && streamedContentChars <= 0)) return;
+        if (sseLineRemainder) {
+          inspectSseLine(sseLineRemainder);
+          sseLineRemainder = "";
+        }
         billedStream = true;
-        const estTokens = usageTokens || Math.ceil((totalChars + outputChars * 0.25) * 0.7);
-        const costMicro = Math.max(LLM_MIN_MICRO_CNY_PER_REQ, Math.round(estTokens * 0.05));
+        let promptToks;
+        let compToks;
+        if (usagePromptTokens !== null && usageCompletionTokens !== null) {
+          promptToks = usagePromptTokens;
+          compToks = usageCompletionTokens;
+        } else if (usageTotalTokens !== null) {
+          const estPrompt = Math.min(usageTotalTokens, Math.ceil(totalChars * 0.7));
+          promptToks = estPrompt;
+          compToks = Math.max(0, usageTotalTokens - estPrompt);
+        } else {
+          promptToks = Math.ceil(totalChars * 0.7);
+          const effOutChars = streamedContentChars > 0 ? streamedContentChars : Math.ceil(outputRawBytes * 0.25);
+          compToks = Math.max(1, Math.ceil(effOutChars * 0.7));
+        }
+        const totalUnits = promptToks + compToks;
+        const costMicro = computeLlmCostMicroCny(promptToks, compToks);
         db.deductUsage({
           userId: req.user.id,
           email: req.user.email,
           service: "llm",
           model: "deepseek-flash",
-          units: estTokens,
+          units: totalUnits,
           costMicroCny: costMicro,
         });
         checkAndDispatchBudgetAlerts();
       };
+
+      let idleTimer = null;
+      const resetIdleTimer = () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+          upstreamAbort.abort();
+          reader.cancel().catch(() => {});
+        }, streamIdleTimeoutMs);
+      };
+      const maxTotalTimer = setTimeout(() => {
+        upstreamAbort.abort();
+        reader.cancel().catch(() => {});
+      }, streamMaxTotalMs);
 
       const onClientAbort = () => {
         if (!res.writableEnded) {
@@ -1733,19 +1874,33 @@ async function createApp(customDbPath, options = {}) {
         }
       };
       res.on("close", onClientAbort);
+      resetIdleTimer();
 
       try {
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
+          resetIdleTimer();
+          outputRawBytes += value.byteLength || value.length || 0;
           const chunkStr = decoder.decode(value, { stream: true });
-          outputChars += chunkStr.length;
-          const usageMatch = chunkStr.match(/"total_tokens"\s*:\s*(\d+)/);
-          if (usageMatch) usageTokens = Number(usageMatch[1]);
+          const combined = sseLineRemainder + chunkStr;
+          const lines = combined.split("\n");
+          sseLineRemainder = lines.pop() ?? "";
+          for (const ln of lines) {
+            inspectSseLine(ln);
+          }
           res.write(Buffer.from(value));
+        }
+        const tail = decoder.decode();
+        if (tail) sseLineRemainder += tail;
+        if (sseLineRemainder) {
+          inspectSseLine(sseLineRemainder);
+          sseLineRemainder = "";
         }
         res.end();
       } finally {
+        if (idleTimer) clearTimeout(idleTimer);
+        clearTimeout(maxTotalTimer);
         res.off("close", onClientAbort);
         deductStreamIfNeeded();
       }
@@ -1869,22 +2024,25 @@ async function createApp(customDbPath, options = {}) {
 
     let userId = "";
     let userEmail = "";
-    const authHeader = String(req.headers.authorization || "");
-    if (authHeader.startsWith("Bearer ")) {
-      const verified = verifyJwt(authHeader.slice(7).trim(), JWT_SECRET);
-      if (verified?.uid) {
-        const user = db.findUserById(verified.uid);
-        if (user) {
-          userId = user.id;
-          userEmail = user.email || "";
+    const isAnonymousReport = req.body?.anonymous === true || deviceId.startsWith("anon-");
+    if (!isAnonymousReport) {
+      const authHeader = String(req.headers.authorization || "");
+      if (authHeader.startsWith("Bearer ")) {
+        const verified = verifyJwt(authHeader.slice(7).trim(), JWT_SECRET);
+        if (verified?.uid) {
+          const user = db.findUserById(verified.uid);
+          if (user) {
+            userId = user.id;
+            userEmail = user.email || "";
+          }
         }
       }
-    }
-    if (!userId) {
-      const byDevice = db.findUserByDeviceId(deviceId);
-      if (byDevice) {
-        userId = byDevice.id;
-        userEmail = byDevice.email || "";
+      if (!userId) {
+        const byDevice = db.findUserByDeviceId(deviceId);
+        if (byDevice) {
+          userId = byDevice.id;
+          userEmail = byDevice.email || "";
+        }
       }
     }
 
@@ -2284,6 +2442,8 @@ async function createApp(customDbPath, options = {}) {
       const startedAt = Date.now();
       let billed = false;
       let clientFrameCount = 0;
+      let upstreamRxFrames = 0;
+      let upstreamFailed = false;
       let clientAlive = true;
       let pendingBytes = 0;
       const pendingFrames = [];
@@ -2326,6 +2486,11 @@ async function createApp(customDbPath, options = {}) {
         const cur = activeAsrConcurrency.get(concurrencyKey) || 1;
         if (cur <= 1) activeAsrConcurrency.delete(concurrencyKey);
         else activeAsrConcurrency.set(concurrencyKey, cur - 1);
+
+        // Never deduct user balance or voucher quota when upstream ASR crashed/errored before returning a single frame!
+        if (upstreamFailed && upstreamRxFrames === 0) {
+          return;
+        }
 
         const rawDurSec = Math.max(0.1, (Date.now() - startedAt) / 1000);
         if (sessionPrincipal.kind === "voucher") {
@@ -2371,17 +2536,22 @@ async function createApp(customDbPath, options = {}) {
       });
 
       upstreamWs.on("message", (data, isBinary) => {
+        upstreamRxFrames += 1;
         if (clientWs.readyState === WebSocket.OPEN) {
           clientWs.send(data, { binary: isBinary });
         }
       });
 
-      upstreamWs.on("close", () => {
+      upstreamWs.on("close", (code) => {
+        if (Number(code) >= 1002 && Number(code) !== 1005) {
+          upstreamFailed = true;
+        }
         finalizeBilling();
         if (clientWs.readyState === WebSocket.OPEN) clientWs.close();
       });
 
       upstreamWs.on("error", () => {
+        upstreamFailed = true;
         finalizeBilling();
         if (clientWs.readyState === WebSocket.OPEN) clientWs.close(1011, "Upstream ASR error");
       });

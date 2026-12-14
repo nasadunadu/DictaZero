@@ -221,6 +221,7 @@ class CloudDB {
       trial_llm_quota_count: "1500",
       daily_budget_micro_cny: String(5_000_000), // ¥50.00 / day
       total_budget_micro_cny: String(100_000_000), // ¥1000.00 total
+      archived_usage_micro_cny: "0",
       trial_signup_enabled: "1",
       relay_enabled: "1",
       feishu_webhook_url: "",
@@ -240,25 +241,49 @@ class CloudDB {
   }
 
   /**
-   * Prunes expired ephemeral rows so sql.js export/flushSync never grows unboundedly.
-   * - email_otps: older than 24h
-   * - ip_trial_claims: older than 35 days
-   * - usage_logs: older than 90 days
+   * Prunes expired ephemeral rows so sql.js export/flushSync never grows unboundedly,
+   * while archiving pruned `usage_logs` spend atomically so cumulative total budget never rolls back:
+   * - email_otps: older than 24h (INTEGER epoch ms)
+   * - ip_trial_claims: older than 35 days (INTEGER epoch ms)
+   * - usage_logs: older than 90 days (ISO-8601 UTC string; cost rolled into `archived_usage_micro_cny` first)
    */
   pruneExpiredRecords(nowMs = Date.now()) {
     if (!this.db) return { pruned: 0 };
     const otpCutoffMs = nowMs - 24 * 3600 * 1000;
-    const ipCutoffIso = new Date(nowMs - 35 * 86400 * 1000).toISOString();
+    const ipCutoffMs = nowMs - 35 * 86400 * 1000;
     const usageCutoffIso = new Date(nowMs - 90 * 86400 * 1000).toISOString();
     const diagCutoffIso = new Date(nowMs - 14 * 86400 * 1000).toISOString();
-    this.db.run("DELETE FROM email_otps WHERE created_at < ? OR expires_at < ?", [otpCutoffMs, otpCutoffMs]);
-    this.db.run("DELETE FROM ip_trial_claims WHERE created_at < ?", [ipCutoffIso]);
-    this.db.run("DELETE FROM usage_logs WHERE created_at < ?", [usageCutoffIso]);
-    this.db.run("DELETE FROM diagnostic_events WHERE received_at < ?", [diagCutoffIso]);
-    this.db.run(
-      "DELETE FROM diagnostic_events WHERE id NOT IN (SELECT id FROM diagnostic_events ORDER BY id DESC LIMIT 25000)",
+
+    const expiredUsageRow = this.queryOne(
+      "SELECT COALESCE(SUM(cost_micro_cny), 0) AS total FROM usage_logs WHERE created_at < ?",
+      [usageCutoffIso],
     );
-    return { otpCutoffMs, ipCutoffIso, usageCutoffIso, diagCutoffIso };
+    const expiringCostMicro = Math.max(0, Math.round(Number(expiredUsageRow?.total || 0)));
+
+    this.db.run("BEGIN TRANSACTION");
+    try {
+      if (expiringCostMicro > 0) {
+        const prevArchived = Math.max(0, Math.round(Number(this.getSetting("archived_usage_micro_cny", "0")) || 0));
+        this.db.run(
+          "INSERT OR REPLACE INTO settings (key, value) VALUES ('archived_usage_micro_cny', ?)",
+          [String(prevArchived + expiringCostMicro)],
+        );
+      }
+      this.db.run("DELETE FROM email_otps WHERE created_at < ? OR expires_at < ?", [otpCutoffMs, otpCutoffMs]);
+      this.db.run("DELETE FROM ip_trial_claims WHERE created_at < ?", [ipCutoffMs]);
+      this.db.run("DELETE FROM usage_logs WHERE created_at < ?", [usageCutoffIso]);
+      this.db.run("DELETE FROM diagnostic_events WHERE received_at < ?", [diagCutoffIso]);
+      this.db.run(
+        "DELETE FROM diagnostic_events WHERE id NOT IN (SELECT id FROM diagnostic_events ORDER BY id DESC LIMIT 25000)",
+      );
+      this.db.run("COMMIT");
+    } catch (err) {
+      try {
+        this.db.run("ROLLBACK");
+      } catch (_) {}
+      throw err;
+    }
+    return { otpCutoffMs, ipCutoffMs, usageCutoffIso, diagCutoffIso, archivedDeltaMicroCny: expiringCostMicro };
   }
 
   scheduleSave() {
@@ -312,6 +337,18 @@ class CloudDB {
   exec(sql, params = []) {
     this.db.run(sql, params);
     this.scheduleSave();
+  }
+
+  getSetting(key, fallback = "") {
+    if (!this.db) return fallback;
+    const row = this.queryOne("SELECT value FROM settings WHERE key = ?", [String(key)]);
+    return row && row.value !== undefined && row.value !== null ? String(row.value) : fallback;
+  }
+
+  setSetting(key, value) {
+    if (!this.db) return;
+    this.exec("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", [String(key), String(value ?? "")]);
+    this.flushSync();
   }
 
   getSettings() {
@@ -379,8 +416,14 @@ class CloudDB {
     const allRow = this.queryOne(
       "SELECT COALESCE(SUM(cost_micro_cny), 0) AS total FROM usage_logs",
     );
+    const archivedSpent = Math.max(0, Math.round(Number(this.getSetting("archived_usage_micro_cny", "0")) || 0));
+    const usersFloorRow = this.queryOne(
+      "SELECT COALESCE(SUM(total_used_micro_cny), 0) AS total FROM users",
+    );
     const todaySpent = Number(todayRow?.total || 0);
-    const totalSpent = Number(allRow?.total || 0);
+    const activeLogsSpent = Number(allRow?.total || 0);
+    const usersSpentFloor = Number(usersFloorRow?.total || 0);
+    const totalSpent = Math.max(archivedSpent + activeLogsSpent, usersSpentFloor);
     const withinDaily = todaySpent < cfg.dailyBudgetMicroCny;
     const withinTotal = totalSpent < cfg.totalBudgetMicroCny;
 
