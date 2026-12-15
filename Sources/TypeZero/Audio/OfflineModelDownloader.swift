@@ -136,37 +136,82 @@ public final class OfflineModelDownloader: NSObject, URLSessionDownloadDelegate,
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
             let bgFM = FileManager.default
+            let folderName = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2025-09-09"
+            let stagingRoot = modelsRoot.appendingPathComponent("staging-\(UUID().uuidString.prefix(8))", isDirectory: true)
+            try? bgFM.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
+
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
-            proc.arguments = ["-xjf", archiveDest.path, "-C", modelsRoot.path]
+            proc.arguments = ["-xjf", archiveDest.path, "-C", stagingRoot.path]
 
             do {
                 try proc.run()
                 proc.waitUntilExit()
-                try? bgFM.trashItem(at: archiveDest, resultingItemURL: nil)
+                try? bgFM.removeItem(at: archiveDest)
                 self.cleanupSession(session)
 
-                let modelPath = modelsRoot
-                    .appendingPathComponent("sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2025-09-09/model.onnx")
-                    .path
-                if proc.terminationStatus == 0 && bgFM.fileExists(atPath: modelPath) {
-                    Task { @MainActor in
-                        self.onProgress?(1.0, "离线满血底座安装完成")
-                        self.onCompletion?(true, "✅ 本机 886MB SenseVoice FP32 离线满血底座已安装并激活")
+                let stagedModelDir = stagingRoot.appendingPathComponent(folderName, isDirectory: true)
+                if proc.terminationStatus == 0 && Self.validateExtractedSenseVoiceDirectory(stagedModelDir, minModelBytes: 50_000_000) {
+                    let finalModelDir = modelsRoot.appendingPathComponent(folderName, isDirectory: true)
+                    let backupDir = modelsRoot.appendingPathComponent("\(folderName)-old", isDirectory: true)
+                    if bgFM.fileExists(atPath: backupDir.path) {
+                        try? bgFM.removeItem(at: backupDir)
+                    }
+                    var movedOld = false
+                    if bgFM.fileExists(atPath: finalModelDir.path) {
+                        try bgFM.moveItem(at: finalModelDir, to: backupDir)
+                        movedOld = true
+                    }
+                    do {
+                        try bgFM.moveItem(at: stagedModelDir, to: finalModelDir)
+                        if movedOld {
+                            try? bgFM.removeItem(at: backupDir)
+                        }
+                        try? bgFM.removeItem(at: stagingRoot)
+                        Task { @MainActor in
+                            self.onProgress?(1.0, "离线满血底座安装完成")
+                            self.onCompletion?(true, "✅ 本机 886MB SenseVoice FP32 离线满血底座已安装并激活")
+                        }
+                    } catch {
+                        if movedOld && !bgFM.fileExists(atPath: finalModelDir.path) {
+                            try? bgFM.moveItem(at: backupDir, to: finalModelDir)
+                        }
+                        try? bgFM.removeItem(at: stagingRoot)
+                        Task { @MainActor in
+                            self.onCompletion?(false, "❌ 切换离线模型目录失败：\(error.localizedDescription)")
+                        }
                     }
                 } else {
+                    try? bgFM.removeItem(at: stagingRoot)
                     Task { @MainActor in
-                        self.onCompletion?(false, "❌ 解压离线模型未成功（退出码 \(proc.terminationStatus)）")
+                        self.onCompletion?(false, "❌ 离线模型包校验未通过（缺少完整的 model.onnx 或 tokens.txt 词表，退出码 \(proc.terminationStatus)）")
                     }
                 }
             } catch {
-                try? bgFM.trashItem(at: archiveDest, resultingItemURL: nil)
+                try? bgFM.removeItem(at: archiveDest)
+                try? bgFM.removeItem(at: stagingRoot)
                 self.cleanupSession(session)
                 Task { @MainActor in
                     self.onCompletion?(false, "❌ 解压失败：\(error.localizedDescription)")
                 }
             }
         }
+    }
+
+    /// Validates that an extracted SenseVoice directory contains BOTH a non-truncated `model.onnx` weight file
+    /// AND a non-empty `tokens.txt` vocabulary file before replacing any working offline installation.
+    public static func validateExtractedSenseVoiceDirectory(_ dirURL: URL, minModelBytes: Int64 = 1_024) -> Bool {
+        let fm = FileManager.default
+        let modelPath = dirURL.appendingPathComponent("model.onnx").path
+        let tokensPath = dirURL.appendingPathComponent("tokens.txt").path
+        guard fm.fileExists(atPath: modelPath), fm.fileExists(atPath: tokensPath),
+              let modelAttrs = try? fm.attributesOfItem(atPath: modelPath),
+              let tokensAttrs = try? fm.attributesOfItem(atPath: tokensPath),
+              let modelSize = (modelAttrs[.size] as? NSNumber)?.int64Value,
+              let tokensSize = (tokensAttrs[.size] as? NSNumber)?.int64Value else {
+            return false
+        }
+        return modelSize >= minModelBytes && tokensSize >= 64
     }
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {

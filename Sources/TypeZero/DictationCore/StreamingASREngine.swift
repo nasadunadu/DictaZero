@@ -1382,7 +1382,9 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                 pcmConverterLock.unlock()
             }
 
-            let maxBackupSamples = Int(hwRate) * (wantOpenAIASR ? 180 : 90)
+            // Match cloud gateway's full 180-second session ceiling for BOTH Seed-ASR and OpenAI ASR so long 90–180s
+            // speeches never silently drop tail audio during weak-network local SenseVoice FP32 failover.
+            let maxBackupSamples = Int(hwRate) * 180
             let isAnyCloudMode = wantCloudSeedASR || wantOpenAIASR
 
             if wantCloudSeedASR {
@@ -2291,6 +2293,8 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             }
 
             // Seamless Offline/Drop Failover: run local 886MB SenseVoice FP32 on full backup buffer so zero words are lost!
+            let partialCached = getLatestTranscript().trimmingCharacters(in: .whitespacesAndNewlines)
+            let hitBackupCap = backupSamples.count >= Int(backupSR) * 180
             if hadAnySpeech, isUsingSenseVoice, let handle = senseVoiceHandle, backupSamples.count > Int(backupSR) / 10 {
                 let handleBits = Int(bitPattern: handle)
                 let agc = self.enableWhisperAGC
@@ -2305,15 +2309,25 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                     }
                 }
                 clearSessionBuffers()
-                if !localFallback.isEmpty {
+                // If recording exceeded 180s backup cap and cloud already streamed more text than the capped local backup, keep the longer complete text & warn!
+                if hitBackupCap && partialCached.count > localFallback.count {
                     let failToken = snap.sessionToken
                     DispatchQueue.main.async { [weak self] in
-                        self?.onCloudFailoverNotice?(failToken, "云端回包超时，已由本机满血 FP32 模型无缝兜底")
+                        self?.onCloudFailoverNotice?(failToken, "超长录音（>180秒）尾段弱网中断，已保留云端已确认文稿，请核对末句")
+                    }
+                    return (partialCached, elapsed)
+                }
+                if !localFallback.isEmpty {
+                    let failToken = snap.sessionToken
+                    let notice = hitBackupCap
+                        ? "超长录音（>180秒）云端超时，已由本机模型恢复前 180 秒内容，请核对末句"
+                        : "云端回包超时，已由本机满血 FP32 模型无缝兜底"
+                    DispatchQueue.main.async { [weak self] in
+                        self?.onCloudFailoverNotice?(failToken, notice)
                     }
                     return (localFallback, elapsed)
                 }
             }
-            let partialCached = getLatestTranscript().trimmingCharacters(in: .whitespacesAndNewlines)
             clearSessionBuffers()
             if !partialCached.isEmpty {
                 DispatchQueue.main.async { [weak self] in

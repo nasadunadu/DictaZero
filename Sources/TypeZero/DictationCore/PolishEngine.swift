@@ -1,5 +1,19 @@
 import Foundation
 
+public enum LLMStreamIncompleteError: LocalizedError, Sendable, Equatable {
+    case prematureEOF
+    case truncatedByLength(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .prematureEOF:
+            return "大模型流式连接未返回完成标志即中断"
+        case .truncatedByLength(let reason):
+            return "大模型响应被长度或策略截断（\(reason)）"
+        }
+    }
+}
+
 public final class PolishEngine {
     /// Default session honoring system VPN/proxy for overseas endpoints (OpenAI, Gemini, Anthropic, etc.)
     private let session: URLSession
@@ -124,10 +138,25 @@ public final class PolishEngine {
 
     0. 【绝对禁止跨语种翻译·原语种 100% 保真】：**严格保持 `<raw_speech>` 的原始语言输出！** 原文是英文就必须输出英文并使用标准英文半角标点（`, . ! ?`）与正常词间空格，**绝对禁止把英文翻译成中文**；原文是中文就输出中文；中英混说则保持原有中英比例，严禁擅自翻译任何句子或短语（即使 `<scene>`、`<recent_context>` 或 `<preceding_text>` 为中文）。
 
-    1. 【结构与分块铁律（严禁文字墙·严禁凭空扩写）】：仅针对 `<raw_speech>` 实际说出的内容进行排版，严格贯彻“同一块说同一件事，不同事必须分开”，绝不允许一大段文字挤在一起，也绝不为凑分块而凭空编造建议或回答：
-       - **同块同主题，换事必空行**：同一行或紧挨着的内容，只表达同一个意思或同一主题；一旦换话题、换阶段、换对象，或从现状转到原因/要求/结论，**必须用空行（`\n\n`）分成不同块**。
-       - **多步骤、多维度或复杂口述**：拆成「简短总起 + 空行分隔的分块（`1. 短标题`，下用 `- ` 分条）+ 空行收尾句」；每条 `- ` 只放一个独立意思，不用逗号或分号把两件事硬塞进同一行。简单 2~3 条并列要点直接用 `1. ` `2. ` 或 `- ` 清晰列出。
-       - **叙述或观点类内容**：同样按语义空行分块，**每块控制在 1—2 句**；并列动作或要点直接换行用 `- ` 列出。
+    1. 【语义分组与视觉排版（最高优先级·禁凭空扩写）】：
+       严格遵循格式塔接近律（Law of Proximity）：用视觉距离体现语义距离，用排版层次体现信息层次。
+       始终贯彻以下四条核心原则：
+       1) 同义同段，同类分条，异类分块。
+       2) 组内紧凑，组间疏朗。
+       3) 分组依据是语义关系，而不是句子的长短、标点或口述时的停顿。
+       4) 不要让所有信息拥有相同的视觉权重。
+
+       先理解 `<raw_speech>` 完整内容，识别信息之间的主次、从属、并列、递进、转折和因果关系，再决定如何排版（仅排版实际说出的内容，绝不凭空编造）：
+       - 核心观点统领其所属的解释和要点。
+       - 并列信息使用纯文本列表（`- ` 或 `1. ` `2. `），体现平级关系。
+       - 从属信息紧随其所属主题，体现归属关系。
+       - 不同主题使用空行（`\n\n`），体现语义边界。
+       - 重要结论、最终要求和刻意强调可独立成段。
+
+       让读者即使不逐字阅读，仅通过扫视排版，也能快速识别主题边界、信息分组和主次关系。
+       禁止两个极端：
+       - 过度聚合：不同的事情挤在一大段文字中。
+       - 过度拆分：每句话都独立成段，导致信息失去关联。
        - **只有一句完整短话或单个提问时保持单行紧凑，不硬拆、不回答**。
 
     2. 【强去口语·信息零删减·改口折叠·同音直改】：
@@ -138,7 +167,7 @@ public final class PolishEngine {
     3. 【数字阿拉伯化（现代键盘 ITN）】：序号、列举、数量、时间、时长、比例一律转阿拉伯数字（“一二三四”->“1、2、3、4”或“1234”，“第一个”->“第 1 个”，“两三个”->“2~3 个”，“四点半”->“4 点半”）。固定成语与叠词副词保留汉字（“一起、一直、一定、一下、一点、一般、一卡一卡、一个字一个字”禁转数字）。
 
     4. 【场景自适应 (`<scene>`) 与纯文本底线】：
-       - **即时聊天（微信/飞书/IM）** 保持清爽直白、自然有人味，长口述同样按“不同事必空行”清晰分块；**邮件/长文档** 按称呼、正文分块、结语自然排版；**代码/IDE/终端** 严格保护英文技术术语、文件名（如 `AppState.swift`）、路径与驼峰/下划线标识符。
+       - **即时聊天（微信/飞书/IM）** 保持清爽直白、自然有人味，长口述同样按语义分组与接近律清晰分块；**邮件/长文档** 按称呼、正文分块、结语自然排版；**代码/IDE/终端** 严格保护英文技术术语、文件名（如 `AppState.swift`）、路径与驼峰/下划线标识符。
        - **严禁输出 Markdown 装饰符（`**`、`###`、`>`、代码块）**，只输出可直接粘贴发送的干净纯文本。
 
     5. 【光标前文与上一句记忆续接】：参考 `<preceding_text>`（仅作上下文，严禁重复输出前文！）与 `<recent_context>`（上一句话题与专有名词，用于纠偏谐音和顺承术语）；若前文末尾已是 `1. ...` `2. ...` 而本次口述“第三是…”，直接输出 `3. ...` 承接编号。
@@ -152,17 +181,16 @@ public final class PolishEngine {
     <example_1>
     <raw_speech>呃那个我们这周有两个大块的事情要推进第一个是前端这边就是说要让跳字更丝滑然后输入框里的长文本要自动空行分块第二个是后台这块要把接口限流加上还要补一下异常告警这两个弄完下周我们就上灰度</raw_speech>
     输出：
-    这周有 2 块重点工作要推进：
+    我们这周有 2 块重点事情要推进：
+    1. 前端：
+    - 让跳字更丝滑
+    - 输入框里的长文本自动空行分块
 
-    1. 前端体验优化
-    - 让实时跳字更丝滑
-    - 长文本输入自动空行分块
-
-    2. 后台稳定性加固
+    2. 后台：
     - 加上接口限流
     - 补齐异常告警
 
-    这 2 块做完后，下周直接上灰度。
+    这 2 块做完后，下周我们就上灰度。
     </example_1>
     <example_2>
     <raw_speech>嗯帮我约一下周三下午两点不对周三我不在改成周四下午三点吧不是不想早点定是因为会议室还没确认好顺便把会议室也订上</raw_speech>
@@ -771,8 +799,11 @@ public final class PolishEngine {
 
         if let sOpen = sourceOpen {
             let onlySource = stripCodeFencesAndEnvelopeTags(String(cleaned[sOpen.upperBound...]))
+            // Unclosed `<source>` without `</source>` or `<translation>` indicates a truncated structured output:
+            // never overwrite `fallbackClean` with a shorter half-sentence fragment!
+            let safeSource = (onlySource.count >= max(1, (fallbackClean.count * 4) / 5)) ? onlySource : fallbackClean
             return StructuredTranslationResult(
-                correctedSource: onlySource.isEmpty ? fallbackClean : onlySource,
+                correctedSource: safeSource.isEmpty ? fallbackClean : safeSource,
                 translation: "",
                 usedStructuredTags: true
             )
@@ -1198,8 +1229,10 @@ public final class PolishEngine {
                 var rawTranslation = parsed.translation
                 var usedConfigForTrans = out.usedConfig
 
-                // Safety net: if a model only emitted `<source>...</source>` without `<translation>`, run a clean direct translate pass on `finalCorrectedSource`
-                if rawTranslation.isEmpty {
+                // Safety net: ONLY if `<source>...</source>` closed cleanly (`</source>` present) without `<translation>`,
+                // run a direct translate pass on `finalCorrectedSource`. Never re-translate an unclosed truncated `<source>`!
+                let closedSourceTag = out.raw.range(of: "</source>", options: [.caseInsensitive]) != nil
+                if rawTranslation.isEmpty && closedSourceTag {
                     let retrySys = Self.composeDirectTranslateFromCorrectedSourcePrompt(
                         source: translationSource,
                         target: translationTarget
@@ -1236,9 +1269,13 @@ public final class PolishEngine {
                 if Task.isCancelled {
                     return ("", nil, 0, true)
                 }
+                if error is LLMStreamIncompleteError {
+                    recordLastPolishGuardHit("streamTruncatedTranslateAbort")
+                }
+                let preservedSource = formatCorrectedSource(locallyFixed, config)
                 let ms = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
                 recordLastPolishTotalMs(ms)
-                return ("", nil, ms, true)
+                return ("", preservedSource, ms, false)
             }
         }
 
@@ -1332,9 +1369,13 @@ public final class PolishEngine {
             if Task.isCancelled {
                 return ("", nil, 0, true)
             }
+            let isIncompleteStream = (error is LLMStreamIncompleteError)
+            if isIncompleteStream {
+                recordLastPolishGuardHit("streamTruncatedRevert")
+            }
             let ms = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
             recordLastPolishTotalMs(ms)
-            return (Self.applyPostFormattingRules(locallyFixed, context: screenContext, config: config), nil, ms, true)
+            return (Self.applyPostFormattingRules(locallyFixed, context: screenContext, config: config), nil, ms, !isIncompleteStream)
         }
     }
 
@@ -1693,17 +1734,30 @@ public final class PolishEngine {
         var isFirst = true
         var ttftMs = 0
         var suppressLiveStream = false
+        var sawDoneMarker = false
+        var finishReason: String?
+        var hitStreamCeiling = false
 
         for try await line in bytes.lines {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             guard trimmed.hasPrefix("data:") else { continue }
             let dataStr = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespaces)
-            if dataStr == "[DONE]" { break }
+            if dataStr == "[DONE]" {
+                sawDoneMarker = true
+                break
+            }
 
             guard let jsonData = dataStr.data(using: .utf8),
                   let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
                   let choices = obj["choices"] as? [[String: Any]],
-                  let delta = choices.first?["delta"] as? [String: Any],
+                  let firstChoice = choices.first else {
+                continue
+            }
+            if let reason = firstChoice["finish_reason"] as? String,
+               !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                finishReason = reason.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            }
+            guard let delta = firstChoice["delta"] as? [String: Any],
                   let token = delta["content"] as? String,
                   !token.isEmpty else {
                 continue
@@ -1716,6 +1770,7 @@ public final class PolishEngine {
             accumulated.append(spacedToken)
             if let limit = maxStreamChars, accumulated.count > limit {
                 // Hard real-time ceiling: cut off runaway hallucinated answers immediately before they flood the input box
+                hitStreamCeiling = true
                 break
             }
 
@@ -1740,6 +1795,17 @@ public final class PolishEngine {
                 isFirst = false
             } else if let onStreamChunk, let emit = chunkToEmit {
                 await onStreamChunk(emit, false)
+            }
+        }
+
+        if !hitStreamCeiling {
+            if let reason = finishReason, reason == "length" || reason == "max_tokens" || reason == "content_filter" {
+                throw LLMStreamIncompleteError.truncatedByLength(reason)
+            }
+            let normalStopReasons: Set<String> = ["stop", "end_turn", "eos"]
+            let hasExplicitCompleteReason = finishReason.map { normalStopReasons.contains($0) } ?? false
+            if !sawDoneMarker && !hasExplicitCompleteReason {
+                throw LLMStreamIncompleteError.prematureEOF
             }
         }
 
@@ -1883,6 +1949,9 @@ public final class PolishEngine {
         var isFirst = true
         var ttftMs = 0
         var suppressLiveStream = false
+        var sawMessageStop = false
+        var stopReason: String?
+        var hitStreamCeiling = false
 
         for try await line in bytes.lines {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1890,7 +1959,21 @@ public final class PolishEngine {
             let dataStr = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespaces)
             guard let jsonData = dataStr.data(using: .utf8),
                   let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
-                  (obj["type"] as? String) == "content_block_delta",
+                  let eventType = obj["type"] as? String else {
+                continue
+            }
+            if eventType == "message_stop" {
+                sawMessageStop = true
+                break
+            }
+            if eventType == "message_delta",
+               let deltaObj = obj["delta"] as? [String: Any],
+               let reason = deltaObj["stop_reason"] as? String,
+               !reason.isEmpty {
+                stopReason = reason.lowercased()
+                continue
+            }
+            guard eventType == "content_block_delta",
                   let delta = obj["delta"] as? [String: Any],
                   let token = delta["text"] as? String,
                   !token.isEmpty else {
@@ -1903,6 +1986,7 @@ public final class PolishEngine {
             let prevAccumulated = accumulated
             accumulated.append(spacedToken)
             if let limit = maxStreamChars, accumulated.count > limit {
+                hitStreamCeiling = true
                 break
             }
 
@@ -1927,6 +2011,15 @@ public final class PolishEngine {
                 isFirst = false
             } else if let onStreamChunk, let emit = chunkToEmit {
                 await onStreamChunk(emit, false)
+            }
+        }
+
+        if !hitStreamCeiling {
+            if let reason = stopReason, reason == "max_tokens" || reason == "refusal" {
+                throw LLMStreamIncompleteError.truncatedByLength(reason)
+            }
+            if !sawMessageStop && stopReason != "end_turn" && stopReason != "stop_sequence" {
+                throw LLMStreamIncompleteError.prematureEOF
             }
         }
 
@@ -2339,26 +2432,475 @@ public final class PolishEngine {
             return (inTrim, "runawayExpand")
         }
 
-        // Invariant 3: Semantic Preservation / Anti-Substitution (never fires on legitimate self-repair shortening)
+        // Invariant 3: Semantic Preservation / Anti-Substitution (covers 3+ core chars; never fires on legitimate self-repair shortening)
         let rawPreservedRatio = multisetCoreCoverage(of: rawCore, in: outCore)
-        if rawCore.count >= 6
+        if rawCore.count >= 3
             && outCore.count >= Int(Double(rawCore.count) * 0.85)
             && rawPreservedRatio < 0.35
             && outNovelRatio >= 0.60 {
             return (inTrim, "antiSubst")
         }
 
-        // Invariant 4: Question-Integrity Invariant (catches short question -> same-length short answer with shared subject)
+        // Invariant 4: Question-Integrity Invariant (catches short 2+ char questions like "你是谁？" -> "我是人工智能助手。")
         let rawHasQuestionMark = inTrim.contains("?") || inTrim.contains("？")
         let outHasQuestionMark = outTrim.contains("?") || outTrim.contains("？")
         if rawHasQuestionMark && !outHasQuestionMark
-            && rawCore.count >= 5
+            && rawCore.count >= 2
             && outCore.count >= Int(Double(rawCore.count) * 0.70)
             && outNovelRatio >= 0.45 {
             return (inTrim, "questionGuard")
         }
 
+        // Invariant 5: Version & Numeric/Amount Fact Preservation (allows Chinese<->Arabic ITN & explicit spoken self-repairs)
+        let selfRepairDetected = hasExplicitSpokenSelfRepair(inTrim)
+        let rawVersions = extractCanonicalVersionTokens(inTrim)
+        if !rawVersions.isEmpty {
+            let outVersions = extractCanonicalVersionTokens(outTrim)
+            let versionOK = selfRepairDetected
+                ? (!outVersions.isEmpty && outVersions.allSatisfy { rawVersions.contains($0) })
+                : (rawVersions == outVersions)
+            if !versionOK {
+                return (inTrim, "versionFactGuard")
+            }
+        }
+
+        let rawNumProfile = extractFactualNumberProfile(inTrim)
+        if !rawNumProfile.hardNumbers.isEmpty || rawNumProfile.hasOptionalIndefiniteOne {
+            let outNumProfile = extractFactualNumberProfile(outTrim)
+            let rawHard = Set(rawNumProfile.hardNumbers)
+            let outHard = Set(outNumProfile.hardNumbers)
+            let rawAllowed = rawNumProfile.hasOptionalIndefiniteOne ? rawHard.union(["1"]) : rawHard
+            let outPresent = outNumProfile.hasOptionalIndefiniteOne ? outHard.union(["1"]) : outHard
+            let numbersOK: Bool
+            if selfRepairDetected {
+                let hasValidRepairTarget = !outPresent.isEmpty || (rawHard.isEmpty && rawNumProfile.hasOptionalIndefiniteOne)
+                numbersOK = hasValidRepairTarget && outHard.isSubset(of: rawAllowed)
+            } else {
+                numbersOK = rawHard.isSubset(of: outPresent) && outHard.isSubset(of: rawAllowed)
+            }
+            if !numbersOK {
+                return (inTrim, "numericFactGuard")
+            }
+        }
+
+        // Invariant 6: Negation Polarity Preservation (blocks silent "不要发布" -> "要发布" directive inversions)
+        if !selfRepairDetected && hasUnpreservedNegativePolarity(rawInput: inTrim, llmOutput: outTrim, rawPreservedRatio: rawPreservedRatio) {
+            return (inTrim, "negationGuard")
+        }
+
         return (outTrim, "none")
+    }
+
+    private static let spokenSelfRepairMarkers: [String] = [
+        "不对", "不是，", "不是,", "改成", "改为", "改到", "更正", "应该是", "说错了",
+        "口误", "算了", "重说", "我是说", "我的意思是", "no wait", "i mean", "actually "
+    ]
+
+    private static func hasExplicitSpokenSelfRepair(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        if spokenSelfRepairMarkers.contains(where: { lower.contains($0) }) {
+            return true
+        }
+        if replaceRegex(in: lower, pattern: #"[零〇一二两三四五六七八九十百千万亿\d]+[^，。！？,\n]{0,3}不是[零〇一二两三四五六七八九十百千万亿\d]+"#, template: "§") != lower {
+            return true
+        }
+        return false
+    }
+
+    public static func extractCanonicalVersionTokens(_ text: String) -> [String] {
+        let pattern = #"(?i)\bv\d+(?:\.\d+)+(?:-[a-z0-9.]+)?\b|\b\d+(?:\.\d+){2,}(?:-[a-z0-9.]+)?\b"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.matches(in: text, range: nsRange).compactMap { m -> String? in
+            guard let r = Range(m.range, in: text) else { return nil }
+            var tok = text[r].lowercased()
+            if tok.hasPrefix("v") {
+                tok.removeFirst()
+            }
+            return tok
+        }
+    }
+
+    private static let nonNumericChineseYiCompounds: [String] = [
+        "一下", "一起", "一定", "一般", "一直", "一样", "一些", "一会儿", "一旦",
+        "一再", "一共", "一律", "一致", "一并", "一面", "一边", "万一", "唯一", "统一",
+        "一会", "一概", "一向", "一味", "一时", "一带", "一齐", "一览", "一贯", "一回事", "一不小心"
+    ]
+
+    public struct FactualNumberProfile: Sendable, Equatable {
+        public let hardNumbers: [String]
+        public let hasOptionalIndefiniteOne: Bool
+    }
+
+    public static func extractCanonicalFactualNumbers(_ text: String) -> [String] {
+        extractFactualNumberProfile(text).hardNumbers
+    }
+
+    public static func extractFactualNumberProfile(_ text: String) -> FactualNumberProfile {
+        var working = replaceRegex(
+            in: text,
+            pattern: #"(?i)\bv\d+(?:\.\d+)+(?:-[a-z0-9.]+)?\b|\b\d+(?:\.\d+){2,}(?:-[a-z0-9.]+)?\b"#,
+            template: " "
+        )
+        working = replaceRegex(in: working, pattern: #"(?m)^\s*\d+[.、)\]]\s+"#, template: " ")
+        working = replaceRegex(in: working, pattern: #"(?:^|[\s，。；：])[（(]\d+[)）]"#, template: " ")
+        working = replaceRegex(
+            in: working,
+            pattern: #"第[一二三四五六七八九十百\d]+(?:个|件事|件|条|点|步|项|部分|方面|块|阶段|次|位|轮|天|周|月|年)?"#,
+            template: " "
+        )
+        // Mask Mandarin degree adverb "十分" ("very") while preserving "十分钟", "十分之一", "得十分。"
+        working = replaceRegex(in: working, pattern: #"十分(?=[^钟钱之，。！？、；：,.;:!?\s\d])"#, template: " ")
+        // Mask non-time colloquial "一点" ("a little bit", e.g. "快一点"/"一点问题") while preserving "下午一点"/"一点半"/"一点钟"/"一点五"
+        working = replaceRegex(
+            in: working,
+            pattern: #"(?<!上午|中午|下午|晚上|凌晨|夜里|明早|今晚)一点(?!钟|半|整|一刻|三刻|[零〇一二三四五六七八九十\d])"#,
+            template: " "
+        )
+        for word in nonNumericChineseYiCompounds {
+            working = working.replacingOccurrences(of: word, with: " ")
+        }
+
+        var results: [String] = []
+        working = extractAndMaskClockAndHalfExpressions(from: working, into: &results)
+
+        // Spoken Mandarin indefinite singular "一 + general classifier" ("一个想法" -> "个想法", "试一次" -> "试下", "看一眼" -> "看下")
+        // is optional in polished prose, whereas mutating it to another number ("三个想法") must still be blocked.
+        let indefiniteOnePattern = #"(?<![零〇一二两三四五六七八九十百千万亿点第\d])一(?=[个位次件条名种类番阵眼趟遍顿场门桩把口声句段篇份项套])"#
+        let beforeIndefiniteMask = working
+        working = replaceRegex(in: working, pattern: indefiniteOnePattern, template: " ")
+        let sawOptionalIndefiniteOne = (working != beforeIndefiniteMask)
+
+        let measuredUnitClass = #"[元块角毛分万亿千百年月日号周天岁个位名条件事次倍折%度米克斤吨页行版期层楼室秒点套种类批轮波笔单份篇章节目段句场顿趟遍款项步处家座间辆台部张本支根颗片只]|小时|分钟|星期|美元|人民币|公里"#
+        // Real factual Chinese numerals begin with `[零〇一二两三四五六七八九十]` (never bare `[百千万亿]` like "千万不要").
+        // Decimal `点` requires at least one Chinese digit after `点` so clock/point phrases like "三点开会" match `"三"` via `measuredUnitClass`.
+        let tokenPattern = #"\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*[万亿千百]?|\d+(?:\.\d+)?\s*[万亿千百]?|[零〇一二两三四五六七八九十](?:[零〇一二两三四五六七八九十百千万亿]+|点[零〇一二三四五六七八九]+[万亿千百]?)|[零〇一二两三四五六七八九十](?=\#(measuredUnitClass))"#
+        guard let regex = try? NSRegularExpression(pattern: tokenPattern) else {
+            return FactualNumberProfile(hardNumbers: results, hasOptionalIndefiniteOne: sawOptionalIndefiniteOne)
+        }
+        let nsRange = NSRange(working.startIndex..<working.endIndex, in: working)
+        for match in regex.matches(in: working, range: nsRange) {
+            guard let r = Range(match.range, in: working) else { continue }
+            let rawTok = String(working[r]).trimmingCharacters(in: .whitespaces)
+            if let canonical = canonicalizeNumberToken(rawTok) {
+                results.append(canonical)
+            }
+        }
+        return FactualNumberProfile(hardNumbers: results, hasOptionalIndefiniteOne: sawOptionalIndefiniteOne)
+    }
+
+    private static func extractAndMaskClockAndHalfExpressions(from input: String, into results: inout [String]) -> String {
+        var text = input
+
+        // 0. Weekday nouns ("周四三点" / "星期三两点"): extract weekday token AND insert boundary space
+        // so the weekday digit ("四") never fuses with an adjacent hour/count digit ("三") into "四三" (43)!
+        if let wdRegex = try? NSRegularExpression(pattern: #"(?:(?:星期|礼拜)|(?<![零〇一二两三四五六七八九十百千万亿\d])周)([一二三四五六日天1-7])"#) {
+            let wdMap: [String: String] = [
+                "一": "1", "1": "1", "二": "2", "2": "2", "三": "3", "3": "3",
+                "四": "4", "4": "4", "五": "5", "5": "5", "六": "6", "6": "6",
+                "日": "7", "天": "7", "7": "7"
+            ]
+            let matches = wdRegex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).reversed()
+            for m in matches {
+                guard let fullR = Range(m.range, in: text),
+                      let dR = Range(m.range(at: 1), in: text),
+                      let code = wdMap[String(text[dR])] else { continue }
+                results.append("wd:\(code)")
+                text.replaceSubrange(fullR, with: " ")
+            }
+        }
+        // Separate "初一..初十" from an immediately following time/count digit (e.g. "初三两点" -> "三号 两点")
+        text = replaceRegex(in: text, pattern: #"初([一二三四五六七八九十])"#, template: " $1号 ")
+
+        // 1. Standard HH:MM clock notation (e.g. "3:00" -> "3", "3:30" -> "3:30", "14:05" -> "14:05")
+        if let colonRegex = try? NSRegularExpression(pattern: #"\b(\d{1,2}):([0-5]\d)\b"#) {
+            let matches = colonRegex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).reversed()
+            for m in matches {
+                guard let fullR = Range(m.range, in: text),
+                      let hR = Range(m.range(at: 1), in: text),
+                      let mR = Range(m.range(at: 2), in: text),
+                      let hVal = Int64(text[hR]),
+                      let mVal = Int64(text[mR]),
+                      (0...24).contains(hVal) else { continue }
+                results.append(mVal == 0 ? "\(hVal)" : String(format: "%lld:%02lld", hVal, mVal))
+                text.replaceSubrange(fullR, with: " ")
+            }
+        }
+
+        // 2. Spoken clock phrases: "三点半" / "3点半" / "三点一刻" / "三点三刻" / "三点二十分" / "3点20" / "三点整" / "三点钟"
+        let spokenClockPattern = #"([零〇一二两三四五六七八九十]{1,3}|\d{1,2})\s*点\s*(?:(半|一刻|三刻|整|钟)|(\d{1,2}|[零〇一二三四五六七八九十]{1,3})\s*分|([零〇][一二三四五六七八九]|[一二三四五]十[一二三四五六七八九]?)(?![万亿千百\d]))"#
+        if let clockRegex = try? NSRegularExpression(pattern: spokenClockPattern) {
+            let matches = clockRegex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).reversed()
+            for m in matches {
+                guard let fullR = Range(m.range, in: text),
+                      let hR = Range(m.range(at: 1), in: text),
+                      let hStr = canonicalizeNumberToken(String(text[hR])),
+                      let hVal = Int64(hStr),
+                      (0...24).contains(hVal) else { continue }
+                if let tagR = Range(m.range(at: 2), in: text) {
+                    let tag = String(text[tagR])
+                    switch tag {
+                    case "半": results.append("\(hVal):30")
+                    case "一刻": results.append("\(hVal):15")
+                    case "三刻": results.append("\(hVal):45")
+                    default: results.append("\(hVal)")
+                    }
+                    text.replaceSubrange(fullR, with: " ")
+                } else {
+                    let minRange = Range(m.range(at: 3), in: text) ?? Range(m.range(at: 4), in: text)
+                    if let mr = minRange,
+                       let mStr = canonicalizeNumberToken(String(text[mr])),
+                       let mVal = Int64(mStr),
+                       (0...59).contains(mVal) {
+                        results.append(mVal == 0 ? "\(hVal)" : String(format: "%lld:%02lld", hVal, mVal))
+                        text.replaceSubrange(fullR, with: " ")
+                    }
+                }
+            }
+        }
+
+        // 3. "X个半小时/月/年/周/天" <-> "X.5 小时/个月/年/周/天" (e.g. "一个半小时" == "1.5 小时")
+        let halfSpanPattern = #"([零〇一二两三四五六七八九十]{1,3}|\d+)\s*个\s*半(?=\s*(?:小时|钟头|月|年|星期|周|天))"#
+        if let halfRegex = try? NSRegularExpression(pattern: halfSpanPattern) {
+            let matches = halfRegex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).reversed()
+            for m in matches {
+                guard let fullR = Range(m.range, in: text),
+                      let nR = Range(m.range(at: 1), in: text),
+                      let nStr = canonicalizeNumberToken(String(text[nR])),
+                      let nVal = Double(nStr) else { continue }
+                results.append(formatCanonicalDouble(nVal + 0.5))
+                text.replaceSubrange(fullR, with: " ")
+            }
+        }
+
+        return text
+    }
+
+    private static func canonicalizeNumberToken(_ raw: String) -> String? {
+        var token = raw.replacingOccurrences(of: ",", with: "").replacingOccurrences(of: " ", with: "")
+        guard !token.isEmpty else { return nil }
+
+        var arabicMultiplier: Double = 1.0
+        if let last = token.last, token.dropLast().allSatisfy({ $0.isASCII && ($0.isNumber || $0 == ".") }) && !token.dropLast().isEmpty {
+            switch last {
+            case "亿": arabicMultiplier = 100_000_000; token.removeLast()
+            case "万": arabicMultiplier = 10_000; token.removeLast()
+            case "千": arabicMultiplier = 1_000; token.removeLast()
+            case "百": arabicMultiplier = 100; token.removeLast()
+            default: break
+            }
+        }
+        if token.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == ".") }) {
+            guard let val = Double(token) else { return nil }
+            return formatCanonicalDouble(val * arabicMultiplier)
+        }
+        return parseChineseNumeralToCanonical(token)
+    }
+
+    private static func parseChineseNumeralToCanonical(_ token: String) -> String? {
+        if token.contains("点") {
+            var workingTok = token
+            var multiplier: Double = 1.0
+            if let last = workingTok.last {
+                switch last {
+                case "亿": multiplier = 100_000_000; workingTok.removeLast()
+                case "万": multiplier = 10_000; workingTok.removeLast()
+                case "千": multiplier = 1_000; workingTok.removeLast()
+                case "百": multiplier = 100; workingTok.removeLast()
+                default: break
+                }
+            }
+            let parts = workingTok.split(separator: "点", omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
+            guard let intPart = parseChineseInteger(parts[0]) else { return nil }
+            let digitMap: [Character: Character] = [
+                "零": "0", "〇": "0", "一": "1", "二": "2", "两": "2", "三": "3",
+                "四": "4", "五": "5", "六": "6", "七": "7", "八": "8", "九": "9"
+            ]
+            var frac = ""
+            for ch in parts[1] {
+                guard let d = digitMap[ch] else { return nil }
+                frac.append(d)
+            }
+            while frac.last == "0" { frac.removeLast() }
+            let decimalString = frac.isEmpty ? "\(intPart)" : "\(intPart).\(frac)"
+            if multiplier == 1.0 {
+                return decimalString
+            }
+            guard let val = Double(decimalString) else { return nil }
+            return formatCanonicalDouble(val * multiplier)
+        }
+        guard let intVal = parseChineseInteger(token) else { return nil }
+        return "\(intVal)"
+    }
+
+    private static func parseChineseInteger(_ s: String) -> Int64? {
+        let digits: [Character: Int64] = [
+            "零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3,
+            "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9
+        ]
+        let smallUnits: [Character: Int64] = ["十": 10, "百": 100, "千": 1_000]
+        let bigUnits: [Character: Int64] = ["万": 10_000, "亿": 100_000_000]
+        let chars = Array(s)
+        guard !chars.isEmpty else { return nil }
+
+        let hasUnit = chars.contains { smallUnits[$0] != nil || bigUnits[$0] != nil }
+        if !hasUnit && chars.count >= 2 {
+            var acc: Int64 = 0
+            for ch in chars {
+                guard let d = digits[ch] else { return nil }
+                acc = acc * 10 + d
+            }
+            return acc
+        }
+
+        var total: Int64 = 0
+        var section: Int64 = 0
+        var currentDigit: Int64 = 0
+        var hasPendingDigit = false
+        var lastUnitApplied: Int64 = 0
+        var sawZeroAfterUnit = false
+
+        for ch in chars {
+            if let d = digits[ch] {
+                if d == 0 {
+                    sawZeroAfterUnit = true
+                    currentDigit = 0
+                    hasPendingDigit = false
+                } else {
+                    currentDigit = d
+                    hasPendingDigit = true
+                }
+            } else if let u = smallUnits[ch] {
+                let mult = hasPendingDigit ? currentDigit : 1
+                section += mult * u
+                currentDigit = 0
+                hasPendingDigit = false
+                lastUnitApplied = u
+                sawZeroAfterUnit = false
+            } else if let big = bigUnits[ch] {
+                section += hasPendingDigit ? currentDigit : 0
+                if section == 0 { section = 1 }
+                total += section * big
+                section = 0
+                currentDigit = 0
+                hasPendingDigit = false
+                lastUnitApplied = big
+                sawZeroAfterUnit = false
+            } else {
+                return nil
+            }
+        }
+
+        if hasPendingDigit {
+            if !sawZeroAfterUnit && lastUnitApplied >= 100 {
+                section += currentDigit * (lastUnitApplied / 10)
+            } else {
+                section += currentDigit
+            }
+        }
+        return total + section
+    }
+
+    private static func formatCanonicalDouble(_ value: Double) -> String {
+        let roundedInt = value.rounded()
+        if abs(value - roundedInt) < 1e-6 && abs(roundedInt) < Double(Int64.max) {
+            return "\(Int64(roundedInt))"
+        }
+        var str = String(format: "%.6f", value)
+        while str.last == "0" { str.removeLast() }
+        if str.last == "." { str.removeLast() }
+        return str
+    }
+
+    private static let nonNegativeLexicalCompounds: [String] = [
+        // Compounds containing "别"
+        "特别", "分别", "区别", "差别", "个别", "级别", "类别", "性别", "识别", "鉴别", "判别",
+        "告别", "道别", "辞别", "送别", "离别", "阔别", "久别", "永别", "别人", "别处", "别样",
+        "别致", "别墅", "别针", "派别", "国别", "组别", "科别", "职别", "天壤之别",
+        // Compounds containing "未"
+        "未来", "未知", "未成年",
+        // Compounds containing "非"
+        "非常", "非凡", "非洲", "非遗", "非典", "想入非非", "无可厚非",
+        // Compounds containing "无"
+        "无论", "无比", "无数", "无疑", "无奈", "无聊", "无辜", "无所谓", "无微不至", "一往无前",
+        // Compounds containing "没" (mò)
+        "沉没", "淹没", "没收", "出没", "罚没", "辱没", "覆没", "埋没", "湮没", "没落",
+        // Compounds containing "禁" / "不" / "否" / "非" with non-negative or discourse-connector semantics
+        "不禁", "紫禁城", "禁区", "门禁", "监禁", "拘禁",
+        "不仅", "不但", "不光", "不单", "不止", "不论", "不如", "不然", "不久", "不足", "不时", "不免", "不外乎",
+        "不妨", "不料", "不愧", "不惜", "不凡", "不俗", "不菲", "不懈", "不朽",
+        "不好意思", "不客气", "不见不散", "不知不觉", "不约而同", "迫不及待", "好不容易",
+        "否则", "除非", "是否",
+        "差不多", "了不起", "了不得", "大不了", "一不小心", "不小心", "不慎", "说不定",
+        "怪不得", "恨不得", "巴不得", "动不动", "时不时", "不由得", "不一会儿"
+    ]
+
+    /// Context-sensitive non-negative `不+X` patterns using negative lookaheads so genuine negations sharing the same
+    /// 2-char prefix ("不同意", "不少于", "不安全", "不安装", "不安排", "不满足", "不管用", "不过关", "不错过", "不得了解", "要不起/要不得/要不是") remain protected.
+    private static let nonNegativeContextualPattern: String =
+        #"不过(?!关|审|期|去)|不错(?!过)|不同(?!意)|不断(?!网|电|连|流|供)|不少(?!于)|不管(?!用)|不安(?!全|装|排|静|定|稳)|不满(?!足|十八|二十|周岁|\d)|不难(?=发现|看出|理解|想象)|不得了(?!解|结)|(?:^|[，。！？；,.!?\s]|那么?)要不(?=[，,\s]*(?:我们|咱们|咱|你|您|就|先|还是|再|干脆))"#
+
+    private static func normalizeAndCountNegations(_ text: String) -> Int {
+        var cleaned = replaceRegex(
+            in: text.lowercased(),
+            pattern: #"可不可以|知不知道|喜不喜欢|愿不愿意|同不同意|有[没]有|([是否好行对能要会敢肯该懂想])不\1|不得不|不能不|不是不|并非不|未尝不|无不|没什么不|不无|莫不"#,
+            template: " "
+        )
+        cleaned = cleaned.replacingOccurrences(of: "不对", with: " ")
+        cleaned = replaceRegex(in: cleaned, pattern: nonNegativeContextualPattern, template: " ")
+        for word in nonNegativeLexicalCompounds {
+            cleaned = cleaned.replacingOccurrences(of: word, with: " ")
+        }
+        // Collapse spoken stuttered repetitions like "不不不，不要" or "不要、不要" into a single negative token
+        cleaned = replaceRegex(
+            in: cleaned,
+            pattern: #"(?:不要|不能|不可|不得|没有|千万别)(?:[，、,\s]*(?:不要|不能|不可|不得|没有|千万别))+"#,
+            template: "不要"
+        )
+        cleaned = replaceRegex(
+            in: cleaned,
+            pattern: #"(?:不[，、,\s]*){2,}(?=要|能|可|得|准|许|该|必|用|会|是)"#,
+            template: "不"
+        )
+        cleaned = replaceRegex(
+            in: cleaned,
+            pattern: #"(?:^|[，。！？；,\s])不+[，、,\s]+(?=.{0,10}(?:不要|不能|不可|不得|别|切勿|禁止|没有|没|未|不))"#,
+            template: " "
+        )
+
+        let negTokenPattern = #"千万别|不要|不能|不可|不得|不准|不许|不该|不必|不用|无需|毋庸|不会|不是|切勿|请勿|禁止|严禁|绝不|决不|并非|并不是|并没有|并未|尚未|还未|仍未|从未|未曾|未必|无法|无权|无效|无关|毫无|绝无|否认|否定|拒绝|严防|杜绝|避免|阻止|取消|暂停|没有|没法|别|勿|未|不|没|无|非|否|\b(?:do\s+not|does\s+not|did\s+not|don't|doesn't|didn't|cannot|can't|could\s+not|couldn't|will\s+not|won't|would\s+not|wouldn't|should\s+not|shouldn't|must\s+not|mustn't|never|not|no|without|avoid|prevent|forbid|prohibit|refuse|reject|disable)\b"#
+        guard let regex = try? NSRegularExpression(pattern: negTokenPattern) else { return 0 }
+        let range = NSRange(cleaned.startIndex..<cleaned.endIndex, in: cleaned)
+        return regex.numberOfMatches(in: cleaned, range: range)
+    }
+
+    private static func hasUnpreservedNegativePolarity(
+        rawInput: String,
+        llmOutput: String,
+        rawPreservedRatio: Double
+    ) -> Bool {
+        guard rawPreservedRatio >= 0.40 else { return false }
+
+        let rawNegCount = normalizeAndCountNegations(rawInput)
+        guard rawNegCount > 0 else { return false }
+
+        let outNegCount = normalizeAndCountNegations(llmOutput)
+        if outNegCount == 0 {
+            return true
+        }
+        if outNegCount < rawNegCount && rawPreservedRatio >= 0.60 {
+            // Allow legitimate coordinate predicate merging under a shared negative (e.g. "不要迟到，不要早退" -> "切勿迟到或早退")
+            let hasSharedCoordinateNegative = replaceRegex(
+                in: llmOutput,
+                pattern: #"(?:切勿|请勿|禁止|严禁|不要|不能|不可|不得|无需|不必|避免|杜绝)[^，。！？；,\n]{1,10}(?:或|和|及|与|以及|并)"#,
+                template: "§"
+            ) != llmOutput
+            if !hasSharedCoordinateNegative || (rawNegCount - outNegCount > 1) {
+                return true
+            }
+        }
+        return false
     }
 
     private static func replaceRegex(in input: String, pattern: String, template: String) -> String {

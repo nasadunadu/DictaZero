@@ -437,8 +437,8 @@
 "style.rules.defaults" = "Default Behavior";
 "style.rules.d1.title" = "Filler & Self-Correction Cleanup";
 "style.rules.d1.detail" = "Removes \"um, uh, like, you know\" fillers and keeps your final corrected phrasing";
-"style.rules.d2.title" = "Smart Paragraphing & Lists";
-"style.rules.d2.detail" = "Splits distinct topics into clean paragraphs or numbered bullets automatically";
+"style.rules.d2.title" = "Semantic Grouping (Proximity)";
+"style.rules.d2.detail" = "Follows Gestalt proximity: tight within related points, listed for parallels, and blank-line separated across topics";
 "style.rules.d3.title" = "Personal Dictionary Sync";
 "style.rules.d3.detail" = "Uses your local dictionary to fix names, product terms, and homophones";
 "style.rules.d4.title" = "Your Style First";
@@ -519,7 +519,7 @@
 "settings.switch.showInDock.title" = "Show App Icon in Dock";
 "settings.switch.showInDock.subtitle" = "Turn off to run quietly in the macOS menu bar only";
 "settings.switch.diagnostics.title" = "Anonymous Diagnostics";
-"settings.switch.diagnostics.subtitle" = "Uploads timing, char counts & status codes only to debug issues; never includes voice or text";
+"settings.switch.diagnostics.subtitle" = "Uploads anonymous timing, char counts, engine status & OS version only (14-day retention; unlinked to account/app; zero voice or text)";
 "settings.section.permissions" = "Permissions & Maintenance";
 "settings.perm.accessibility" = "Accessibility";
 "settings.perm.request" = "Grant Access";

@@ -264,7 +264,7 @@ public enum TranslationSourceOption: Equatable, Hashable, Identifiable, Sendable
     }
 }
 
-public enum DictationMode: String, Codable {
+public enum DictationMode: String, Codable, Sendable {
     case dictate = "口述成稿"
     case rewriteSelection = "选中改写"
     case translate = "语音翻译"
@@ -612,7 +612,7 @@ public struct LexiconEntry: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
-public struct DictationRecord: Identifiable, Codable {
+public struct DictationRecord: Identifiable, Codable, Sendable {
     public var id: UUID
     public var timestamp: Date
     public var rawTranscript: String
@@ -721,6 +721,8 @@ public struct LLMConfig: Codable, Equatable {
     public var appLanguage: AppLanguageOption
     public var personalization: PersonalizationConfig
     public var enableDiagnosticTelemetry: Bool
+    public var enableAccountLinkedDiagnostics: Bool
+    public var historyRetentionLimit: Int
 
     public static let maxCustomStylePromptLength = 5000
     public static let customStyleSoftWarningLength = 800
@@ -786,7 +788,9 @@ public struct LLMConfig: Codable, Equatable {
         translationTargetLanguage: TranslationLanguage = .en,
         appLanguage: AppLanguageOption = .system,
         personalization: PersonalizationConfig = .default,
-        enableDiagnosticTelemetry: Bool = true
+        enableDiagnosticTelemetry: Bool = true,
+        enableAccountLinkedDiagnostics: Bool = false,
+        historyRetentionLimit: Int = 1000
     ) {
         let resolvedProvider = selectedProvider ?? LLMProviderOption.infer(from: baseURL)
         self.selectedProvider = resolvedProvider
@@ -825,6 +829,8 @@ public struct LLMConfig: Codable, Equatable {
         self.appLanguage = appLanguage
         self.personalization = personalization
         self.enableDiagnosticTelemetry = enableDiagnosticTelemetry
+        self.enableAccountLinkedDiagnostics = enableAccountLinkedDiagnostics
+        self.historyRetentionLimit = max(0, min(5000, historyRetentionLimit))
     }
 
     public mutating func selectASRProvider(_ provider: ASRProviderOption) {
@@ -927,5 +933,8 @@ public struct LLMConfig: Codable, Equatable {
         self.appLanguage = (try? c.decode(AppLanguageOption.self, forKey: .appLanguage)) ?? .system
         self.personalization = (try? c.decode(PersonalizationConfig.self, forKey: .personalization)) ?? .default
         self.enableDiagnosticTelemetry = (try? c.decode(Bool.self, forKey: .enableDiagnosticTelemetry)) ?? true
+        self.enableAccountLinkedDiagnostics = (try? c.decode(Bool.self, forKey: .enableAccountLinkedDiagnostics)) ?? false
+        let decodedRetention = (try? c.decode(Int.self, forKey: .historyRetentionLimit)) ?? 1000
+        self.historyRetentionLimit = max(0, min(5000, decodedRetention))
     }
 }

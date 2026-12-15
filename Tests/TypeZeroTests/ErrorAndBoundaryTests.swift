@@ -108,6 +108,7 @@ struct ErrorAndBoundaryTests {
         )
         #expect(deadRes.text.contains("TypeZero") && !deadRes.text.contains("TRIAL_EXHAUSTED"))
 
+        // 1) Genuinely truncated SSE stream (missing `[DONE]` / `finish_reason: stop`): MUST reject partial translation & preserve source!
         let (truncSession, truncBase) = StubURLProtocol.makeSession { _ in
             let half = "data: {\"choices\":[{\"delta\":{\"content\":\"<source>看看行不行。</source>\\n<translation>Let us test\"}}]}\n\n"
             return .init(status: 200, headers: ["Content-Type": "text/event-stream"], body: Data(half.utf8))
@@ -118,8 +119,22 @@ struct ErrorAndBoundaryTests {
             rawTranscript: "看看能不能唱", mode: .translate, screenContext: .empty, recalledTerms: [], recentOutputs: [],
             config: cfg, apiKey: "sk-test", translationSource: .auto, translationTarget: .en
         )
-        #expect(truncRes.correctedSource == "看看行不行。")
-        #expect(truncRes.text == "Let us test" && !truncRes.text.contains("<"))
+        #expect(truncRes.text.isEmpty)
+        #expect(truncRes.correctedSource == "看看能不能唱")
+
+        // 2) Completed `[DONE]` stream where a weak model omitted closing `</translation>` tag: strips XML tags cleanly
+        let (unclosedTagSession, unclosedTagBase) = StubURLProtocol.makeSession { _ in
+            let doneNoCloseTag = "data: {\"choices\":[{\"delta\":{\"content\":\"<source>看看行不行。</source>\\n<translation>Let us test.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+            return .init(status: 200, headers: ["Content-Type": "text/event-stream"], body: Data(doneNoCloseTag.utf8))
+        }
+        defer { StubURLProtocol.unregister(baseURL: unclosedTagBase) }
+        cfg.baseURL = "\(unclosedTagBase)/v1"
+        let unclosedRes = await PolishEngine(customTransportSession: unclosedTagSession).polishWithMetadata(
+            rawTranscript: "看看能不能唱", mode: .translate, screenContext: .empty, recalledTerms: [], recentOutputs: [],
+            config: cfg, apiKey: "sk-test", translationSource: .auto, translationTarget: .en
+        )
+        #expect(unclosedRes.correctedSource == "看看行不行。")
+        #expect(unclosedRes.text == "Let us test." && !unclosedRes.text.contains("<"))
     }
 
     @Test("AppUpdater rejects tampered SHA-256 and fails over from HTTP 503 primary to fallback mirror", .tags(.t2, .release, .error))

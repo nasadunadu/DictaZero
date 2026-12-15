@@ -10,7 +10,7 @@ extension AppState {
     /// not currently installing, and not explicitly skipped by the user.
     public var shouldShowMenuBarUpdateDot: Bool {
         guard let upd = availableUpdate, !isInstallingUpdate else { return false }
-        return upd.version != skippedUpdateVersion
+        return upd.effectiveMacOSVersion != skippedUpdateVersion
     }
 
     /// Pure deterministic eligibility gate: guarantees each new release triggers at most ONE
@@ -45,15 +45,17 @@ extension AppState {
             guard attempt < 12 else { return }
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
-                guard let self, self.availableUpdate?.version == manifest.version else { return }
+                guard let self, self.availableUpdate?.effectiveMacOSVersion == manifest.effectiveMacOSVersion else { return }
                 self.maybePresentOneTimeUpdateBanner(for: manifest, attempt: attempt + 1)
             }
             return
         }
 
+        let targetVersion = manifest.effectiveMacOSVersion
+        let targetTag = manifest.effectiveMacOSTag
         let lastNotified = UserDefaults.standard.string(forKey: Self.notifiedUpdateBannerVersionKey) ?? ""
         guard Self.shouldPresentDesktopUpdateBanner(
-            manifestVersion: manifest.version,
+            manifestVersion: targetVersion,
             currentVersion: currentAppVersion,
             lastNotifiedVersion: lastNotified,
             skippedVersion: skippedUpdateVersion,
@@ -65,15 +67,15 @@ extension AppState {
         }
 
         // Persist before presenting so each version can trigger the desktop banner strictly ONCE.
-        UserDefaults.standard.set(manifest.version, forKey: Self.notifiedUpdateBannerVersionKey)
+        UserDefaults.standard.set(targetVersion, forKey: Self.notifiedUpdateBannerVersionKey)
 
-        let title = L10n.f("update.toast.title", manifest.tag)
+        let title = L10n.f("update.toast.title", targetTag)
         let message = L10n.t("update.banner.subtitle")
         let actionLabel = L10n.t("update.banner.action")
         let laterLabel = L10n.t("update.toast.later")
 
         UpdateBannerController.shared.show(
-            versionTag: manifest.tag,
+            versionTag: targetTag,
             title: title,
             message: message,
             actionLabel: actionLabel,

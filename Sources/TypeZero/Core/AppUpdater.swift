@@ -3,11 +3,31 @@ import CryptoKit
 import AppKit
 
 public struct MacOSReleaseAsset: Codable, Equatable, Sendable {
+    public let version: String?
+    public let tag: String?
     public let dmgUrl: String
     public let fallbackDmgUrl: String?
     public let fileName: String?
     public let sizeBytes: Int64?
     public let sha256: String?
+
+    public init(
+        dmgUrl: String,
+        fallbackDmgUrl: String? = nil,
+        fileName: String? = nil,
+        sizeBytes: Int64? = nil,
+        sha256: String? = nil,
+        version: String? = nil,
+        tag: String? = nil
+    ) {
+        self.version = version
+        self.tag = tag
+        self.dmgUrl = dmgUrl
+        self.fallbackDmgUrl = fallbackDmgUrl
+        self.fileName = fileName
+        self.sizeBytes = sizeBytes
+        self.sha256 = sha256
+    }
 }
 
 public struct AppVersionManifest: Codable, Equatable, Sendable {
@@ -19,6 +39,38 @@ public struct AppVersionManifest: Codable, Equatable, Sendable {
     public let releaseNotes: String?
     public let releaseUrl: String?
     public let macos: MacOSReleaseAsset?
+
+    public init(
+        ok: Bool,
+        version: String,
+        tag: String,
+        name: String? = nil,
+        publishedAt: String? = nil,
+        releaseNotes: String? = nil,
+        releaseUrl: String? = nil,
+        macos: MacOSReleaseAsset? = nil
+    ) {
+        self.ok = ok
+        self.version = version
+        self.tag = tag
+        self.name = name
+        self.publishedAt = publishedAt
+        self.releaseNotes = releaseNotes
+        self.releaseUrl = releaseUrl
+        self.macos = macos
+    }
+
+    /// Resolves the macOS-specific release version when the manifest carries per-platform assets,
+    /// preventing a Windows-only release bump from falsely prompting or reinstalling an older macOS DMG.
+    public var effectiveMacOSVersion: String {
+        let macVer = macos?.version?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return macVer.isEmpty ? version : macVer
+    }
+
+    public var effectiveMacOSTag: String {
+        let macTag = macos?.tag?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return macTag.isEmpty ? tag : macTag
+    }
 }
 
 public enum AppUpdaterError: LocalizedError, Sendable {
@@ -118,8 +170,11 @@ public enum AppUpdater {
         return URLSession(configuration: cfg)
     }()
 
-    public static func fetchLatestManifest(forceRefresh: Bool = false) async throws -> AppVersionManifest {
-        let urlStr = forceRefresh ? "\(versionEndpoint)?refresh=1" : versionEndpoint
+    public static func fetchLatestManifest(forceRefresh: Bool = false, waitSync: Bool = false) async throws -> AppVersionManifest {
+        var queryItems: [String] = []
+        if forceRefresh { queryItems.append("refresh=1") }
+        if waitSync { queryItems.append("sync=1") }
+        let urlStr = queryItems.isEmpty ? versionEndpoint : "\(versionEndpoint)?\(queryItems.joined(separator: "&"))"
         guard let url = URL(string: urlStr) else {
             throw AppUpdaterError.invalidURL
         }
@@ -154,9 +209,13 @@ public enum AppUpdater {
               let expectedSha = macAsset.sha256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
             throw AppUpdaterError.downloadFailed("更新清单缺少有效的 SHA-256 校验值，已中止安装")
         }
-        let candidateURLs = [macAsset.dmgUrl, macAsset.fallbackDmgUrl ?? ""]
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+        var candidateURLs: [String] = []
+        for raw in [macAsset.dmgUrl, macAsset.fallbackDmgUrl ?? ""] {
+            let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !clean.isEmpty && !candidateURLs.contains(clean) {
+                candidateURLs.append(clean)
+            }
+        }
         guard !candidateURLs.isEmpty else {
             throw AppUpdaterError.invalidURL
         }
@@ -165,12 +224,13 @@ public enum AppUpdater {
             .appendingPathComponent("TypeZero-Update-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
 
-        let fileName = macAsset.fileName ?? "DictaZero-\(manifest.tag)-macOS-arm64.dmg"
+        let effectiveTag = manifest.effectiveMacOSTag
+        let fileName = macAsset.fileName ?? "DictaZero-\(effectiveTag)-macOS-arm64.dmg"
         let dmgURL = workDir.appendingPathComponent(fileName)
 
         onProgress(0.04, "正在连接高速下载节点…")
         var lastDownloadErr: Error = AppUpdaterError.downloadFailed("无可用下载节点")
-        var downloaded = false
+        var downloadedAndVerified = false
         for (idx, rawUrl) in candidateURLs.enumerated() {
             guard let remoteURL = URL(string: rawUrl) else { continue }
             do {
@@ -181,24 +241,25 @@ public enum AppUpdater {
                     urlSession: urlSession ?? session,
                     onProgress: onProgress
                 )
-                downloaded = true
+                // Mandatory SHA-256 verification INSIDE mirror loop so a corrupted/stale primary CDN file
+                // automatically fails over to the secondary GitHub/mirror URL before giving up!
+                onProgress(0.84, "正在校验 Apple 公证安装包完整性 (SHA-256)…")
+                let actualSha = try computeSHA256(fileURL: dmgURL)
+                if actualSha != expectedSha {
+                    try? FileManager.default.trashItem(at: dmgURL, resultingItemURL: nil)
+                    throw AppUpdaterError.checksumMismatch(expected: expectedSha, actual: actualSha)
+                }
+                downloadedAndVerified = true
                 break
             } catch {
                 lastDownloadErr = error
                 if idx + 1 < candidateURLs.count {
-                    onProgress(0.06, "主节点较慢，自动切换备用高速线路…")
+                    onProgress(0.06, "主节点异常，自动切换备用高速线路…")
                 }
             }
         }
-        guard downloaded else {
+        guard downloadedAndVerified else {
             throw lastDownloadErr
-        }
-
-        // Mandatory SHA-256 integrity verification (fail-closed: never strip quarantine on unverified DMG)
-        onProgress(0.84, "正在校验 Apple 公证安装包完整性 (SHA-256)…")
-        let actualSha = try computeSHA256(fileURL: dmgURL)
-        if actualSha != expectedSha {
-            throw AppUpdaterError.checksumMismatch(expected: expectedSha, actual: actualSha)
         }
 
         // Resolve writable .app install destination
@@ -235,20 +296,102 @@ public enum AppUpdater {
             throw AppUpdaterError.appNotFoundInDMG
         }
 
-        onProgress(0.94, "正在准备新版本 \(L10n.t("brand.name")) \(manifest.tag)…")
+        onProgress(0.94, "正在准备并校验新版本 \(L10n.t("brand.name")) \(effectiveTag)…")
         let stagedApp = workDir.appendingPathComponent("TypeZero.app", isDirectory: true)
         let dittoRes = try runProcess("/usr/bin/ditto", arguments: [mountedApp.path, stagedApp.path])
         guard dittoRes.status == 0 else {
             throw AppUpdaterError.installFailed("解包失败（ditto exit \(dittoRes.status)）")
         }
 
-        // Detach DMG BEFORE spawning swap script so hdiutil never delays app termination or relaunch.
+        // Detach DMG BEFORE verifying & spawning swap script so hdiutil never delays app termination or relaunch.
         _ = try? runProcess("/usr/bin/hdiutil", arguments: ["detach", mountDir.path, "-quiet", "-force"])
         isMounted = false
 
-        onProgress(0.98, "正在切换至 \(manifest.tag) 并自动重启…")
+        // Independent publisher signature, TeamIdentifier, BundleID, and version verification BEFORE replacing /Applications/TypeZero.app
+        try verifyStagedAppBundleIdentity(
+            stagedAppURL: stagedApp,
+            expectedVersion: manifest.effectiveMacOSVersion
+        )
+
+        onProgress(0.98, "正在切换至 \(effectiveTag) 并自动重启…")
         try launchDetachedSwapAndRelaunch(stagedApp: stagedApp, targetApp: targetAppURL, parentPID: ProcessInfo.processInfo.processIdentifier)
         return true
+    }
+
+    public static func currentBundleTeamIdentifier(bundleURL: URL = Bundle.main.bundleURL) -> String? {
+        guard bundleURL.pathExtension == "app" else { return nil }
+        guard let res = try? runProcess("/usr/bin/codesign", arguments: ["-dv", "--verbose=2", bundleURL.path]),
+              res.status == 0 else {
+            return nil
+        }
+        let combined = res.stderr + "\n" + res.stdout
+        for line in combined.components(separatedBy: .newlines) where line.hasPrefix("TeamIdentifier=") {
+            let team = String(line.dropFirst("TeamIdentifier=".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !team.isEmpty && team != "not set" {
+                return team
+            }
+        }
+        return nil
+    }
+
+    public static func verifyStagedAppBundleIdentity(
+        stagedAppURL: URL,
+        expectedVersion: String,
+        expectedBundleID: String = Bundle.main.bundleIdentifier ?? "io.github.typezero.macos",
+        requiredTeamID: String? = currentBundleTeamIdentifier(),
+        requireValidCodeSignature: Bool = true
+    ) throws {
+        let infoPlistURL = stagedAppURL.appendingPathComponent("Contents/Info.plist")
+        guard let plistData = try? Data(contentsOf: infoPlistURL),
+              let plist = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any] else {
+            throw AppUpdaterError.installFailed("新版本缺少有效的 Info.plist 元数据")
+        }
+        let stagedBundleID = (plist["CFBundleIdentifier"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cleanExpectedBundle = expectedBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let allowedBundleIDs: Set<String> = Set([cleanExpectedBundle, "io.github.typezero.macos"].filter { !$0.isEmpty })
+        guard allowedBundleIDs.contains(stagedBundleID) else {
+            throw AppUpdaterError.installFailed("安装包 Bundle ID 不匹配（\(stagedBundleID)）")
+        }
+
+        let stagedVer = (plist["CFBundleShortVersionString"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cleanExpectedVer = expectedVersion.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+        let cleanStagedVer = stagedVer.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+        guard !cleanStagedVer.isEmpty,
+              cleanStagedVer == cleanExpectedVer || (!isNewerVersion(cleanExpectedVer, than: cleanStagedVer) && !isNewerVersion(cleanStagedVer, than: cleanExpectedVer)) else {
+            throw AppUpdaterError.installFailed("安装包内置版本号（\(stagedVer)）与清单版本（\(expectedVersion)）不一致")
+        }
+
+        if requireValidCodeSignature {
+            let cleanTeam = requiredTeamID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !cleanTeam.isEmpty {
+                let stagedTeam = currentBundleTeamIdentifier(bundleURL: stagedAppURL) ?? ""
+                guard stagedTeam == cleanTeam else {
+                    throw AppUpdaterError.installFailed("新版本开发者签名团队（\(stagedTeam.isEmpty ? "未签名" : stagedTeam)）与当前应用不一致")
+                }
+            }
+            let verifyArgs = buildCodesignVerifyArguments(
+                stagedAppPath: stagedAppURL.path,
+                requiredTeamID: cleanTeam
+            )
+            let verifyRes = try runProcess("/usr/bin/codesign", arguments: verifyArgs)
+            guard verifyRes.status == 0 else {
+                throw AppUpdaterError.installFailed("新版本代码签名或 Apple 开发者证书链校验未通过，已拒绝替换")
+            }
+        }
+    }
+
+    public static func buildCodesignVerifyArguments(
+        stagedAppPath: String,
+        requiredTeamID: String?
+    ) -> [String] {
+        var args = ["--verify", "--deep", "--strict"]
+        if let rawTeam = requiredTeamID?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawTeam.isEmpty,
+           rawTeam.allSatisfy({ $0.isASCII && ($0.isUppercase || $0.isNumber) }) {
+            args.append("-R=anchor apple generic and certificate leaf[subject.OU] = \"\(rawTeam)\"")
+        }
+        args.append(stagedAppPath)
+        return args
     }
 
     public static var updaterLogURL: URL? {
@@ -368,13 +511,39 @@ public enum AppUpdater {
         log "launching updated app: $TARGET"
         /usr/bin/open -n "$TARGET" 2>>"$LOG" || true
 
+        # Literal fixed-string process probe (never treat $TARGET as a regex, which breaks on paths like "TypeZero (1).app"!)
+        is_target_alive() {
+          /bin/ps -ax -o comm= 2>/dev/null | /usr/bin/grep -Fx "$TARGET/Contents/MacOS/TypeZero" >/dev/null 2>&1
+        }
+
         sleep 1.5
-        if ! /usr/bin/pgrep -f "$TARGET/Contents/MacOS/TypeZero" >/dev/null 2>&1; then
+        if ! is_target_alive; then
           log "first launch check missed running process, retrying open"
           /usr/bin/open "$TARGET" 2>>"$LOG" || true
+          sleep 1.5
         fi
 
-        # Best-effort trash of the old bundle; failure here must NEVER abort or undo the update.
+        # Confirm updated process is healthy BEFORE trashing backup; if new build crashed on launch, auto-rollback!
+        if ! is_target_alive; then
+          log "ERROR: updated app failed health check after retry, rolling back to previous version"
+          if [ -d "$BACKUP" ]; then
+            FAILED_STAGE="${STAGED}-failed-$$"
+            if [ -e "$TARGET" ]; then
+              mv "$TARGET" "$FAILED_STAGE" 2>>"$LOG" || true
+            fi
+            if [ ! -e "$TARGET" ] && mv "$BACKUP" "$TARGET" 2>>"$LOG"; then
+              /usr/bin/open -n "$TARGET" 2>>"$LOG" || true
+            else
+              log "ERROR: rollback skipped or failed because $TARGET still exists (prevented nested bundle corruption)"
+            fi
+            if [ -d "$FAILED_STAGE" ] && [ -x /usr/bin/trash ]; then
+              /usr/bin/trash "$FAILED_STAGE" 2>/dev/null || true
+            fi
+          fi
+          exit 1
+        fi
+
+        # Best-effort trash of the old bundle only AFTER new version is confirmed alive.
         if [ -d "$BACKUP" ]; then
           if [ -x /usr/bin/trash ]; then
             /usr/bin/trash "$BACKUP" 2>/dev/null || true
@@ -423,22 +592,69 @@ public enum AppUpdater {
         var req = URLRequest(url: remoteURL)
         req.timeoutInterval = 30
         onProgress(0.10, "正在高速下载新版安装包…")
-        let (tempURL, resp) = try await urlSession.download(for: req)
+        let (asyncBytes, resp) = try await urlSession.bytes(for: req)
         guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
             throw AppUpdaterError.downloadFailed("HTTP \(code)")
         }
+
         let fm = FileManager.default
-        if fm.fileExists(atPath: destination.path) {
-            try? fm.removeItem(at: destination)
+        let partURL = destination.appendingPathExtension("part")
+        if fm.fileExists(atPath: partURL.path) {
+            try? fm.trashItem(at: partURL, resultingItemURL: nil)
         }
-        try fm.moveItem(at: tempURL, to: destination)
-        let attrs = try fm.attributesOfItem(atPath: destination.path)
-        let received = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+        fm.createFile(atPath: partURL.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: partURL)
+        var handleClosed = false
+        defer {
+            if !handleClosed {
+                try? handle.close()
+            }
+        }
+
+        let expectedTotal = http.expectedContentLength > 0 ? http.expectedContentLength : expectedSize
+        var received: Int64 = 0
+        var lastReportedBytes: Int64 = 0
+        var chunkBuffer = Data()
+        chunkBuffer.reserveCapacity(65_536)
+
+        for try await byte in asyncBytes {
+            try Task.checkCancellation()
+            chunkBuffer.append(byte)
+            if chunkBuffer.count >= 65_536 {
+                try handle.write(contentsOf: chunkBuffer)
+                received += Int64(chunkBuffer.count)
+                chunkBuffer.removeAll(keepingCapacity: true)
+                if received - lastReportedBytes >= 262_144 {
+                    lastReportedBytes = received
+                    let mbDone = Double(received) / 1_048_576.0
+                    if expectedTotal > 0 {
+                        let ratio = min(1.0, max(0.0, Double(received) / Double(expectedTotal)))
+                        let mbTotal = Double(max(expectedTotal, received)) / 1_048_576.0
+                        onProgress(0.10 + ratio * 0.70, String(format: "正在高速下载新版安装包 (%.1f / %.1f MB)…", mbDone, mbTotal))
+                    } else {
+                        onProgress(0.45, String(format: "正在高速下载新版安装包 (已收 %.1f MB)…", mbDone))
+                    }
+                }
+            }
+        }
+        if !chunkBuffer.isEmpty {
+            try handle.write(contentsOf: chunkBuffer)
+            received += Int64(chunkBuffer.count)
+            chunkBuffer.removeAll(keepingCapacity: false)
+        }
+        try handle.close()
+        handleClosed = true
+
         guard received > 500_000 else {
+            try? fm.trashItem(at: partURL, resultingItemURL: nil)
             throw AppUpdaterError.downloadFailed("安装包体积异常（仅 \(received) 字节）")
         }
-        let total = http.expectedContentLength > 0 ? http.expectedContentLength : max(expectedSize, received)
+        if fm.fileExists(atPath: destination.path) {
+            try? fm.trashItem(at: destination, resultingItemURL: nil)
+        }
+        try fm.moveItem(at: partURL, to: destination)
+        let total = expectedTotal > 0 ? max(expectedTotal, received) : received
         let mbDone = Double(received) / 1_048_576.0
         let mbTotal = Double(total) / 1_048_576.0
         onProgress(0.82, String(format: "安装包下载完成 (%.1f / %.1f MB)，准备校验…", mbDone, mbTotal))

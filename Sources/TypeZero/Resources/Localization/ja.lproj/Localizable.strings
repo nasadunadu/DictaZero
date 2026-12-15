@@ -437,8 +437,8 @@
 "style.rules.defaults" = "デフォルト動作";
 "style.rules.d1.title" = "フィラー・言い直し除去";
 "style.rules.d1.detail" = "「えーと、あの、まあ」などの言い淀みを除去し、言い直した後の内容を採用します";
-"style.rules.d2.title" = "話題ごとの段落分け";
-"style.rules.d2.detail" = "話題やステップごとに自動で空行や箇条書きを整えて読みやすくします";
+"style.rules.d2.title" = "意味グループ・近接の法則";
+"style.rules.d2.detail" = "ゲシュタルト近接の法則に従い、同趣旨は同段落・並列は箇条書き・異話題は空行で視覚的な階層を整えます";
 "style.rules.d3.title" = "マイ辞書との連携";
 "style.rules.d3.detail" = "登録済みの人名・プロジェクト名・専門用語で同音異義語を自動補正します";
 "style.rules.d4.title" = "マイスタイル優先";
@@ -519,7 +519,7 @@
 "settings.switch.showInDock.title" = "Dock にアプリアイコンを表示";
 "settings.switch.showInDock.subtitle" = "オフにするとメニューバーのみに静かに常駐します";
 "settings.switch.diagnostics.title" = "匿名診断ログ";
-"settings.switch.diagnostics.subtitle" = "不具合調査のため所要時間・文字数・状態コードのみ送信します（音声や文章は一切含みません）";
+"settings.switch.diagnostics.subtitle" = "匿名の所要時間・文字数・状態コード・OSバージョンのみ送信（14日間保持・アカウント非紐付け・音声や文章は一切含みません）";
 "settings.section.permissions" = "システム権限とメンテナンス";
 "settings.perm.accessibility" = "アクセシビリティ";
 "settings.perm.request" = "権限を許可";

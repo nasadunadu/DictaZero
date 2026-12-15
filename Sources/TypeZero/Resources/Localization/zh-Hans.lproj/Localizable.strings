@@ -437,8 +437,8 @@
 "style.rules.defaults" = "默认策略";
 "style.rules.d1.title" = "强去口语与改口";
 "style.rules.d1.detail" = "彻底清理“呃、嗯、那个、就是说、其实、这块”等冗余词，改口以后面为准";
-"style.rules.d2.title" = "同块同主题·空行分块";
-"style.rules.d2.detail" = "深度整理默认按主题/阶段自动空行分块，复杂口述自动拆成总起 + 编号小标题与分条";
+"style.rules.d2.title" = "语义分组·接近律排版";
+"style.rules.d2.detail" = "遵循格式塔接近律：同义同段、同类分条、异类分块，组内紧凑、组间疏朗，一眼扫清信息主次";
 "style.rules.d3.title" = "联动个人词库";
 "style.rules.d3.detail" = "自动结合词库中的人名、项目名与术语直接纠正同音词";
 "style.rules.d4.title" = "我的风格优先";
@@ -519,7 +519,7 @@
 "settings.switch.showInDock.title" = "在程序坞 (Dock) 显示图标";
 "settings.switch.showInDock.subtitle" = "关闭后仅静默常驻顶部菜单栏";
 "settings.switch.diagnostics.title" = "匿名诊断日志";
-"settings.switch.diagnostics.subtitle" = "仅上传耗时、字数与状态码用于排查偶发问题，绝不含任何语音或文字内容";
+"settings.switch.diagnostics.subtitle" = "仅上传匿名耗时、字数、模型状态码与系统版本（保留 14 天，不关联账号与具体应用，绝不含语音或文字）";
 "settings.section.permissions" = "系统权限与维护";
 "settings.perm.accessibility" = "辅助功能上屏";
 "settings.perm.request" = "请求权限";

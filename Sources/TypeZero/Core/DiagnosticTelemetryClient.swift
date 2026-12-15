@@ -125,9 +125,14 @@ public final class DiagnosticTelemetryClient: @unchecked Sendable {
 
     private let lock = NSLock()
     private var _isEnabled: Bool = true
+    private var _includeAccountIdentity: Bool = false
     private var pending: [DictationTelemetryEvent] = []
     private var flushTimer: DispatchWorkItem?
     private let queue = DispatchQueue(label: "io.github.typezero.telemetry.diagnostics", qos: .utility)
+    private let ephemeralAnonymousDeviceID: String = {
+        let raw = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        return "anon-\(raw.prefix(16))"
+    }()
 
     private let maxQueueSize = 60
     private let flushBatchThreshold = 10
@@ -155,7 +160,90 @@ public final class DiagnosticTelemetryClient: @unchecked Sendable {
                 flushTimer = nil
             }
             lock.unlock()
+            if !newValue {
+                session.getAllTasks { tasks in
+                    for task in tasks { task.cancel() }
+                }
+            }
         }
+    }
+
+    /// Controls whether diagnostics attach stable device/account identity for 1-on-1 support (`false` by default).
+    /// When `false`, uploads use an ephemeral per-launch `anon-*` ID, coarse app category, and zero auth headers.
+    public var includeAccountIdentity: Bool {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return _includeAccountIdentity
+        }
+        set {
+            lock.lock()
+            _includeAccountIdentity = newValue
+            lock.unlock()
+        }
+    }
+
+    public static func coarseAppCategory(for bundleID: String) -> String {
+        let lower = bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower.isEmpty { return "unknown" }
+        if lower.contains("typezero") || lower.contains("dictazero") { return "own" }
+        if ["terminal", "iterm", "warp", "ghostty", "alacritty", "kitty"].contains(where: { lower.contains($0) }) {
+            return "terminal"
+        }
+        if ["xcode", "cursor", "vscode", "code", "zed", "antigravity", "jetbrains"].contains(where: { lower.contains($0) }) {
+            return "code"
+        }
+        if ["wechat", "xinwechat", "qq", "slack", "telegram", "discord", "lark", "feishu", "messages", "whatsapp", "dingtalk"].contains(where: { lower.contains($0) }) {
+            return "im"
+        }
+        if ["safari", "chrome", "firefox", "edgemac", "brave", "arc", "browser", "vivaldi", "opera"].contains(where: { lower.contains($0) }) {
+            return "browser"
+        }
+        if ["mail", "outlook", "spark", "mimestream", "word", "pages", "notes", "obsidian", "notion"].contains(where: { lower.contains($0) }) {
+            return "doc_mail"
+        }
+        return "other"
+    }
+
+    public func anonymizedEvent(_ event: DictationTelemetryEvent) -> DictationTelemetryEvent {
+        DictationTelemetryEvent(
+            ts: event.ts,
+            appVer: event.appVer,
+            appBuild: event.appBuild,
+            osVer: event.osVer,
+            arch: event.arch,
+            mode: event.mode,
+            asr: event.asr,
+            llmProvider: event.llmProvider,
+            model: event.model,
+            style: event.style,
+            hasCustomStyle: event.hasCustomStyle,
+            liveInline: event.liveInline,
+            warmStandby: event.warmStandby,
+            appBundle: Self.coarseAppCategory(for: event.appBundle),
+            gapSec: event.gapSec,
+            sameApp: event.sameApp,
+            dialogCtxChars: event.dialogCtxChars,
+            recentCtxChars: event.recentCtxChars,
+            precedingChars: event.precedingChars,
+            selectedChars: event.selectedChars,
+            asrRawChars: event.asrRawChars,
+            draftChars: event.draftChars,
+            emittedChars: event.emittedChars,
+            boxLen: event.boxLen,
+            finalChars: event.finalChars,
+            durationMs: event.durationMs,
+            asrMs: event.asrMs,
+            ttftMs: event.ttftMs,
+            llmTotalMs: event.llmTotalMs,
+            e2eMs: event.e2eMs,
+            fastPath: event.fastPath,
+            specStatus: event.specStatus,
+            guardHit: event.guardHit,
+            finalizeBranch: event.finalizeBranch,
+            landed: event.landed,
+            errorCode: event.errorCode
+        )
     }
 
     /// Strict ASCII identifier whitelist: strips any non-`[A-Za-z0-9._:/+-]` scalars so prose/CJK/tokens can never leak.
@@ -229,14 +317,15 @@ public final class DiagnosticTelemetryClient: @unchecked Sendable {
     }
 
     /// Encodes a strictly sanitized JSON upload payload (`deviceId` + `events`), exposed for unit testing.
-    public static func encodePayload(deviceId: String, events: [DictationTelemetryEvent]) -> Data? {
+    public static func encodePayload(deviceId: String, events: [DictationTelemetryEvent], anonymous: Bool = false) -> Data? {
         struct WireBody: Encodable {
             let deviceId: String
+            let anonymous: Bool?
             let events: [DictationTelemetryEvent]
         }
         let safeDevice = sanitizeIdentifier(deviceId, maxLen: 64)
         guard !safeDevice.isEmpty, !events.isEmpty else { return nil }
-        return try? JSONEncoder().encode(WireBody(deviceId: safeDevice, events: Array(events.prefix(30))))
+        return try? JSONEncoder().encode(WireBody(deviceId: safeDevice, anonymous: anonymous ? true : nil, events: Array(events.prefix(30))))
     }
 
     private func drainAndUploadBatch() {
@@ -248,22 +337,27 @@ public final class DiagnosticTelemetryClient: @unchecked Sendable {
             lock.unlock()
             return
         }
+        let attachIdentity = _includeAccountIdentity
         let batch = Array(pending.prefix(30))
         pending.removeFirst(batch.count)
         let hasMore = !pending.isEmpty
         lock.unlock()
 
+        let outgoingEvents = attachIdentity ? batch : batch.map { anonymizedEvent($0) }
+        let outgoingDeviceID = attachIdentity ? CloudAuthClient.persistentDeviceId : ephemeralAnonymousDeviceID
         guard let url = URL(string: Self.endpointURLString),
-              let body = Self.encodePayload(deviceId: CloudAuthClient.persistentDeviceId, events: batch) else {
+              let body = Self.encodePayload(deviceId: outgoingDeviceID, events: outgoingEvents, anonymous: !attachIdentity) else {
             return
         }
 
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let jwt = KeychainHelper.loadCloudJWT().trimmingCharacters(in: .whitespacesAndNewlines)
-        if !jwt.isEmpty {
-            req.setValue("Bearer \(jwt)", forHTTPHeaderField: "Authorization")
+        if attachIdentity {
+            let jwt = KeychainHelper.loadCloudJWT().trimmingCharacters(in: .whitespacesAndNewlines)
+            if !jwt.isEmpty {
+                req.setValue("Bearer \(jwt)", forHTTPHeaderField: "Authorization")
+            }
         }
         req.httpBody = body
 

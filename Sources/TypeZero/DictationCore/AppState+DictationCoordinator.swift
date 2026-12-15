@@ -6,6 +6,7 @@ import AppKit
 struct DictationSessionTestHooks {
     var permissionsOverride: (() -> (mic: Bool, speech: Bool, accessibility: Bool))? = nil
     var frontmostAppOverride: (() -> (bundleID: String, localizedName: String))? = nil
+    var currentFrontmostAppOverride: (() -> (pid: pid_t, bundleID: String))? = nil
     var captureContextOverride: (@Sendable () -> ActiveScreenContext)? = nil
     var onDuckerMute: (() -> Void)? = nil
     var onDuckerRestore: (() -> Void)? = nil
@@ -69,7 +70,7 @@ extension AppState {
         AudioLevelBus.shared.reset()
         liveInputSession?.abortBecauseUserSubmitted()
         liveInputSession = nil
-        petController.notifyDictationFinished()
+        petControllerIfLoaded?.notifyDictationFinished()
         phase = .idle
         ContextInjector.appendInjectionTrace("submitEnter app=\(activeContext.bundleID) stoppedLiveSession emitted=\(emitted.count)")
     }
@@ -98,7 +99,12 @@ extension AppState {
         if activeMode != .translate {
             if isTypingInsideOwnApp {
                 revertOwnAppSessionText()
-            } else if let emitted = liveInputSession?.currentText, !emitted.isEmpty {
+            } else if let emitted = liveInputSession?.currentText,
+                      !emitted.isEmpty,
+                      ContextInjector.isTargetAppStillFrontmost(
+                        for: activeContext,
+                        currentFrontApp: testHooks?.currentFrontmostAppOverride?() ?? testHooks?.frontmostAppOverride.map { (0, $0().bundleID) }
+                      ) {
                 ContextInjector.sendCleanBackspaces(count: emitted.count)
             }
         }
@@ -106,7 +112,7 @@ extension AppState {
         liveTranslationSourceDraft = ""
         liveTranslationSourceCorrected = false
         liveInputSession = nil
-        petController.notifyDictationFinished()
+        petControllerIfLoaded?.notifyDictationFinished()
         phase = .idle
         playSubtleCue("Funk", volume: 0.22)
     }
@@ -185,14 +191,17 @@ extension AppState {
 
         let frontBundle: String
         let frontName: String
+        let frontPID: pid_t
         if let appOverride = testHooks?.frontmostAppOverride {
             let info = appOverride()
             frontBundle = info.bundleID
             frontName = info.localizedName
+            frontPID = 0
         } else {
             let frontApp = NSWorkspace.shared.frontmostApplication
             frontBundle = frontApp?.bundleIdentifier ?? ""
             frontName = frontApp?.localizedName ?? ""
+            frontPID = frontApp?.processIdentifier ?? 0
         }
         let wantStylePreviewReplace = (requestedMode != .translate) && pendingStylePreviewVoiceCapture
         pendingStylePreviewVoiceCapture = false
@@ -224,7 +233,7 @@ extension AppState {
         lastOwnAppPetTypedText = ""
         liveTranslationSourceDraft = ""
         liveTranslationSourceCorrected = false
-        petController.notifyDictationStarted()
+        petControllerIfLoaded?.notifyDictationStarted()
         if isTypingInsideOwnApp {
             ownAppRoute = resolveOwnAppDictationRoute(forceStylePreviewReplace: wantStylePreviewReplace)
             isRecordingStylePreviewVoice = isStylePreviewCaptureActive
@@ -239,7 +248,8 @@ extension AppState {
             windowTitle: "",
             selectedText: "",
             precedingText: "",
-            hasFocusedTextInput: frontBundle != "com.apple.finder"
+            hasFocusedTextInput: frontBundle != "com.apple.finder",
+            targetPID: frontPID
         )
         activeContext = fastInitialContext
         activeMode = requestedMode
@@ -283,12 +293,13 @@ extension AppState {
             }
             return ""
         }()
-        let rawClip = (NSPasteboard.general.string(forType: .string) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let shortClipboardHint = (rawClip.count >= 2 && rawClip.count <= 42 && !rawClip.contains("\n")) ? rawClip : ""
+        let personalizationEnabled = llmConfig.personalization.isEnabled
+        let shortClipboardHint: String = (personalizationEnabled && llmConfig.personalization.allowClipboardContextHint)
+            ? Self.extractSafeClipboardContextHint(from: .general)
+            : ""
 
         // Immediate scene-aware hotword ranking + dialog_ctx from fast in-memory sources (<0.2ms) -> instant mic open!
         let immediateHint = ([frontName, shortClipboardHint, ownSandboxSnapshot] + recentSnippets).joined(separator: " ")
-        let personalizationEnabled = llmConfig.personalization.isEnabled
         var topTerms: [String]
         if personalizationEnabled {
             let liveCachedTerms = llmConfig.personalization.enableLiveScreenContext
@@ -306,7 +317,9 @@ extension AppState {
         } else {
             topTerms = PersonalLexiconStore.rankHotwords(from: entriesSnapshot, contextHint: immediateHint, limit: 64)
         }
-        if shortClipboardHint.count >= 2,
+        if personalizationEnabled,
+           llmConfig.personalization.allowClipboardContextHint,
+           shortClipboardHint.count >= 2,
            shortClipboardHint.count <= 14,
            !shortClipboardHint.contains(" "),
            !topTerms.contains(where: { $0.caseInsensitiveCompare(shortClipboardHint) == .orderedSame }) {
@@ -406,7 +419,7 @@ extension AppState {
                     audioDucker.restoreIfNeeded()
                 }
             }
-            petController.notifyDictationFinished()
+            petControllerIfLoaded?.notifyDictationFinished()
         }
         hotkeyMonitor.syncRecordingState(false)
         llmKeepAliveTask?.cancel()
@@ -819,12 +832,12 @@ extension AppState {
             }
         }
 
-        let e2eMs = Int((DispatchTime.now().uptimeNanoseconds - stopTriggeredAt.uptimeNanoseconds) / 1_000_000)
+        let prePasteMs = Int((DispatchTime.now().uptimeNanoseconds - stopTriggeredAt.uptimeNanoseconds) / 1_000_000)
         let polishGuardHit = usedFastPath ? "none" : polishEngine.lastPolishGuardHit
         let effectiveRecentCtxChars = (snapshotMode == .dictate && rawText.count < DictationCoreContract.shortUtteranceRecentContextMinCoreChars)
             ? 0
             : recentCtxCharsTotal
-        ContextInjector.appendInjectionTrace("timing provider=\(frozenConfig.selectedProvider.rawValue) model=\(frozenConfig.modelName) asr=\(asrSourceLabel) spec=\(specStatus) draft=\(specLaunchedDraft.count) chars=\(rawText.count) finalPreTrim=\(finalText.count) gapSec=\(activeSessionPrevGapSec) sameApp=\(activeSessionSameAppAsPrev ? 1 : 0) dialogCtx=\(activeSessionDialogCtxChars) recentCtx=\(effectiveRecentCtxChars) guard=\(polishGuardHit) asrMs=\(asrFinishMs) ttftMs=\(polishMs) llmTotalMs=\(llmTotalMs) e2ePrePasteMs=\(e2eMs) fastPath=\(usedFastPath)")
+        ContextInjector.appendInjectionTrace("timing provider=\(frozenConfig.selectedProvider.rawValue) model=\(frozenConfig.modelName) asr=\(asrSourceLabel) spec=\(specStatus) draft=\(specLaunchedDraft.count) chars=\(rawText.count) finalPreTrim=\(finalText.count) gapSec=\(activeSessionPrevGapSec) sameApp=\(activeSessionSameAppAsPrev ? 1 : 0) dialogCtx=\(activeSessionDialogCtxChars) recentCtx=\(effectiveRecentCtxChars) guard=\(polishGuardHit) asrMs=\(asrFinishMs) ttftMs=\(polishMs) llmTotalMs=\(llmTotalMs) e2ePrePasteMs=\(prePasteMs) fastPath=\(usedFastPath)")
 
         finalText = Self.applySearchBoxCompactTrimIfNeeded(
             finalText,
@@ -836,8 +849,9 @@ extension AppState {
         guard !finalText.isEmpty else {
             liveInputSession = nil
             if snapshotMode == .translate {
-                phase = .error(message: "翻译失败，请检查超级 VIP 或大模型配置")
-                scheduleIdleReset(after: 2.6)
+                let hasPreservedSource = !liveTranslationSourceDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                phase = .error(message: hasPreservedSource ? "翻译响应未完整返回，已保留识别原文，请重试" : "翻译失败，请检查超级 VIP 或大模型配置")
+                scheduleIdleReset(after: 2.8)
             } else {
                 phase = .idle
             }
@@ -875,7 +889,7 @@ extension AppState {
             lastOwnAppPetTypedText = finalText
             finalizeBranchName = isHomeSandboxRoute ? "ownAppSandbox" : "ownAppEditor"
         } else if didStreamViaSSE {
-            liveInputSession?.finishSSEPolishStream(with: finalText)
+            let sseLanded = liveInputSession?.finishSSEPolishStream(with: finalText) ?? false
             if let summary = liveInputSession?.lastFinalizeSummary {
                 finalizeBranchName = summary.branch
                 finalizeEmittedChars = summary.emittedChars
@@ -883,7 +897,7 @@ extension AppState {
             } else {
                 finalizeBranchName = "sseStream"
             }
-            landedInInput = true
+            landedInInput = sseLanded
         } else if llmConfig.enableLiveInlineTyping && activeMode == .dictate {
             landedInInput = liveInputSession?.finalizeAfterKeyRelease(with: finalText) ?? false
             if let summary = liveInputSession?.lastFinalizeSummary {
@@ -892,7 +906,29 @@ extension AppState {
                 finalizeBoxLen = summary.boxLen
             }
         } else {
-            let canEditNow = testHooks?.isEditableFocusOverride?() ?? (ContextInjector.isLikelyEditableFocusNow() || activeContext.hasFocusedTextInput)
+            let resolvedCurrentFront: (pid: pid_t, bundleID: String)? = {
+                if let curOverride = testHooks?.currentFrontmostAppOverride {
+                    return curOverride()
+                }
+                if let startOverride = testHooks?.frontmostAppOverride {
+                    return (0, startOverride().bundleID)
+                }
+                return nil
+            }()
+            let stillSameTargetApp = ContextInjector.isTargetAppStillFrontmost(
+                for: activeContext,
+                currentFrontApp: resolvedCurrentFront
+            )
+            let canEditNow: Bool
+            if !stillSameTargetApp {
+                canEditNow = false
+            } else if let editOverride = testHooks?.isEditableFocusOverride {
+                canEditNow = editOverride()
+            } else if testHooks == nil && ContextInjector.hasExplicitNonEditableFocusNow() {
+                canEditNow = false
+            } else {
+                canEditNow = ContextInjector.isLikelyEditableFocusNow() || activeContext.hasFocusedTextInput
+            }
             if canEditNow {
                 if let injectHook = testHooks?.onInjectTextAtCursor {
                     injectHook(finalText, activeContext)
@@ -906,10 +942,11 @@ extension AppState {
                 } else {
                     ContextInjector.saveToSafetyClipboard(finalText)
                 }
-                finalizeBranchName = "safetyClipboard"
+                finalizeBranchName = stillSameTargetApp ? "safetyClipboard" : "focusSwitchedSafety"
                 landedInInput = false
             }
         }
+        let e2eMs = Int((DispatchTime.now().uptimeNanoseconds - stopTriggeredAt.uptimeNanoseconds) / 1_000_000)
 
         let telemetryEvent = DictationTelemetryEvent(
             appVer: currentAppVersion,
@@ -989,9 +1026,16 @@ extension AppState {
             inputKind: activeContext.inputKind,
             siteHint: activeContext.siteHint.isEmpty ? nil : activeContext.siteHint
         )
-        history.insert(record, at: 0)
-        if history.count > 1000 {
-            history = Array(history.prefix(1000))
+        let retentionLimit = max(0, llmConfig.historyRetentionLimit)
+        if retentionLimit == 0 {
+            if !history.isEmpty {
+                history.removeAll()
+            }
+        } else {
+            history.insert(record, at: 0)
+            if history.count > retentionLimit {
+                history = Array(history.prefix(retentionLimit))
+            }
         }
         saveHistory()
         handleCompletedDictationForPersonalization(record: record, activeDomain: activeContext.sceneDomain)
@@ -1020,5 +1064,54 @@ extension AppState {
                 )
             }
         }
+    }
+
+    /// Extracts a non-sensitive proper-noun hint from pasteboard ONLY when explicitly opted in,
+    /// filtering out password-manager concealed items, OTP verification codes, API keys, tokens, URLs, and emails.
+    public static func extractSafeClipboardContextHint(from pasteboard: NSPasteboard) -> String {
+        let typeNames = (pasteboard.pasteboardItems ?? []).flatMap { $0.types.map(\.rawValue) }
+        let raw = pasteboard.string(forType: .string) ?? ""
+        return extractSafeClipboardContextHint(rawString: raw, typeNames: typeNames)
+    }
+
+    public static func extractSafeClipboardContextHint(rawString: String, typeNames: [String]) -> String {
+        let concealedMarkers = [
+            "concealedtype", "transienttype", "autogeneratedtype",
+            "onepassword", "transientpasteboardtype", "keeweb", "bitwarden", "keychain"
+        ]
+        for rawType in typeNames {
+            let lowerType = rawType.lowercased()
+            if concealedMarkers.contains(where: { lowerType.contains($0) }) {
+                return ""
+            }
+        }
+        let trimmed = rawString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2, trimmed.count <= 36,
+              !trimmed.contains("\n"), !trimmed.contains("\r"), !trimmed.contains("\t") else {
+            return ""
+        }
+        let lower = trimmed.lowercased()
+        let forbiddenPrefixes = ["sk-", "pk-", "ghp_", "gho_", "github_pat_", "gsk_", "aiza", "tz-", "tzv-", "eyj", "bearer ", "http://", "https://"]
+        if forbiddenPrefixes.contains(where: { lower.hasPrefix($0) }) || lower.contains("@") || lower.contains("://") {
+            return ""
+        }
+        let digitCount = trimmed.unicodeScalars.filter { CharacterSet.decimalDigits.contains($0) }.count
+        let nonSepCount = max(1, trimmed.filter { !$0.isWhitespace && $0 != "-" && $0 != "_" }.count)
+        if digitCount == nonSepCount || digitCount >= 4 || Double(digitCount) / Double(nonSepCount) >= 0.40 {
+            return ""
+        }
+        let isAllASCII = trimmed.unicodeScalars.allSatisfy(\.isASCII)
+        if isAllASCII && !trimmed.contains(" ") {
+            let hasUpper = trimmed.contains { $0.isUppercase }
+            let hasLower = trimmed.contains { $0.isLowercase }
+            let hasSymOrDigit = trimmed.contains { $0.isNumber || $0 == "_" || $0 == "-" || $0 == "+" || $0 == "/" || $0 == "=" }
+            if trimmed.count >= 12 && hasSymOrDigit && (hasUpper || hasLower) {
+                return ""
+            }
+            if trimmed.count >= 16 && hasUpper && hasLower {
+                return ""
+            }
+        }
+        return trimmed
     }
 }

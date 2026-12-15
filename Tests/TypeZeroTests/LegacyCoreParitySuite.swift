@@ -1089,10 +1089,12 @@ public enum SelfTestSuite {
 
         // Test: DirectAUHALMicCapture live hardware callback verification (guarantees non-zero PCM frames on Built-In Mic without touching Bluetooth HFP)
         var directAUHALPassed = true
-        var directAUHALDetail = "skipped (fast T1 mode; runs in T2/T3 via TZ_RUN_HARDWARE_AUDIO_TEST=1)"
-        if ProcessInfo.processInfo.environment["TZ_RUN_HARDWARE_AUDIO_TEST"] == "1",
-           StreamingASREngine.isMicrophoneAuthorized,
-           let builtInMicID = StreamingASREngine.findLiveBuiltInInputDeviceID() {
+        let directAUHALDetail: String
+        if ProcessInfo.processInfo.environment["TZ_RUN_HARDWARE_AUDIO_TEST"] != "1" {
+            directAUHALDetail = "skipped (TZ_RUN_HARDWARE_AUDIO_TEST!=1; fast T1 mode)"
+        } else if !StreamingASREngine.isMicrophoneAuthorized {
+            directAUHALDetail = "skipped (microphone permission not authorized on runner)"
+        } else if let builtInMicID = StreamingASREngine.findLiveBuiltInInputDeviceID() {
             let countLock = NSLock()
             var cbCount = 0
             var totalFrames = 0
@@ -1118,6 +1120,8 @@ public enum SelfTestSuite {
                 directAUHALPassed = false
                 directAUHALDetail = "error=\(error.localizedDescription)"
             }
+        } else {
+            directAUHALDetail = "skipped (no built-in input device on runner)"
         }
         expect(
             directAUHALPassed,
@@ -1932,14 +1936,20 @@ public enum SelfTestSuite {
             isPunctuatedCloudASR: true
         )
         expect(
-            defaultStructuredSys.contains("同一块说同一件事，不同事必须分开")
+            defaultStructuredSys.contains("格式塔接近律")
+                && defaultStructuredSys.contains("同义同段，同类分条，异类分块")
+                && defaultStructuredSys.contains("只有一句完整短话或单个提问时保持单行紧凑，不硬拆、不回答")
+                && defaultStructuredSys.contains("1. 前端：")
+                && defaultStructuredSys.contains("2. 后台：")
+                && !defaultStructuredSys.contains("前端这边：")
+                && !defaultStructuredSys.contains("后台这块：")
                 && defaultStructuredSys.contains("信息零删减，表达要收紧")
                 && defaultStructuredSys.contains("改口以后面为准")
                 && (dsPayload["temperature"] as? Double) == 0.15
                 && bypassUltraShort
                 && !bypassFillerShort
                 && !bypassMediumSentence,
-            "Deep polish defaults enforce semantic blank-line blocks, strict filler removal, tightened bypass guard, and deterministic 0.15 temperature"
+            "Deep polish defaults enforce semantic blank-line blocks, short-sentence protection, clean example fillers, strict filler removal, tightened bypass guard, and deterministic 0.15 temperature"
         )
 
         print("==> Summary: \(passed) passed, \(failed) failed.")
