@@ -540,7 +540,12 @@ async function getLatestReleaseManifest(
   const now = Date.now();
   const ageMs = state.fetchedAt > 0 ? now - state.fetchedAt : Infinity;
   const isStale = !state.manifest || ageMs >= VERSION_CACHE_TTL_MS;
-  const withinForceCooldown = Boolean(state.manifest && ageMs < Math.max(0, Number(minForceRefreshIntervalMs)));
+  const cachedHasValidMacSha = /^[a-f0-9]{64}$/i.test(String(state.manifest?.macos?.sha256 || ""));
+  const withinForceCooldown = Boolean(
+    state.manifest &&
+      cachedHasValidMacSha &&
+      ageMs < Math.max(0, Number(minForceRefreshIntervalMs)),
+  );
 
   if (waitSync) {
     if (withinForceCooldown && !state.inflight) {

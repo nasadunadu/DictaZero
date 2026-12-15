@@ -2812,11 +2812,18 @@ public final class PolishEngine {
         "无论", "无比", "无数", "无疑", "无奈", "无聊", "无辜", "无所谓", "无微不至", "一往无前",
         // Compounds containing "没" (mò)
         "沉没", "淹没", "没收", "出没", "罚没", "辱没", "覆没", "埋没", "湮没", "没落",
-        // Compounds containing "禁" / "不" / idioms with affirmative polarity
+        // Compounds containing "禁" / "不" / "否" / "非" with non-negative or discourse-connector semantics
         "不禁", "紫禁城", "禁区", "门禁", "监禁", "拘禁",
+        "不仅", "不但", "不光", "不单", "不止", "不论", "不如", "不然", "不久", "不足", "不时", "不免", "不外乎",
         "不妨", "不料", "不愧", "不惜", "不凡", "不俗", "不菲", "不懈", "不朽",
-        "不好意思", "不客气", "不见不散", "不知不觉", "不约而同", "迫不及待", "好不容易", "是否"
+        "不好意思", "不客气", "不见不散", "不知不觉", "不约而同", "迫不及待", "好不容易",
+        "否则", "除非", "是否"
     ]
+
+    /// Context-sensitive non-negative `不+X` patterns using negative lookaheads so genuine negations sharing the same
+    /// 2-char prefix ("不同意", "不少于", "不安全", "不安装", "不安排", "不满足", "不管用", "不过关", "不错过") remain protected.
+    private static let nonNegativeContextualPattern: String =
+        #"不过(?!关|审|期|去)|不错(?!过)|不同(?!意)|不断(?!网|电|连|流|供)|不少(?!于)|不管(?!用)|不安(?!全|装|排|静|定|稳)|不满(?!足|十八|二十|周岁|\d)|不难(?=发现|看出|理解|想象)"#
 
     private static func normalizeAndCountNegations(_ text: String) -> Int {
         var cleaned = replaceRegex(
@@ -2825,6 +2832,7 @@ public final class PolishEngine {
             template: " "
         )
         cleaned = cleaned.replacingOccurrences(of: "不对", with: " ")
+        cleaned = replaceRegex(in: cleaned, pattern: nonNegativeContextualPattern, template: " ")
         for word in nonNegativeLexicalCompounds {
             cleaned = cleaned.replacingOccurrences(of: word, with: " ")
         }

@@ -276,22 +276,24 @@ describe("Secondary Audit v0.7.5 — Cloud Accounting, Pruning, Mail, SSE/WS & P
   it("skips ASR billing when upstream returns Volcengine 0x0F binary error frame and throttles /api/version?sync=1 GitHub API calls", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tz-audit-r2-"));
     let ghLatestHits = 0;
+    let serveValidSha = false;
 
     const mockUpstream = http.createServer((req, res) => {
       if (req.url.startsWith("/repos/") && req.url.endsWith("/releases/latest")) {
         ghLatestHits += 1;
+        const macSha = serveValidSha ? "a".repeat(64) : "";
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({
           tag_name: "v0.7.5",
           name: "DictaZero v0.7.5",
-          body: "SHA256: " + "a".repeat(64),
+          body: macSha ? `SHA256: ${macSha}` : "Release uploading...",
           html_url: "https://github.com/example/releases/tag/v0.7.5",
           assets: [
             {
               name: "TypeZero-v0.7.5-macOS-arm64.dmg",
               size: 123456,
               browser_download_url: "https://github.com/example/TypeZero-v0.7.5-macOS-arm64.dmg",
-              digest: "sha256:" + "a".repeat(64),
+              ...(macSha ? { digest: `sha256:${macSha}` } : {}),
             },
             {
               name: "TypeZero-v0.7.5-Windows-x64-setup.exe",
@@ -329,14 +331,22 @@ describe("Secondary Audit v0.7.5 — Cloud Accounting, Pruning, Mail, SSE/WS & P
     const base = `http://127.0.0.1:${gwPort}`;
 
     try {
-      // 1. Rapid repeated /api/version?sync=1&refresh=1 calls within cooldown window must hit GitHub API only ONCE
+      // 1a. When cached manifest lacks macOS SHA-256, sync=1 MUST bypass cooldown so newly uploaded SHA self-heals immediately
+      const vrEmpty = await fetch(`${base}/api/version?sync=1&refresh=1`);
+      assert.equal(vrEmpty.status, 200);
+      assert.equal((await vrEmpty.json()).macos.sha256, "");
+      assert.equal(ghLatestHits, 1);
+
+      // Asset finishes uploading SHA-256 -> immediate sync=1 self-heals without waiting 65s; subsequent calls ARE throttled!
+      serveValidSha = true;
       for (let i = 0; i < 5; i += 1) {
         const vr = await fetch(`${base}/api/version?sync=1&refresh=1`);
         assert.equal(vr.status, 200);
         const vj = await vr.json();
         assert.equal(vj.version, "0.7.5");
+        assert.equal(vj.macos.sha256, "a".repeat(64));
       }
-      assert.equal(ghLatestHits, 1, "Repeated /api/version?sync=1&refresh=1 within cooldown must not spam GitHub API");
+      assert.equal(ghLatestHits, 2, "Once valid SHA-256 is cached, repeated sync=1&refresh=1 calls within cooldown are throttled");
 
       // 2. Upstream Volcengine 0x0F binary error frame followed by 1000 close must NOT deduct user balance
       const { user } = gw.db.upsertUserAndMaybeGrantTrial({

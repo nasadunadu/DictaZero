@@ -544,6 +544,51 @@ struct SecondaryAuditV075RegressionTests {
                 llmOutput: "明天开会切勿迟到或早退。"
             ).guardHit == "none"
         )
+
+        // 2c. Common "不 + X" / "否则 / 除非" discourse connectors & adjectives ("不过->但", "不错->很好", "不同->各", "不断->持续") must NOT false-rollback
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "不过我觉得这个方向可以。",
+                llmOutput: "但我觉得这个方向可以。"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "这个方案不错，不少同事反馈体验很好。",
+                llmOutput: "这个方案很好，许多同事反馈体验很好。"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "不同部门的权限要分开，我们也在不断优化。",
+                llmOutput: "各部门的权限要分开，我们也在持续优化。"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "不仅速度快，而且不管怎样都得先改，否则除非重做，不然不久就会因为经验不足引起不安和不满。",
+                llmOutput: "既速度快，且无论如何都得先改，要是不重做，很快就会因欠缺经验带来顾虑与意见。"
+            ).guardHit == "none"
+        )
+        // Prefix-collision safety: "不同意 / 不安全 / 不满足 / 不少于" must STILL be protected as genuine negations!
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "我不同意现在发布这个版本。",
+                llmOutput: "我同意现在发布这个版本。"
+            ).guardHit == "negationGuard"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "直接跳过校验很不安全，还不满足上线条件。",
+                llmOutput: "直接跳过校验非常安全，已经满足上线条件。"
+            ).guardHit == "negationGuard"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "首期测试样本不少于五百条。",
+                llmOutput: "首期测试样本五百条。"
+            ).guardHit == "negationGuard"
+        )
     }
 
     @Test("Oversize clipboard routes short vs long text, long-box fuzzy merge protects early paragraphs, and Keychain errors surface cleanly")
