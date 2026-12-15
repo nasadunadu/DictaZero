@@ -345,9 +345,11 @@ struct SecondaryAuditV075RegressionTests {
 
         var reachedMountAfterMirrorVerify = false
         do {
-            _ = try await AppUpdater.downloadAndInstallMacOSUpdate(manifest: manifest, urlSession: session) { _, _ in }
+            let installedInPlace = try await AppUpdater.downloadAndInstallMacOSUpdate(manifest: manifest, urlSession: session) { _, _ in }
+            // On clean CI runners without `/Applications/TypeZero.app`, passing mirror #2 SHA-256 verification returns `false` cleanly.
+            reachedMountAfterMirrorVerify = (installedInPlace == false)
         } catch AppUpdaterError.mountFailed {
-            // Synthetic non-DMG bytes passed SHA-256 verification on mirror #2 and reached hdiutil mount!
+            // When `/Applications/TypeZero.app` exists, synthetic non-DMG bytes pass SHA-256 verification on mirror #2 and reach hdiutil mount!
             reachedMountAfterMirrorVerify = true
         }
         #expect(primaryHits.value == 1)
