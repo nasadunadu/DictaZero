@@ -2697,6 +2697,13 @@ async function createApp(customDbPath, options = {}) {
     });
   });
 
+  server.on("close", () => {
+    if (db.saveTimer) {
+      clearTimeout(db.saveTimer);
+      db.saveTimer = null;
+    }
+  });
+
   return { app, server, db, signJwt, hashOtp, notifyFeishuVoucherExhausted, evaluateUserTrial, checkAndDispatchBudgetAlerts };
 }
 

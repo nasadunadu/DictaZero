@@ -59,11 +59,14 @@ describe("Secondary Audit v0.7.5 — Cloud Accounting, Pruning, Mail, SSE/WS & P
 
       // Persist & reload fresh CloudDB instance -> cumulative spend & setSetting/getSetting survive restart!
       db.setSetting("cached_version_manifest_json", JSON.stringify({ ok: true, version: "0.7.5" }));
+      db.flushSync();
       const reloaded = await new CloudDB(dbFile).init();
       const afterRestart = reloaded.getBudgetSnapshot();
       assert.equal(afterRestart.totalSpentMicroCny, 100_000_000);
       assert.equal(afterRestart.withinBudget, false);
       assert.deepEqual(JSON.parse(reloaded.getSetting("cached_version_manifest_json", "{}")), { ok: true, version: "0.7.5" });
+      reloaded.close();
+      db.close();
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -91,6 +94,7 @@ describe("Secondary Audit v0.7.5 — Cloud Accounting, Pruning, Mail, SSE/WS & P
       assert.equal(Number(otpRows.cnt), 0, "mailer=null must not insert orphan unused OTP records");
     } finally {
       await new Promise((r) => unconfigured.server.close(r));
+      unconfigured.db.close();
     }
 
     // 2. Permanent 550 mailbox rejection -> must NOT retry (1 call only) and must release cooldown
@@ -115,6 +119,7 @@ describe("Secondary Audit v0.7.5 — Cloud Accounting, Pruning, Mail, SSE/WS & P
       assert.equal(sendCalls, 1, "Permanent 5xx SMTP failure must not wastefully retry");
     } finally {
       await new Promise((r) => configured.server.close(r));
+      configured.db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
@@ -269,6 +274,7 @@ describe("Secondary Audit v0.7.5 — Cloud Accounting, Pruning, Mail, SSE/WS & P
         new Promise((r) => gw.server.close(r)),
         new Promise((r) => upstreamServer.close(r)),
       ]);
+      gw.db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
@@ -390,6 +396,7 @@ describe("Secondary Audit v0.7.5 — Cloud Accounting, Pruning, Mail, SSE/WS & P
         new Promise((r) => gw.server.close(r)),
         new Promise((r) => mockUpstream.close(r)),
       ]);
+      gw.db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
@@ -576,6 +583,8 @@ describe("Secondary Audit v0.7.5 — Cloud Accounting, Pruning, Mail, SSE/WS & P
         new Promise((r) => ghMock.close(r)),
         new Promise((r) => coldGhMock.close(r)),
       ]);
+      gw1.db.close();
+      gwCold.db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
