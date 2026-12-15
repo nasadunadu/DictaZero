@@ -2465,15 +2465,20 @@ public final class PolishEngine {
         }
 
         let rawNumProfile = extractFactualNumberProfile(inTrim)
-        if !rawNumProfile.hardNumbers.isEmpty || rawNumProfile.hasOptionalIndefiniteOne {
+        if !rawNumProfile.hardNumbers.isEmpty || rawNumProfile.hasOptionalIndefiniteOne || rawNumProfile.hasOptionalDualTwo {
             let outNumProfile = extractFactualNumberProfile(outTrim)
             let rawHard = Set(rawNumProfile.hardNumbers)
             let outHard = Set(outNumProfile.hardNumbers)
-            let rawAllowed = rawNumProfile.hasOptionalIndefiniteOne ? rawHard.union(["1"]) : rawHard
-            let outPresent = outNumProfile.hasOptionalIndefiniteOne ? outHard.union(["1"]) : outHard
+            var rawAllowed = rawHard
+            if rawNumProfile.hasOptionalIndefiniteOne { rawAllowed.insert("1") }
+            if rawNumProfile.hasOptionalDualTwo { rawAllowed.insert("2") }
+            var outPresent = outHard
+            if outNumProfile.hasOptionalIndefiniteOne { outPresent.insert("1") }
+            if outNumProfile.hasOptionalDualTwo { outPresent.insert("2") }
             let numbersOK: Bool
             if selfRepairDetected {
-                let hasValidRepairTarget = !outPresent.isEmpty || (rawHard.isEmpty && rawNumProfile.hasOptionalIndefiniteOne)
+                let hasValidRepairTarget = !outPresent.isEmpty
+                    || (rawHard.isEmpty && (rawNumProfile.hasOptionalIndefiniteOne || rawNumProfile.hasOptionalDualTwo))
                 numbersOK = hasValidRepairTarget && outHard.isSubset(of: rawAllowed)
             } else {
                 numbersOK = rawHard.isSubset(of: outPresent) && outHard.isSubset(of: rawAllowed)
@@ -2524,12 +2529,27 @@ public final class PolishEngine {
     private static let nonNumericChineseYiCompounds: [String] = [
         "一下", "一起", "一定", "一般", "一直", "一样", "一些", "一会儿", "一旦",
         "一再", "一共", "一律", "一致", "一并", "一面", "一边", "万一", "唯一", "统一",
-        "一会", "一概", "一向", "一味", "一时", "一带", "一齐", "一览", "一贯", "一回事", "一不小心"
+        "一会", "一概", "一向", "一味", "一时", "一带", "一齐", "一览", "一贯", "一回事", "一不小心",
+        "进一步", "一块儿", "一部分", "一度", "一同", "一早", "一旁", "一侧", "一头", "一方面", "另一方面",
+        "一步步", "一步一步", "一步到位", "一步登天", "一目了然", "一帆风顺", "一败涂地", "一席之地", "一锤定音",
+        "一刀切", "一成不变", "一无所有", "一窍不通", "一模一样", "一塌糊涂", "一清二楚", "一干二净", "一知半解",
+        "一针见血", "一劳永逸", "一举两得", "一石二鸟", "一分为二", "一五一十", "独一无二", "说一不二", "数一数二",
+        "略知一二", "举一反三", "接二连三", "三言两语", "三心二意", "三三两两", "朝三暮四", "丢三落四", "推三阻四",
+        "隔三差五", "三下五除二", "不管三七二十一", "四面八方", "五花八门", "乱七八糟", "七嘴八舌", "七上八下",
+        "横七竖八", "杂七杂八", "十有八九", "十拿九稳", "十全十美", "九牛一毛", "九九八十一", "百发百中",
+        "百里挑一", "万里挑一", "万无一失", "千方百计", "成千上万", "千千万万", "零零散散", "零零碎碎"
     ]
 
     public struct FactualNumberProfile: Sendable, Equatable {
         public let hardNumbers: [String]
         public let hasOptionalIndefiniteOne: Bool
+        public let hasOptionalDualTwo: Bool
+
+        public init(hardNumbers: [String], hasOptionalIndefiniteOne: Bool, hasOptionalDualTwo: Bool = false) {
+            self.hardNumbers = hardNumbers
+            self.hasOptionalIndefiniteOne = hasOptionalIndefiniteOne
+            self.hasOptionalDualTwo = hasOptionalDualTwo
+        }
     }
 
     public static func extractCanonicalFactualNumbers(_ text: String) -> [String] {
@@ -2542,11 +2562,67 @@ public final class PolishEngine {
             pattern: #"(?i)\bv\d+(?:\.\d+)+(?:-[a-z0-9.]+)?\b|\b\d+(?:\.\d+){2,}(?:-[a-z0-9.]+)?\b"#,
             template: " "
         )
-        working = replaceRegex(in: working, pattern: #"(?m)^\s*\d+[.、)\]]\s+"#, template: " ")
-        working = replaceRegex(in: working, pattern: #"(?:^|[\s，。；：])[（(]\d+[)）]"#, template: " ")
+        // Mask fixed alphanumeric technical tokens (e.g. homophone fixes "必途必" -> "B2B", "外部三" -> "Web3")
         working = replaceRegex(
             in: working,
-            pattern: #"第[一二三四五六七八九十百\d]+(?:个|件事|件|条|点|步|项|部分|方面|块|阶段|次|位|轮|天|周|月|年)?"#,
+            pattern: #"(?i)\b(?:b2b|b2c|c2c|o2o|p2p|web3|mp3|mp4|h264|h265|arm64|x86_64|x86|x64|base64|sha256|sha512|md5|utf-?8|utf-?16|ipv4|ipv6|http/?2|http/?3|deepseek-v\d+|3d|2d)\b"#,
+            template: " "
+        )
+
+        var results: [String] = []
+        // Extract quarters ("第三季度" / "第 3 季度" / "Q3") symmetrically into canonical "q:1".."q:4" before ordinal masking
+        if let qRegex = try? NSRegularExpression(pattern: #"(?i)(?:第\s*([一二三四1-4])\s*季度|\bQ([1-4])\b)"#) {
+            let qMap: [String: String] = [
+                "一": "1", "1": "1", "二": "2", "2": "2", "三": "3", "3": "3", "四": "4", "4": "4"
+            ]
+            let matches = qRegex.matches(in: working, range: NSRange(working.startIndex..<working.endIndex, in: working)).reversed()
+            for m in matches {
+                guard let fullR = Range(m.range, in: working) else { continue }
+                let dRange = Range(m.range(at: 1), in: working) ?? Range(m.range(at: 2), in: working)
+                if let dr = dRange, let code = qMap[String(working[dr])] {
+                    results.append("q:\(code)")
+                    working.replaceSubrange(fullR, with: " ")
+                }
+            }
+        }
+
+        // Mask structural list & heading markers:
+        // 1) Line-start numbered items ("1. 前端", "1、前端", "1）前端", "1) 前端", "- 1. 前端")
+        working = replaceRegex(
+            in: working,
+            pattern: #"(?m)^\s*(?:[-*•]\s*)?[1-9]\d?\s*(?:[、）\]]|[.)](?!\d))[ \t]*(?=[^\s\d零〇一二两三四五六七八九十百千万亿])"#,
+            template: " "
+        )
+        // 2) Inline list items using unambiguous Chinese/paren delimiters ("包括：1、场景，2、选词" / "：1）场景；2）选词")
+        working = replaceRegex(
+            in: working,
+            pattern: #"[：:；;，,]\s*[1-9]\d?\s*[、）)\]][ \t]*(?=[^\s\d零〇一二两三四五六七八九十百千万亿])"#,
+            template: " "
+        )
+        // 3) Inline "1. xxx；2. xxx" lists (only when both "1." and "2." co-occur, never masking English "Cost: 5. Please pay.")
+        if replaceRegex(in: working, pattern: #"(?:^|[：:；;，,\s])1\.(?!\d).{1,160}[：:；;，,\s]2\.(?!\d)"#, template: "§") != working {
+            working = replaceRegex(
+                in: working,
+                pattern: #"[：:；;，,]\s*[1-9]\d?\.(?!\d)[ \t]*(?=[^\s\d零〇一二两三四五六七八九十百千万亿])"#,
+                template: " "
+            )
+        }
+        // 4) Parenthesized list markers "(1)" / "（1）" / "（一）" and line-start Chinese section headers "一、背景"
+        working = replaceRegex(
+            in: working,
+            pattern: #"(?:^|[\s，。；：,;:!\?！？])[（(]\s*(?:[1-9]\d?|[一二三四五六七八九十]{1,2})\s*[)）]"#,
+            template: " "
+        )
+        working = replaceRegex(
+            in: working,
+            pattern: #"(?m)^\s*[一二三四五六七八九十]{1,2}[、.](?![\d零〇一二两三四五六七八九十百千万亿])[ \t]*(?=\S)"#,
+            template: " "
+        )
+
+        // Mask ordinals with optional Pangu spaces around digits ("第一步" == "第 1 步", "第一个" == "第 1 个", "第一关" == "第 1 关")
+        working = replaceRegex(
+            in: working,
+            pattern: #"第\s*[零〇一二两三四五六七八九十百千\d]+\s*(?:件事|部分|方面|阶段|版本|章节|回合|梯队|层级|优先级|[个件条点步项块次位轮天周月年关环层版期批波名章篇节行页代级类组桌排号楼室站])?"#,
             template: " "
         )
         // Mask Mandarin degree adverb "十分" ("very") while preserving "十分钟", "十分之一", "得十分。"
@@ -2560,23 +2636,43 @@ public final class PolishEngine {
         for word in nonNumericChineseYiCompounds {
             working = working.replacingOccurrences(of: word, with: " ")
         }
+        // Mask Mandarin "V一V" verb reduplications ("看一看" -> "看看", "分一分" -> "拆分", "点一点" -> "点下")
+        working = replaceRegex(
+            in: working,
+            pattern: #"(?<![零〇一二两三四五六七八九十百千万亿\d])(\p{Han})一\1"#,
+            template: " "
+        )
 
-        var results: [String] = []
+        let dualSynonymPattern = #"双(?:模型|引擎|通道|模式|平台|版本|系统|架构|实例|节点|线程|进程|屏幕?|端|方|边|侧|向|轨|线|核|卡|语|份|倍|重|周|月|人|雄|赢)"#
+        let sawOptionalDualTwo = replaceRegex(in: working, pattern: dualSynonymPattern, template: "§") != working
+
         working = extractAndMaskClockAndHalfExpressions(from: working, into: &results)
+        working = normalizeSpokenNumericExpressions(working)
 
-        // Spoken Mandarin indefinite singular "一 + general classifier" ("一个想法" -> "个想法", "试一次" -> "试下", "看一眼" -> "看下")
-        // is optional in polished prose, whereas mutating it to another number ("三个想法") must still be blocked.
-        let indefiniteOnePattern = #"(?<![零〇一二两三四五六七八九十百千万亿点第\d])一(?=[个位次件条名种类番阵眼趟遍顿场门桩把口声句段篇份项套])"#
+        // Spoken Mandarin demonstrative singulars ("这一关" <-> "这关" / "这 1 关", "前端这一块" -> "前端", "每一次" -> "每次")
+        // and indefinite singular "一 + countable classifier" ("一个想法" -> "个想法", "截了一张图" -> "截了张图", "一人一百" -> "每人 100")
+        // are optional in polished prose, whereas mutating them to another number ("三个想法" / "这两块") must still be blocked.
+        let demonstrativeOnePattern = #"(?<![零〇一二两三四五六七八九十百千万亿点第\d])(?:这|那|每|同|某|哪|另)\s*(?:一|1)(?![\d零〇一二两三四五六七八九十百千万亿]|[.点]\d|\s*[万亿千百十])"#
+        let beforeDemoMask = working
+        working = replaceRegex(in: working, pattern: demonstrativeOnePattern, template: " ")
+        let sawDemoOne = (working != beforeDemoMask)
+
+        let countableClassifiers = #"个位次件条名种类番阵眼趟遍顿场门桩把口声句段篇份项套张本支台部家处层轮波笔款间座辆根颗片只页行版期批单关环步招道题科封首幅顶盏艘架列栋幢扇盒瓶杯碗盘箱包袋双对副群伙帮串束朵棵株粒滴人"#
+        let indefiniteOnePattern = #"(?<![零〇一二两三四五六七八九十百千万亿点第\d])一(?=[\#(countableClassifiers)])"#
         let beforeIndefiniteMask = working
         working = replaceRegex(in: working, pattern: indefiniteOnePattern, template: " ")
-        let sawOptionalIndefiniteOne = (working != beforeIndefiniteMask)
+        let sawOptionalIndefiniteOne = sawDemoOne || (working != beforeIndefiniteMask)
 
-        let measuredUnitClass = #"[元块角毛分万亿千百年月日号周天岁个位名条件事次倍折%度米克斤吨页行版期层楼室秒点套种类批轮波笔单份篇章节目段句场顿趟遍款项步处家座间辆台部张本支根颗片只]|小时|分钟|星期|美元|人民币|公里"#
+        let measuredUnitClass = #"[\#(countableClassifiers)元块角毛分万亿千百年月日号周天岁事倍折%度米克斤吨楼室秒点成]|小时|分钟|星期|美元|人民币|公里"#
         // Real factual Chinese numerals begin with `[零〇一二两三四五六七八九十]` (never bare `[百千万亿]` like "千万不要").
         // Decimal `点` requires at least one Chinese digit after `点` so clock/point phrases like "三点开会" match `"三"` via `measuredUnitClass`.
         let tokenPattern = #"\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*[万亿千百]?|\d+(?:\.\d+)?\s*[万亿千百]?|[零〇一二两三四五六七八九十](?:[零〇一二两三四五六七八九十百千万亿]+|点[零〇一二三四五六七八九]+[万亿千百]?)|[零〇一二两三四五六七八九十](?=\#(measuredUnitClass))"#
         guard let regex = try? NSRegularExpression(pattern: tokenPattern) else {
-            return FactualNumberProfile(hardNumbers: results, hasOptionalIndefiniteOne: sawOptionalIndefiniteOne)
+            return FactualNumberProfile(
+                hardNumbers: results,
+                hasOptionalIndefiniteOne: sawOptionalIndefiniteOne,
+                hasOptionalDualTwo: sawOptionalDualTwo
+            )
         }
         let nsRange = NSRange(working.startIndex..<working.endIndex, in: working)
         for match in regex.matches(in: working, range: nsRange) {
@@ -2586,7 +2682,113 @@ public final class PolishEngine {
                 results.append(canonical)
             }
         }
-        return FactualNumberProfile(hardNumbers: results, hasOptionalIndefiniteOne: sawOptionalIndefiniteOne)
+        return FactualNumberProfile(
+            hardNumbers: results,
+            hasOptionalIndefiniteOne: sawOptionalIndefiniteOne,
+            hasOptionalDualTwo: sawOptionalDualTwo
+        )
+    }
+
+    private static func normalizeSpokenNumericExpressions(_ input: String) -> String {
+        var text = input
+
+        // 1. Spoken Chinese percentages: "百分之五" -> " 5% ", "百分之零点五" -> " 零点五% " (symmetric with "5%" / "0.5%")
+        text = replaceRegex(
+            in: text,
+            pattern: #"百分之([零〇一二两三四五六七八九十百千万\d]+(?:点[零〇一二三四五六七八九\d]+)?)"#,
+            template: " $1% "
+        )
+
+        // 2. Spoken unit-middle decimal shorthand: "一块五" -> " 1.5元 ", "两米八" -> " 2.8米 " (excludes "一块五毛")
+        let digitCharMap: [Character: Int] = [
+            "零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+            "五": 5, "六": 6, "七": 7, "八": 8, "九": 9
+        ]
+        if let midUnitRegex = try? NSRegularExpression(pattern: #"([零〇一二两三四五六七八九十]{1,3}|\d+)[块元米斤里]([一二三四五六七八九])(?![毛角分十百千万亿\d])"#) {
+            let matches = midUnitRegex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).reversed()
+            for m in matches {
+                guard let fullR = Range(m.range, in: text),
+                      let intR = Range(m.range(at: 1), in: text),
+                      let fracR = Range(m.range(at: 2), in: text),
+                      let intCanon = canonicalizeNumberToken(String(text[intR])),
+                      let fracCh = text[fracR].first,
+                      let fracVal = digitCharMap[fracCh] else { continue }
+                text.replaceSubrange(fullR, with: " \(intCanon).\(fracVal)元 ")
+            }
+        }
+
+        // 3. Arabic shared-scale ranges: "2~3 万" / "30-40 万" / "2 到 3 千" -> " 2万 3万 " / " 30万 40万 "
+        text = replaceRegex(
+            in: text,
+            pattern: #"(\d+(?:\.\d+)?)\s*(?:[~～\-—]|至|到)\s*(\d+(?:\.\d+)?)\s*([万亿千百])"#,
+            template: " $1$3 $2$3 "
+        )
+
+        // 4. Mandarin spoken approximate adjacent pairs ("两三个" <-> "2~3 个", "三四十万" <-> "30~40 万", "两三千" <-> "2~3 千")
+        func splitApproxPair(_ pair: Substring) -> (Int, Int)? {
+            let arr = Array(pair)
+            guard arr.count == 2, let a = digitCharMap[arr[0]], let b = digitCharMap[arr[1]] else { return nil }
+            return (a, b)
+        }
+
+        // 4a. Pair + 十 + optional [万亿] ("一二十", "二三十", "三四十万")
+        if let tenPairRegex = try? NSRegularExpression(pattern: #"(?<![零〇一二两三四五六七八九十百千万亿点\d])(一[二两]|[二两]三|三[四五]|四五|五六|六七|七八|八九)十([万亿])?"#) {
+            let matches = tenPairRegex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).reversed()
+            for m in matches {
+                guard let fullR = Range(m.range, in: text),
+                      let pairR = Range(m.range(at: 1), in: text),
+                      let (a, b) = splitApproxPair(text[pairR]) else { continue }
+                let big = Range(m.range(at: 2), in: text).map { String(text[$0]) } ?? ""
+                text.replaceSubrange(fullR, with: " \(a * 10)\(big) \(b * 10)\(big) ")
+            }
+        }
+
+        // 4b. Pair + optional 个 + [百千万亿] ("一两百", "两三千", "三五万", "一两个亿")
+        if let scalePairRegex = try? NSRegularExpression(pattern: #"(?<![零〇一二两三四五六七八九十百千万亿点\d])(一[二两]|[二两]三|三[四五]|四五|五六|六七|七八|八九)(?:个)?([百千万亿])"#) {
+            let matches = scalePairRegex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).reversed()
+            for m in matches {
+                guard let fullR = Range(m.range, in: text),
+                      let pairR = Range(m.range(at: 1), in: text),
+                      let unitR = Range(m.range(at: 2), in: text),
+                      let (a, b) = splitApproxPair(text[pairR]) else { continue }
+                let u = String(text[unitR])
+                text.replaceSubrange(fullR, with: " \(a)\(u) \(b)\(u) ")
+            }
+        }
+
+        // 4c. [X]十 + Pair ("十一二个", "十五六个", "二十三四个")
+        if let postTenPairRegex = try? NSRegularExpression(pattern: #"([一二三四五六七八九]?十)(一[二两]|[二两]三|三[四五]|四五|五六|六七|七八|八九)(?!\s*[年号室楼届十百千万亿])"#) {
+            let matches = postTenPairRegex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).reversed()
+            for m in matches {
+                guard let fullR = Range(m.range, in: text),
+                      let preR = Range(m.range(at: 1), in: text),
+                      let pairR = Range(m.range(at: 2), in: text),
+                      let baseStr = canonicalizeNumberToken(String(text[preR])),
+                      let baseVal = Int(baseStr),
+                      let (a, b) = splitApproxPair(text[pairR]) else { continue }
+                text.replaceSubrange(fullR, with: " \(baseVal + a) \(baseVal + b) ")
+            }
+        }
+
+        // 4d. Standalone approximate pairs ("一两个", "两三个", "三五个", "七八天"); excludes 2-digit years like "二三年"
+        if let unitPairRegex = try? NSRegularExpression(pattern: #"(?<![零〇一二两三四五六七八九十百千万亿点第初周星期礼拜\d])(?:(一两|两三)(?![银金酒茶油肉十百千万亿])|(一二|二三|三[四五]|四五|五六|六七|七八|八九)(?![年号室楼届十百千万亿]))"#) {
+            let matches = unitPairRegex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).reversed()
+            for m in matches {
+                guard let fullR = Range(m.range, in: text) else { continue }
+                let pairR = Range(m.range(at: 1), in: text) ?? Range(m.range(at: 2), in: text)
+                guard let pr = pairR, let (a, b) = splitApproxPair(text[pr]) else { continue }
+                text.replaceSubrange(fullR, with: " \(a) \(b) ")
+            }
+        }
+
+        // 5. Single-char "十" before approximate suffixes ("十几个" / "十多个" / "十来个" / "十余人" <-> "10 几个" / "10 多个")
+        text = replaceRegex(
+            in: text,
+            pattern: #"(?<![零〇一二两三四五六七八九十百千万亿点\d])十(?=[多几来余])"#,
+            template: " 10 "
+        )
+
+        return text
     }
 
     private static func extractAndMaskClockAndHalfExpressions(from input: String, into results: inout [String]) -> String {
@@ -2823,16 +3025,16 @@ public final class PolishEngine {
         // Compounds containing "非"
         "非常", "非凡", "非洲", "非遗", "非典", "想入非非", "无可厚非",
         // Compounds containing "无"
-        "无论", "无比", "无数", "无疑", "无奈", "无聊", "无辜", "无所谓", "无微不至", "一往无前",
+        "无论", "无比", "无数", "无疑", "无奈", "无聊", "无辜", "无所谓", "无微不至", "一往无前", "无非",
         // Compounds containing "没" (mò)
         "沉没", "淹没", "没收", "出没", "罚没", "辱没", "覆没", "埋没", "湮没", "没落",
         // Compounds containing "禁" / "不" / "否" / "非" with non-negative or discourse-connector semantics
         "不禁", "紫禁城", "禁区", "门禁", "监禁", "拘禁",
         "不仅", "不但", "不光", "不单", "不止", "不论", "不如", "不然", "不久", "不足", "不时", "不免", "不外乎",
-        "不妨", "不料", "不愧", "不惜", "不凡", "不俗", "不菲", "不懈", "不朽",
+        "不妨", "不料", "不愧", "不惜", "不凡", "不俗", "不菲", "不懈", "不朽", "不乏", "不亚于", "不逊于",
         "不好意思", "不客气", "不见不散", "不知不觉", "不约而同", "迫不及待", "好不容易",
         "否则", "除非", "是否",
-        "差不多", "了不起", "了不得", "大不了", "一不小心", "不小心", "不慎", "说不定",
+        "差不多", "了不起", "了不得", "大不了", "一不小心", "不小心", "不慎", "说不定", "搞不好",
         "怪不得", "恨不得", "巴不得", "动不动", "时不时", "不由得", "不一会儿"
     ]
 

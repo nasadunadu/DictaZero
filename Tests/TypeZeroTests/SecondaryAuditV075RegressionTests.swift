@@ -917,4 +917,187 @@ struct SecondaryAuditV075RegressionTests {
         #expect(fileSnap.isComplete == true)
         #expect(fileSnap.items.first?[.fileURL] != nil)
     }
+
+    // MARK: - 10. Real-World Structured ITN, Pangu Ordinals, List Headers, Spoken Ranges & Idiom Guard Regression
+
+    @Test("Numeric & negation guards pass structured ITN, Pangu ordinals, list headers, spoken ranges, percentages, and idioms while blocking mutations")
+    func structuredItnPanguOrdinalsRangesAndIdiomRegression() {
+        // 1. Exact real-world long dictation sample ("两个模型" + "第一步" -> "第 1 步" + "这一关" + structured paragraphs/lists + "不要分散")
+        let cohearRaw = "关于深挖场景，我只是拿基督教做了个例子。我只是想知道所有的美国的相关的，已经上站和上词的这些关于录音分析总结的，现在的情况是怎么样的？同时也知道我们可能还会有什么样的机会能够切入。我们应该选什么样的场景，什么样的词，我们应该做什么样的事情，才能够去赢得整 个竞争。那这所有的东西都是我从戈飞出海大会学到的。我现在把戈飞出海大会所有的知识点重新再回归给你这边，你可以让两个模型先充分读取所有的知识点，然后根据知识点我们再进行。但目前我们第一步还是要做的是选词的这一关，等到这一关过了，后面还需要。所以我们现在不要分散。"
+
+        let cohearStructuredA = """
+        关于深挖场景，我只是拿基督教做了个例子。我想了解美国所有已上站、已上词的录音分析总结类产品目前情况如何，以及我们还有哪些切入机会：
+        1. 应该选什么样的场景
+        2. 应该选什么样的词
+        3. 应该做什么样的事情，才能赢得整个竞争
+
+        这些内容都是我从哥飞出海大会学到的。我现在把大会所有知识点重新同步给你，你可以让 2 个模型先充分读取全部知识点，再据此推进。
+
+        但目前我们第 1 步还是要先过选词这 1 关，等这关过了再推进后续动作，所以我们现在不要分散。
+        """
+        #expect(PolishEngine.guardAgainstHallucinatedAnswerWithReason(rawInput: cohearRaw, llmOutput: cohearStructuredA).guardHit == "none")
+
+        let cohearStructuredB = """
+        关于深挖场景，我只是拿基督教举例。我想知道美国相关的录音分析总结产品目前已上站、上词的整体情况，以及我们的切入机会：
+        1、选什么样的场景
+        2、选什么样的词
+        3、做什么样的事情才能赢得整个竞争
+
+        这些都是我从哥飞出海大会学到的。我把全部知识点同步给你，你可以让双模型先充分读取，再按知识点推进。
+
+        目前第 1 步还是先过选词这关，等过关后再做后面的事，所以现在切勿分散精力。
+        """
+        #expect(PolishEngine.guardAgainstHallucinatedAnswerWithReason(rawInput: cohearRaw, llmOutput: cohearStructuredB).guardHit == "none")
+
+        // Tampering "两个模型" -> "3 个模型" or dropping "不要分散" must STILL be caught!
+        let cohearMutatedNumber = cohearStructuredA.replacingOccurrences(of: "2 个模型", with: "3 个模型")
+        #expect(PolishEngine.guardAgainstHallucinatedAnswerWithReason(rawInput: cohearRaw, llmOutput: cohearMutatedNumber).guardHit == "numericFactGuard")
+
+        let cohearDroppedNegation = cohearStructuredA.replacingOccurrences(of: "不要分散", with: "可以多线并行推进")
+        #expect(PolishEngine.guardAgainstHallucinatedAnswerWithReason(rawInput: cohearRaw, llmOutput: cohearDroppedNegation).guardHit == "negationGuard")
+
+        // 2. Spaced ordinals & quarter normalization ("第一步" <-> "第 1 步", "第三季度" <-> "第 3 季度" <-> "Q3")
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "我们第一步先定核心词，第二步再搭落地页。",
+                llmOutput: "我们第 1 步先定核心词，第 2 步再搭落地页。"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "第三季度我们的营收目标是两百万。",
+                llmOutput: "Q3 我们的营收目标是 200 万。"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "第三季度我们的营收目标是两百万。",
+                llmOutput: "Q4 我们的营收目标是 200 万。"
+            ).guardHit == "numericFactGuard"
+        )
+
+        // 3. Structural list markers (line-start `1、`, `1）`, `一、`, inline `：1. ...；2. ...`) vs real English/coordinate numbers
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "我们需要确认选什么场景、选什么词以及做什么落地动作。",
+                llmOutput: "我们需要确认：\n1）选什么场景\n2）选什么词\n3）做什么落地动作"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "我们需要确认选什么场景、选什么词以及做什么落地动作。",
+                llmOutput: "重点确认：1. 选什么场景；2. 选什么词；3. 做什么落地动作。"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "先讲当前海外市场背景，再讲接下来的切入结论。",
+                llmOutput: "一、当前海外市场背景\n二、接下来的切入结论"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "Total cost: 5. Please pay today.",
+                llmOutput: "Total cost: 8. Please pay today."
+            ).guardHit == "numericFactGuard"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "首期预算：10、20 万左右。",
+                llmOutput: "首期预算：30、40 万左右。"
+            ).guardHit == "numericFactGuard"
+        )
+
+        // 4. Spoken approximate ranges ("两三个" <-> "2~3 个", "三四十万" <-> "30~40 万", "一两个" <-> "1~2 个", "十几个" <-> "10 多个")
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "整个迁移大概需要两三个小时，预算三四十万。",
+                llmOutput: "整个迁移大概需要 2~3 个小时，预算 30~40 万。"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "再过一两天就能跑通，成本也就两三千元。",
+                llmOutput: "再过 1~2 天就能跑通，成本也就 2~3 千元。"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "现场来了十几个客户，一共提了十五六个问题。",
+                llmOutput: "现场来了 10 多个客户，共提了 15~16 个问题。"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "整个迁移大概需要两三个小时。",
+                llmOutput: "整个迁移大概需要 5~6 个小时。"
+            ).guardHit == "numericFactGuard"
+        )
+
+        // 5. Single-digit percentages & spoken unit-middle decimals ("百分之五" <-> "5%", "一块五" <-> "1.5 元")
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "两个渠道的转化率提升了百分之五，单次成本一块五。",
+                llmOutput: "2 个渠道的转化率提升了 5%，单次成本 1.5 元。"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "这个渠道的转化率提升了百分之五。",
+                llmOutput: "这个渠道的转化率提升了 8%。"
+            ).guardHit == "numericFactGuard"
+        )
+
+        // 6. Demonstrative singulars ("这一块" deleted), countable classifiers ("一张图" -> "张图", "一人" -> "每人", "三人" -> "3 人"), verb reduplications & idioms
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "前端这一块我们要进一步优化，把一部分任务分一分，刚才截了一张图一目了然。",
+                llmOutput: "前端我们要深入优化，把部分任务拆分，刚才截了张图很清晰。"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "桌面乱七八糟的，十有八九是昨天没收拾。",
+                llmOutput: "桌面很杂乱，大概率是昨天没收拾。"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "团队三人一人发一百块餐补。",
+                llmOutput: "团队 3 人每人发 100 块餐补。"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "团队三人一人发一百块餐补。",
+                llmOutput: "团队 5 人每人发 100 块餐补。"
+            ).guardHit == "numericFactGuard"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "前端这一块需要重构。",
+                llmOutput: "前端这两块需要重构。"
+            ).guardHit == "numericFactGuard"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "今天只有一天假期。",
+                llmOutput: "今天只有三天假期。"
+            ).guardHit == "numericFactGuard"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "给我一块钱零花。",
+                llmOutput: "给我零花。"
+            ).guardHit == "numericFactGuard"
+        )
+
+        // 7. Homophone tech tokens ("必途必" -> "B2B", "外部三" -> "Web3") & non-negative compounds ("无非", "搞不好")
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "必途必和外部三赛道无非就是两个核心问题，搞不好下个月就有结果。",
+                llmOutput: "B2B 和 Web3 赛道本质只是 2 个核心问题，可能下个月就有结果。"
+            ).guardHit == "none"
+        )
+    }
 }
