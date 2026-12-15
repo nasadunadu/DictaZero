@@ -667,4 +667,80 @@ struct SecondaryAuditV075RegressionTests {
         #expect(state.statusBanner == AppState.keychainWriteFailedMessage)
         #expect(state.asrActivationErrors[.openAIWhisper] == AppState.keychainWriteFailedMessage)
     }
+
+    // MARK: - 7. Cross-Audit Round 4 Colloquial Non-Negatives vs True Negations via polishWithMetadata
+
+    @Test("Round 4 colloquial non-negatives pass polishWithMetadata while lookalike true negations still trigger negationGuard")
+    func round4ColloquialNonNegativesAndLookalikeTrueNegations() async {
+        let allowPairs: [(raw: String, out: String)] = [
+            ("差不多做完了", "基本做完了"),
+            ("这个人了不起", "这个人很厉害"),
+            ("热得不得了", "热极了"),
+            ("要不我们明天再说", "我们明天再说吧"),
+            ("一不小心把文件删了", "不慎把文件删了"),
+            ("说不定明天下雨", "明天可能下雨"),
+            ("大不了重来一遍", "最坏就重来一遍"),
+            ("他动不动就生气", "他经常生气")
+        ]
+
+        let blockPairs: [(raw: String, out: String)] = [
+            ("我要不起这么贵的", "我要得起这么贵的"),
+            ("要不是你提醒我就忘了", "是你提醒我就忘了"),
+            ("这种做法要不得", "这种做法要得"),
+            ("不得了解客户隐私", "要了解客户隐私"),
+            ("我舍不得删这些照片", "我舍得删这些照片")
+        ]
+
+        for pair in allowPairs {
+            let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"\(pair.out)\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+            let (session, base) = StubURLProtocol.makeSession { _ in
+                .init(status: 200, headers: ["Content-Type": "text/event-stream"], body: Data(sse.utf8))
+            }
+            defer { StubURLProtocol.unregister(baseURL: base) }
+
+            var cfg = LLMConfig.default
+            cfg.baseURL = "\(base)/v1"
+            cfg.enableFastBypassForShortPhrases = false
+            cfg.stripTrailingPeriodInChatApps = false
+
+            let engine = PolishEngine(customTransportSession: session)
+            let res = await engine.polishWithMetadata(
+                rawTranscript: pair.raw,
+                mode: .dictate,
+                screenContext: .empty,
+                recalledTerms: [],
+                recentOutputs: [],
+                config: cfg,
+                apiKey: "sk-test"
+            )
+            #expect(engine.lastPolishGuardHit == "none", "Expected allow for '\(pair.raw)' -> '\(pair.out)', got \(engine.lastPolishGuardHit)")
+            #expect(res.text == pair.out)
+        }
+
+        for pair in blockPairs {
+            let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"\(pair.out)\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+            let (session, base) = StubURLProtocol.makeSession { _ in
+                .init(status: 200, headers: ["Content-Type": "text/event-stream"], body: Data(sse.utf8))
+            }
+            defer { StubURLProtocol.unregister(baseURL: base) }
+
+            var cfg = LLMConfig.default
+            cfg.baseURL = "\(base)/v1"
+            cfg.enableFastBypassForShortPhrases = false
+            cfg.stripTrailingPeriodInChatApps = false
+
+            let engine = PolishEngine(customTransportSession: session)
+            let res = await engine.polishWithMetadata(
+                rawTranscript: pair.raw,
+                mode: .dictate,
+                screenContext: .empty,
+                recalledTerms: [],
+                recentOutputs: [],
+                config: cfg,
+                apiKey: "sk-test"
+            )
+            #expect(engine.lastPolishGuardHit == "negationGuard", "Expected negationGuard for '\(pair.raw)' -> '\(pair.out)', got \(engine.lastPolishGuardHit)")
+            #expect(res.text == pair.raw)
+        }
+    }
 }

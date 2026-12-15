@@ -141,6 +141,9 @@ const SITE_DOWNLOADS_DIR = process.env.TYPEZERO_DOWNLOADS_DIR || "/srv/typezero-
 const VERSION_CACHE_TTL_MS = 5 * 60 * 1000;
 let cachedVersionManifest = null;
 let cachedVersionFetchedAt = 0;
+let cachedVersionLastAttemptAt = 0;
+let cachedVersionBackoffUntil = 0;
+let cachedVersionFailureCount = 0;
 let inflightVersionRefresh = null;
 
 function compareNumericSemverDesc(a, b) {
@@ -267,12 +270,18 @@ function readCachedManifestState(db) {
     return {
       manifest: db._cachedVersionManifest || null,
       fetchedAt: Number(db._cachedVersionFetchedAt || 0),
+      lastAttemptAt: Number(db._cachedVersionLastAttemptAt || 0),
+      backoffUntil: Number(db._cachedVersionBackoffUntil || 0),
+      failureCount: Number(db._cachedVersionFailureCount || 0),
       inflight: db._inflightVersionRefresh || null,
     };
   }
   return {
     manifest: cachedVersionManifest,
     fetchedAt: cachedVersionFetchedAt,
+    lastAttemptAt: cachedVersionLastAttemptAt,
+    backoffUntil: cachedVersionBackoffUntil,
+    failureCount: cachedVersionFailureCount,
     inflight: inflightVersionRefresh,
   };
 }
@@ -281,21 +290,40 @@ function writeCachedManifestState(db, patch) {
   if (db && typeof db === "object") {
     if ("manifest" in patch) db._cachedVersionManifest = patch.manifest;
     if ("fetchedAt" in patch) db._cachedVersionFetchedAt = patch.fetchedAt;
+    if ("lastAttemptAt" in patch) db._cachedVersionLastAttemptAt = patch.lastAttemptAt;
+    if ("backoffUntil" in patch) db._cachedVersionBackoffUntil = patch.backoffUntil;
+    if ("failureCount" in patch) db._cachedVersionFailureCount = patch.failureCount;
     if ("inflight" in patch) db._inflightVersionRefresh = patch.inflight;
     return;
   }
   if ("manifest" in patch) cachedVersionManifest = patch.manifest;
   if ("fetchedAt" in patch) cachedVersionFetchedAt = patch.fetchedAt;
+  if ("lastAttemptAt" in patch) cachedVersionLastAttemptAt = patch.lastAttemptAt;
+  if ("backoffUntil" in patch) cachedVersionBackoffUntil = patch.backoffUntil;
+  if ("failureCount" in patch) cachedVersionFailureCount = patch.failureCount;
   if ("inflight" in patch) inflightVersionRefresh = patch.inflight;
 }
 
 const VERSION_FORCE_REFRESH_MIN_INTERVAL_MS = 65_000;
+const VERSION_EMPTY_SHA_REFRESH_MIN_INTERVAL_MS = 10_000;
+const VERSION_FAILURE_BACKOFF_BASE_MS = 15_000;
+const VERSION_FAILURE_BACKOFF_MAX_MS = 5 * 60_000;
 
-async function refreshReleaseManifestFromGitHub(db, { githubApiBaseUrl = "https://api.github.com" } = {}) {
+async function refreshReleaseManifestFromGitHub(
+  db,
+  {
+    githubApiBaseUrl = "https://api.github.com",
+    nowFn = Date.now,
+    fetchTimeoutMs = 4500,
+  } = {},
+) {
   const curState = readCachedManifestState(db);
   if (curState.inflight) {
     return curState.inflight;
   }
+  const attemptAt = nowFn();
+  writeCachedManifestState(db, { lastAttemptAt: attemptAt });
+
   const cleanApiBase = String(githubApiBaseUrl || "https://api.github.com").replace(/\/+$/, "");
   const ghHeaders = {
     Accept: "application/vnd.github+json",
@@ -303,15 +331,33 @@ async function refreshReleaseManifestFromGitHub(db, { githubApiBaseUrl = "https:
     ...(process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}),
   };
   const refreshPromise = (async () => {
-    const resp = await fetchWithTimeout(
-      `${cleanApiBase}/repos/${GITHUB_REPO}/releases/latest`,
-      { headers: ghHeaders },
-      4500,
-    );
-    if (!resp.ok) {
-      throw new Error(`GitHub releases API HTTP ${resp.status}`);
-    }
-    const rel = await resp.json();
+    try {
+      const resp = await fetchWithTimeout(
+        `${cleanApiBase}/repos/${GITHUB_REPO}/releases/latest`,
+        { headers: ghHeaders },
+        fetchTimeoutMs,
+      );
+      if (!resp.ok) {
+        const errNow = nowFn();
+        const st = readCachedManifestState(db);
+        const fails = Number(st.failureCount || 0) + 1;
+        let until = errNow + Math.min(VERSION_FAILURE_BACKOFF_MAX_MS, VERSION_FAILURE_BACKOFF_BASE_MS * (2 ** (fails - 1)));
+        const remaining = resp.headers.get("x-ratelimit-remaining");
+        const resetSec = Number(resp.headers.get("x-ratelimit-reset"));
+        const retryAfterSec = Number(resp.headers.get("retry-after"));
+        if ((resp.status === 403 || resp.status === 429) && remaining === "0" && resetSec > 0) {
+          const resetMs = resetSec > 1e11 ? resetSec : resetSec * 1000;
+          until = Math.max(until, resetMs);
+        }
+        if (retryAfterSec > 0) {
+          until = Math.max(until, errNow + retryAfterSec * 1000);
+        }
+        writeCachedManifestState(db, { lastAttemptAt: errNow, failureCount: fails, backoffUntil: until });
+        const httpErr = new Error(`GitHub releases API HTTP ${resp.status}`);
+        httpErr._backoffRecorded = true;
+        throw httpErr;
+      }
+      const rel = await resp.json();
     const tag = String(rel.tag_name || "").trim();
     const version = tag.replace(/^v/i, "");
     const assets = Array.isArray(rel.assets) ? rel.assets : [];
@@ -332,7 +378,7 @@ async function refreshReleaseManifestFromGitHub(db, { githubApiBaseUrl = "https:
         const listResp = await fetchWithTimeout(
           `${cleanApiBase}/repos/${GITHUB_REPO}/releases?per_page=30`,
           { headers: ghHeaders },
-          4500,
+          fetchTimeoutMs,
         );
         if (listResp.ok) {
           const releases = await listResp.json();
@@ -496,7 +542,14 @@ async function refreshReleaseManifestFromGitHub(db, { githubApiBaseUrl = "https:
       macos: macosEntry,
       windows: windowsEntry,
     };
-    writeCachedManifestState(db, { manifest, fetchedAt: Date.now() });
+    const doneNow = nowFn();
+    writeCachedManifestState(db, {
+      manifest,
+      fetchedAt: doneNow,
+      lastAttemptAt: doneNow,
+      failureCount: 0,
+      backoffUntil: 0,
+    });
     if (db && typeof db.setSetting === "function") {
       try {
         db.setSetting("cached_version_manifest_json", JSON.stringify(manifest));
@@ -505,6 +558,16 @@ async function refreshReleaseManifestFromGitHub(db, { githubApiBaseUrl = "https:
       }
     }
     return manifest;
+    } catch (err) {
+      if (!err || !err._backoffRecorded) {
+        const errNow = nowFn();
+        const st = readCachedManifestState(db);
+        const fails = Number(st.failureCount || 0) + 1;
+        const until = errNow + Math.min(VERSION_FAILURE_BACKOFF_MAX_MS, VERSION_FAILURE_BACKOFF_BASE_MS * (2 ** (fails - 1)));
+        writeCachedManifestState(db, { lastAttemptAt: errNow, failureCount: fails, backoffUntil: until });
+      }
+      throw err;
+    }
   })().finally(() => {
     writeCachedManifestState(db, { inflight: null });
   });
@@ -518,7 +581,10 @@ async function getLatestReleaseManifest(
     forceRefresh = false,
     waitSync = false,
     minForceRefreshIntervalMs = VERSION_FORCE_REFRESH_MIN_INTERVAL_MS,
+    minEmptyShaRefreshIntervalMs = VERSION_EMPTY_SHA_REFRESH_MIN_INTERVAL_MS,
     githubApiBaseUrl = "https://api.github.com",
+    nowFn = Date.now,
+    fetchTimeoutMs = 4500,
   } = {},
 ) {
   let state = readCachedManifestState(db);
@@ -537,22 +603,28 @@ async function getLatestReleaseManifest(
     }
   }
 
-  const now = Date.now();
+  const now = nowFn();
   const ageMs = state.fetchedAt > 0 ? now - state.fetchedAt : Infinity;
   const isStale = !state.manifest || ageMs >= VERSION_CACHE_TTL_MS;
+  const sinceAttemptMs = state.lastAttemptAt > 0 ? now - state.lastAttemptAt : Infinity;
+  const inBackoff = now < Number(state.backoffUntil || 0);
   const cachedHasValidMacSha = /^[a-f0-9]{64}$/i.test(String(state.manifest?.macos?.sha256 || ""));
-  const withinForceCooldown = Boolean(
-    state.manifest &&
-      cachedHasValidMacSha &&
-      ageMs < Math.max(0, Number(minForceRefreshIntervalMs)),
-  );
+  const minEmptyMs = Math.max(0, Number(minEmptyShaRefreshIntervalMs));
+  const minIntervalMs = cachedHasValidMacSha
+    ? Math.max(0, Number(minForceRefreshIntervalMs))
+    : minEmptyMs;
+  const withinForceCooldown = Boolean(state.manifest && (inBackoff || sinceAttemptMs < minIntervalMs));
+  const refreshOpts = { githubApiBaseUrl, nowFn, fetchTimeoutMs };
 
   if (waitSync) {
     if (withinForceCooldown && !state.inflight) {
       return state.manifest;
     }
+    if (!state.manifest && inBackoff && !state.inflight) {
+      throw new Error("GitHub releases API temporarily in backoff cooldown");
+    }
     try {
-      return await refreshReleaseManifestFromGitHub(db, { githubApiBaseUrl });
+      return await refreshReleaseManifestFromGitHub(db, refreshOpts);
     } catch (err) {
       const latest = readCachedManifestState(db).manifest;
       if (latest) return latest;
@@ -562,13 +634,17 @@ async function getLatestReleaseManifest(
 
   // Instant Stale-While-Revalidate: return cached manifest in <50ms, refresh GitHub asynchronously
   if (state.manifest) {
-    if ((forceRefresh && !withinForceCooldown) || isStale) {
-      refreshReleaseManifestFromGitHub(db, { githubApiBaseUrl }).catch(() => {});
+    if (((forceRefresh && !withinForceCooldown) || isStale) && !inBackoff && sinceAttemptMs >= minEmptyMs) {
+      refreshReleaseManifestFromGitHub(db, refreshOpts).catch(() => {});
     }
     return state.manifest;
   }
 
-  return refreshReleaseManifestFromGitHub(db, { githubApiBaseUrl });
+  if (inBackoff && !state.inflight) {
+    throw new Error("GitHub releases API temporarily in backoff cooldown");
+  }
+
+  return refreshReleaseManifestFromGitHub(db, refreshOpts);
 }
 
 function isVoucherCodeFormat(raw) {
@@ -971,6 +1047,11 @@ async function createApp(customDbPath, options = {}) {
   const effectiveDeepseekKey = String(options.deepseekApiKey ?? DEEPSEEK_API_KEY).trim();
   const effectiveDeepseekBaseUrl = String(options.deepseekBaseUrl || DEEPSEEK_BASE_URL).replace(/\/+$/, "");
   const effectiveUpstreamAsrWsUrl = String(options.upstreamAsrWsUrl || "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async");
+  const nowFn = typeof options.nowFn === "function" ? options.nowFn : Date.now;
+  if (!String(process.env.GITHUB_TOKEN || "").trim() && !createApp._warnedMissingGithubToken) {
+    createApp._warnedMissingGithubToken = true;
+    console.warn("[TypeZero Cloud] 未配置 GITHUB_TOKEN，GitHub API 额度为 60 次/小时");
+  }
   const app = express();
   app.set("trust proxy", 1);
   app.use(express.json({ limit: "256kb" }));
@@ -1120,7 +1201,10 @@ async function createApp(customDbPath, options = {}) {
             forceRefresh,
             waitSync,
             minForceRefreshIntervalMs: options.versionForceRefreshMinIntervalMs ?? VERSION_FORCE_REFRESH_MIN_INTERVAL_MS,
+            minEmptyShaRefreshIntervalMs: options.versionEmptyShaRefreshMinIntervalMs ?? VERSION_EMPTY_SHA_REFRESH_MIN_INTERVAL_MS,
             githubApiBaseUrl: options.githubApiBaseUrl || "https://api.github.com",
+            nowFn,
+            fetchTimeoutMs: options.githubFetchTimeoutMs ?? 4500,
           });
       res.setHeader("Cache-Control", "public, max-age=120");
       res.json(manifest);
