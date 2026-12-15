@@ -287,24 +287,40 @@ class CloudDB {
   }
 
   scheduleSave() {
-    if (this.saveTimer) return;
+    if (!this.db || this.saveTimer) return;
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
-      this.flushSync();
+      this.flushSync({ silentMissingDir: true });
     }, 800);
     if (typeof this.saveTimer.unref === "function") this.saveTimer.unref();
   }
 
-  flushSync() {
+  flushSync({ silentMissingDir = false } = {}) {
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
     if (!this.db) return;
+    if (silentMissingDir && !fs.existsSync(path.dirname(this.dbFilePath))) return;
     const data = this.db.export();
     const tmp = `${this.dbFilePath}.tmp`;
     fs.writeFileSync(tmp, Buffer.from(data));
     fs.renameSync(tmp, this.dbFilePath);
+  }
+
+  close({ flush = false } = {}) {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    if (!this.db) return;
+    if (flush && fs.existsSync(path.dirname(this.dbFilePath))) {
+      this.flushSync({ silentMissingDir: true });
+    }
+    try {
+      this.db.close();
+    } catch (_) {}
+    this.db = null;
   }
 
   queryOne(sql, params = []) {
