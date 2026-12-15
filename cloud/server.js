@@ -289,20 +289,23 @@ function writeCachedManifestState(db, patch) {
   if ("inflight" in patch) inflightVersionRefresh = patch.inflight;
 }
 
-async function refreshReleaseManifestFromGitHub(db) {
+const VERSION_FORCE_REFRESH_MIN_INTERVAL_MS = 65_000;
+
+async function refreshReleaseManifestFromGitHub(db, { githubApiBaseUrl = "https://api.github.com" } = {}) {
   const curState = readCachedManifestState(db);
   if (curState.inflight) {
     return curState.inflight;
   }
+  const cleanApiBase = String(githubApiBaseUrl || "https://api.github.com").replace(/\/+$/, "");
+  const ghHeaders = {
+    Accept: "application/vnd.github+json",
+    "User-Agent": "typezero-cloud-updater/1.0",
+    ...(process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}),
+  };
   const refreshPromise = (async () => {
     const resp = await fetchWithTimeout(
-      `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`,
-      {
-        headers: {
-          Accept: "application/vnd.github+json",
-          "User-Agent": "typezero-cloud-updater/1.0",
-        },
-      },
+      `${cleanApiBase}/repos/${GITHUB_REPO}/releases/latest`,
+      { headers: ghHeaders },
       4500,
     );
     if (!resp.ok) {
@@ -327,13 +330,8 @@ async function refreshReleaseManifestFromGitHub(db) {
     if (!winSetup || !macDmg) {
       try {
         const listResp = await fetchWithTimeout(
-          `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=30`,
-          {
-            headers: {
-              Accept: "application/vnd.github+json",
-              "User-Agent": "typezero-cloud-updater/1.0",
-            },
-          },
+          `${cleanApiBase}/repos/${GITHUB_REPO}/releases?per_page=30`,
+          { headers: ghHeaders },
           4500,
         );
         if (listResp.ok) {
@@ -514,7 +512,15 @@ async function refreshReleaseManifestFromGitHub(db) {
   return refreshPromise;
 }
 
-async function getLatestReleaseManifest(db, { forceRefresh = false, waitSync = false } = {}) {
+async function getLatestReleaseManifest(
+  db,
+  {
+    forceRefresh = false,
+    waitSync = false,
+    minForceRefreshIntervalMs = VERSION_FORCE_REFRESH_MIN_INTERVAL_MS,
+    githubApiBaseUrl = "https://api.github.com",
+  } = {},
+) {
   let state = readCachedManifestState(db);
   if (!state.manifest && db && typeof db.getSetting === "function") {
     try {
@@ -532,11 +538,16 @@ async function getLatestReleaseManifest(db, { forceRefresh = false, waitSync = f
   }
 
   const now = Date.now();
-  const isStale = !state.manifest || now - state.fetchedAt >= VERSION_CACHE_TTL_MS;
+  const ageMs = state.fetchedAt > 0 ? now - state.fetchedAt : Infinity;
+  const isStale = !state.manifest || ageMs >= VERSION_CACHE_TTL_MS;
+  const withinForceCooldown = Boolean(state.manifest && ageMs < Math.max(0, Number(minForceRefreshIntervalMs)));
 
   if (waitSync) {
+    if (withinForceCooldown && !state.inflight) {
+      return state.manifest;
+    }
     try {
-      return await refreshReleaseManifestFromGitHub(db);
+      return await refreshReleaseManifestFromGitHub(db, { githubApiBaseUrl });
     } catch (err) {
       const latest = readCachedManifestState(db).manifest;
       if (latest) return latest;
@@ -546,13 +557,13 @@ async function getLatestReleaseManifest(db, { forceRefresh = false, waitSync = f
 
   // Instant Stale-While-Revalidate: return cached manifest in <50ms, refresh GitHub asynchronously
   if (state.manifest) {
-    if (forceRefresh || isStale) {
-      refreshReleaseManifestFromGitHub(db).catch(() => {});
+    if ((forceRefresh && !withinForceCooldown) || isStale) {
+      refreshReleaseManifestFromGitHub(db, { githubApiBaseUrl }).catch(() => {});
     }
     return state.manifest;
   }
 
-  return refreshReleaseManifestFromGitHub(db);
+  return refreshReleaseManifestFromGitHub(db, { githubApiBaseUrl });
 }
 
 function isVoucherCodeFormat(raw) {
@@ -1100,7 +1111,12 @@ async function createApp(customDbPath, options = {}) {
     try {
       const manifest = typeof options.getVersionManifest === "function"
         ? await options.getVersionManifest()
-        : await getLatestReleaseManifest(db, { forceRefresh, waitSync });
+        : await getLatestReleaseManifest(db, {
+            forceRefresh,
+            waitSync,
+            minForceRefreshIntervalMs: options.versionForceRefreshMinIntervalMs ?? VERSION_FORCE_REFRESH_MIN_INTERVAL_MS,
+            githubApiBaseUrl: options.githubApiBaseUrl || "https://api.github.com",
+          });
       res.setHeader("Cache-Control", "public, max-age=120");
       res.json(manifest);
     } catch (err) {
@@ -2442,7 +2458,7 @@ async function createApp(customDbPath, options = {}) {
       const startedAt = Date.now();
       let billed = false;
       let clientFrameCount = 0;
-      let upstreamRxFrames = 0;
+      let upstreamValidFrames = 0;
       let upstreamFailed = false;
       let clientAlive = true;
       let pendingBytes = 0;
@@ -2487,8 +2503,9 @@ async function createApp(customDbPath, options = {}) {
         if (cur <= 1) activeAsrConcurrency.delete(concurrencyKey);
         else activeAsrConcurrency.set(concurrencyKey, cur - 1);
 
-        // Never deduct user balance or voucher quota when upstream ASR crashed/errored before returning a single frame!
-        if (upstreamFailed && upstreamRxFrames === 0) {
+        // Never deduct user balance or voucher quota when upstream ASR failed (WS error/abnormal close or 0x0F protocol error frame)
+        // before delivering any valid recognition frames!
+        if (upstreamFailed && upstreamValidFrames === 0) {
           return;
         }
 
@@ -2536,7 +2553,14 @@ async function createApp(customDbPath, options = {}) {
       });
 
       upstreamWs.on("message", (data, isBinary) => {
-        upstreamRxFrames += 1;
+        const buf = Buffer.isBuffer(data) ? data : (data instanceof ArrayBuffer ? Buffer.from(data) : null);
+        // Volcengine Seed-ASR binary frame header byte 1 upper nibble `0x0F` = Server Error Response
+        const isVolcErrorFrame = Boolean(isBinary && buf && buf.length >= 4 && ((buf[1] >> 4) === 0x0f));
+        if (isVolcErrorFrame) {
+          upstreamFailed = true;
+        } else {
+          upstreamValidFrames += 1;
+        }
         if (clientWs.readyState === WebSocket.OPEN) {
           clientWs.send(data, { binary: isBinary });
         }

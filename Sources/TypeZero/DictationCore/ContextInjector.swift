@@ -380,12 +380,20 @@ public final class LiveInputSession: @unchecked Sendable {
         }
         let boxCoreLower = coreWithIndices.map(\.char)
 
-        let anchorSpecs: [(offset: Int, len: Int)] = [(0, 8), (0, 6), (2, 6), (4, 5), (0, 4)]
+        let isLongDocumentBox = boxCoreLower.count > eChars.count * 3 + 40
+        let anchorSpecs: [(offset: Int, len: Int)] = isLongDocumentBox
+            ? [(0, 8), (0, 6), (2, 6)]
+            : [(0, 8), (0, 6), (2, 6), (4, 5), (0, 4)]
         for spec in anchorSpecs {
             guard spec.offset + spec.len <= eChars.count else { continue }
             let anchor = Array(eChars[spec.offset..<(spec.offset + spec.len)])
             guard boxCoreLower.count >= anchor.count else { continue }
-            for pos in stride(from: boxCoreLower.count - anchor.count, through: 0, by: -1) {
+            let tailWindowCap = spec.len >= 8
+                ? max(eChars.count * 6, 240)
+                : max(eChars.count * 4, 120)
+            let minPos = isLongDocumentBox ? max(0, boxCoreLower.count - tailWindowCap) : 0
+            let minOverlap = isLongDocumentBox ? (spec.len >= 8 ? 0.60 : 0.64) : 0.55
+            for pos in stride(from: boxCoreLower.count - anchor.count, through: minPos, by: -1) {
                 guard Array(boxCoreLower[pos..<(pos + anchor.count)]) == anchor else { continue }
                 let draftCoreStart = max(0, pos - spec.offset)
                 let remainingCore = boxCoreLower.count - draftCoreStart
@@ -398,8 +406,11 @@ public final class LiveInputSession: @unchecked Sendable {
                 for candLen in minSpan...maxSpan {
                     let endCore = draftCoreStart + candLen
                     let spanStr = String(boxCoreLower[draftCoreStart..<endCore])
-                    let overlap = coreBigramOverlapRatio(spanStr, emittedLower)
-                    guard overlap >= 0.55 else { continue }
+                    let rawOverlap = coreBigramOverlapRatio(spanStr, emittedLower)
+                    let minBg = Double(max(1, min(candLen - 1, eChars.count - 1)))
+                    let maxBg = Double(max(1, max(candLen - 1, eChars.count - 1)))
+                    let overlap = rawOverlap * (minBg / maxBg)
+                    guard overlap >= minOverlap else { continue }
                     var score = overlap - Double(abs(candLen - eChars.count)) * 0.03
                     if boxCoreLower[endCore - 1] == eChars[eChars.count - 1] {
                         score += 0.25
@@ -2101,6 +2112,21 @@ public enum ContextInjector {
         return (true, merged == finalText ? "exactFull" : "mergedPrefix")
     }
 
+    public static let incompleteClipboardRestoreNotification = Notification.Name(
+        "TypeZeroIncompleteClipboardRestoreNotification"
+    )
+
+    /// When the user's clipboard holds an oversized (>8 MiB Retina TIFF) or lazy-promised payload,
+    /// only short single-line phrases (`<= 48` chars) bypass `NSPasteboard` via instant CGEvent Unicode typing;
+    /// longer or multi-line outputs still use atomic `Cmd+V` so Electron/Web editors never drop characters.
+    public static func shouldUseDirectUnicodeForIncompleteClipboard(
+        _ text: String,
+        maxDirectChars: Int = 48
+    ) -> Bool {
+        guard !text.isEmpty, text.count <= maxDirectChars else { return false }
+        return !text.contains("\n") && !text.contains("\r")
+    }
+
     /// Universal 100% reliable clipboard paste with snapshot restoration (works in WeChat Qt, Electron, Web, and native editors).
     /// - Waits `prePasteDelayUs` after setting `NSPasteboard` so macOS `pboard` and Qt `QCocoaClipboard` see the new `changeCount` before `Cmd+V`.
     /// - Waits `restoreDelaySeconds` (default >= 1.0s) and verifies `changeCount` hasn't moved before restoring the user's previous clipboard,
@@ -2119,23 +2145,13 @@ public enum ContextInjector {
         let pasteboard = NSPasteboard.general
         let savedSnapshot = capturePasteboardSnapshot(pasteboard)
 
-        // Protect >8 MiB / lazy-promise clipboard items from truncation or loss: type directly via CGEvent Unicode without touching NSPasteboard!
         if !savedSnapshot.isComplete {
-            appendInjectionTrace("pasteFallback reason=incompleteClipboardSnapshot chars=\(text.count)")
-            let lines = text.components(separatedBy: "\n")
-            for (lineIdx, line) in lines.enumerated() {
-                if !line.isEmpty {
-                    if lineIdx > 0 {
-                        typePostNewlineSkippingEditorAutoMarker(line)
-                    } else {
-                        typeRawUnicodeLine(line)
-                    }
-                }
-                if lineIdx < lines.count - 1 {
-                    sendSoftNewlineShiftReturn()
-                }
+            if shouldUseDirectUnicodeForIncompleteClipboard(text) {
+                appendInjectionTrace("pasteFallback reason=incompleteClipboardDirectShort chars=\(text.count)")
+                typeRawUnicodeLine(text)
+                return
             }
-            return
+            appendInjectionTrace("pasteFallback reason=incompleteClipboardLongCmdV chars=\(text.count) partialItems=\(savedSnapshot.items.count)")
         }
 
         pasteboard.clearContents()
@@ -2157,11 +2173,16 @@ public enum ContextInjector {
 
         let safeRestoreDelay = max(0.85, restoreDelaySeconds)
         DispatchQueue.main.asyncAfter(deadline: .now() + safeRestoreDelay) {
+            if !savedSnapshot.isComplete {
+                NotificationCenter.default.post(name: incompleteClipboardRestoreNotification, object: nil)
+            }
             guard pasteboard.changeCount == writtenChangeCount else {
                 appendInjectionTrace("pasteRestore skipped=changeCountMoved expected=\(writtenChangeCount) actual=\(pasteboard.changeCount)")
                 return
             }
-            restorePasteboardSnapshot(pasteboard, snapshot: savedSnapshot)
+            if savedSnapshot.wasOriginallyEmpty || !savedSnapshot.items.isEmpty {
+                restorePasteboardSnapshot(pasteboard, snapshot: savedSnapshot)
+            }
         }
     }
 

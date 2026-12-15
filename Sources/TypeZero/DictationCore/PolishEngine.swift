@@ -2450,16 +2450,19 @@ public final class PolishEngine {
             }
         }
 
-        let rawNumbers = extractCanonicalFactualNumbers(inTrim)
-        if !rawNumbers.isEmpty {
-            let outNumbers = extractCanonicalFactualNumbers(outTrim)
-            let rawSet = Set(rawNumbers)
-            let outSet = Set(outNumbers)
+        let rawNumProfile = extractFactualNumberProfile(inTrim)
+        if !rawNumProfile.hardNumbers.isEmpty || rawNumProfile.hasOptionalIndefiniteOne {
+            let outNumProfile = extractFactualNumberProfile(outTrim)
+            let rawHard = Set(rawNumProfile.hardNumbers)
+            let outHard = Set(outNumProfile.hardNumbers)
+            let rawAllowed = rawNumProfile.hasOptionalIndefiniteOne ? rawHard.union(["1"]) : rawHard
+            let outPresent = outNumProfile.hasOptionalIndefiniteOne ? outHard.union(["1"]) : outHard
             let numbersOK: Bool
             if selfRepairDetected {
-                numbersOK = !outSet.isEmpty && outSet.isSubset(of: rawSet)
+                let hasValidRepairTarget = !outPresent.isEmpty || (rawHard.isEmpty && rawNumProfile.hasOptionalIndefiniteOne)
+                numbersOK = hasValidRepairTarget && outHard.isSubset(of: rawAllowed)
             } else {
-                numbersOK = (rawSet == outSet)
+                numbersOK = rawHard.isSubset(of: outPresent) && outHard.isSubset(of: rawAllowed)
             }
             if !numbersOK {
                 return (inTrim, "numericFactGuard")
@@ -2505,32 +2508,63 @@ public final class PolishEngine {
     }
 
     private static let nonNumericChineseYiCompounds: [String] = [
-        "一下", "一起", "一定", "一般", "一直", "一样", "一些", "一点", "一会儿", "一旦",
+        "一下", "一起", "一定", "一般", "一直", "一样", "一些", "一会儿", "一旦",
         "一再", "一共", "一律", "一致", "一并", "一面", "一边", "万一", "唯一", "统一",
-        "一会", "一概", "一向", "一味", "一时", "一带", "一齐", "一览", "一贯"
+        "一会", "一概", "一向", "一味", "一时", "一带", "一齐", "一览", "一贯", "一回事"
     ]
 
+    public struct FactualNumberProfile: Sendable, Equatable {
+        public let hardNumbers: [String]
+        public let hasOptionalIndefiniteOne: Bool
+    }
+
     public static func extractCanonicalFactualNumbers(_ text: String) -> [String] {
+        extractFactualNumberProfile(text).hardNumbers
+    }
+
+    public static func extractFactualNumberProfile(_ text: String) -> FactualNumberProfile {
         var working = replaceRegex(
             in: text,
             pattern: #"(?i)\bv\d+(?:\.\d+)+(?:-[a-z0-9.]+)?\b|\b\d+(?:\.\d+){2,}(?:-[a-z0-9.]+)?\b"#,
             template: " "
         )
         working = replaceRegex(in: working, pattern: #"(?m)^\s*\d+[.、)\]]\s+"#, template: " ")
-        working = replaceRegex(in: working, pattern: #"第[一二三四五六七八九十百\d]+(?:个|件事|件|条|点|步|项|部分|方面|块|阶段)?"#, template: " ")
-        // Mask Mandarin degree adverb "十分" ("very", e.g. "十分感谢"/"十分重要") while preserving "十分钟", "十分之一", "得十分。"
+        working = replaceRegex(in: working, pattern: #"(?:^|[\s，。；：])[（(]\d+[)）]"#, template: " ")
+        working = replaceRegex(
+            in: working,
+            pattern: #"第[一二三四五六七八九十百\d]+(?:个|件事|件|条|点|步|项|部分|方面|块|阶段|次|位|轮|天|周|月|年)?"#,
+            template: " "
+        )
+        // Mask Mandarin degree adverb "十分" ("very") while preserving "十分钟", "十分之一", "得十分。"
         working = replaceRegex(in: working, pattern: #"十分(?=[^钟钱之，。！？、；：,.;:!?\s\d])"#, template: " ")
+        // Mask non-time colloquial "一点" ("a little bit", e.g. "快一点"/"一点问题") while preserving "下午一点"/"一点半"/"一点钟"/"一点五"
+        working = replaceRegex(
+            in: working,
+            pattern: #"(?<!上午|中午|下午|晚上|凌晨|夜里|明早|今晚)一点(?!钟|半|整|一刻|三刻|[零〇一二三四五六七八九十\d])"#,
+            template: " "
+        )
         for word in nonNumericChineseYiCompounds {
             working = working.replacingOccurrences(of: word, with: " ")
         }
 
-        let measuredUnitClass = #"[元块角毛分万亿千百年月日号周天岁个位名条件次倍折%度米克斤吨页行版期层楼室秒]|小时|分钟|星期|美元|人民币|公里"#
-        // In Mandarin grammar, real factual numerals ALWAYS begin with a digit or `十` (`[零〇一二两三四五六七八九十]`),
-        // never with bare `[百千万亿]` (which only start adverbs/idioms like "千万不要", "万分抱歉", "百忙之中")!
-        let tokenPattern = #"\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*[万亿千百]?|\d+(?:\.\d+)?\s*[万亿千百]?|[零〇一二两三四五六七八九十][零〇一二两三四五六七八九十百千万亿点]+|[零〇一二两三四五六七八九十](?=\#(measuredUnitClass))"#
-        guard let regex = try? NSRegularExpression(pattern: tokenPattern) else { return [] }
-        let nsRange = NSRange(working.startIndex..<working.endIndex, in: working)
         var results: [String] = []
+        working = extractAndMaskClockAndHalfExpressions(from: working, into: &results)
+
+        // Spoken Mandarin indefinite singular "一 + general classifier" ("一个想法" -> "个想法", "试一次" -> "试下", "看一眼" -> "看下")
+        // is optional in polished prose, whereas mutating it to another number ("三个想法") must still be blocked.
+        let indefiniteOnePattern = #"(?<![零〇一二两三四五六七八九十百千万亿点第\d])一(?=[个位次件条名种类番阵眼趟遍顿场门桩把口声句段篇份项套])"#
+        let beforeIndefiniteMask = working
+        working = replaceRegex(in: working, pattern: indefiniteOnePattern, template: " ")
+        let sawOptionalIndefiniteOne = (working != beforeIndefiniteMask)
+
+        let measuredUnitClass = #"[元块角毛分万亿千百年月日号周天岁个位名条件事次倍折%度米克斤吨页行版期层楼室秒点套种类批轮波笔单份篇章节目段句场顿趟遍款项步处家座间辆台部张本支根颗片只]|小时|分钟|星期|美元|人民币|公里"#
+        // Real factual Chinese numerals begin with `[零〇一二两三四五六七八九十]` (never bare `[百千万亿]` like "千万不要").
+        // Decimal `点` requires at least one Chinese digit after `点` so clock/point phrases like "三点开会" match `"三"` via `measuredUnitClass`.
+        let tokenPattern = #"\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*[万亿千百]?|\d+(?:\.\d+)?\s*[万亿千百]?|[零〇一二两三四五六七八九十](?:[零〇一二两三四五六七八九十百千万亿]+|点[零〇一二三四五六七八九]+[万亿千百]?)|[零〇一二两三四五六七八九十](?=\#(measuredUnitClass))"#
+        guard let regex = try? NSRegularExpression(pattern: tokenPattern) else {
+            return FactualNumberProfile(hardNumbers: results, hasOptionalIndefiniteOne: sawOptionalIndefiniteOne)
+        }
+        let nsRange = NSRange(working.startIndex..<working.endIndex, in: working)
         for match in regex.matches(in: working, range: nsRange) {
             guard let r = Range(match.range, in: working) else { continue }
             let rawTok = String(working[r]).trimmingCharacters(in: .whitespaces)
@@ -2538,7 +2572,94 @@ public final class PolishEngine {
                 results.append(canonical)
             }
         }
-        return results
+        return FactualNumberProfile(hardNumbers: results, hasOptionalIndefiniteOne: sawOptionalIndefiniteOne)
+    }
+
+    private static func extractAndMaskClockAndHalfExpressions(from input: String, into results: inout [String]) -> String {
+        var text = input
+
+        // 0. Weekday nouns ("周四三点" / "星期三两点"): extract weekday token AND insert boundary space
+        // so the weekday digit ("四") never fuses with an adjacent hour/count digit ("三") into "四三" (43)!
+        if let wdRegex = try? NSRegularExpression(pattern: #"(?:(?:星期|礼拜)|(?<![零〇一二两三四五六七八九十百千万亿\d])周)([一二三四五六日天1-7])"#) {
+            let wdMap: [String: String] = [
+                "一": "1", "1": "1", "二": "2", "2": "2", "三": "3", "3": "3",
+                "四": "4", "4": "4", "五": "5", "5": "5", "六": "6", "6": "6",
+                "日": "7", "天": "7", "7": "7"
+            ]
+            let matches = wdRegex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).reversed()
+            for m in matches {
+                guard let fullR = Range(m.range, in: text),
+                      let dR = Range(m.range(at: 1), in: text),
+                      let code = wdMap[String(text[dR])] else { continue }
+                results.append("wd:\(code)")
+                text.replaceSubrange(fullR, with: " ")
+            }
+        }
+        // Separate "初一..初十" from an immediately following time/count digit (e.g. "初三两点" -> "三号 两点")
+        text = replaceRegex(in: text, pattern: #"初([一二三四五六七八九十])"#, template: " $1号 ")
+
+        // 1. Standard HH:MM clock notation (e.g. "3:00" -> "3", "3:30" -> "3:30", "14:05" -> "14:05")
+        if let colonRegex = try? NSRegularExpression(pattern: #"\b(\d{1,2}):([0-5]\d)\b"#) {
+            let matches = colonRegex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).reversed()
+            for m in matches {
+                guard let fullR = Range(m.range, in: text),
+                      let hR = Range(m.range(at: 1), in: text),
+                      let mR = Range(m.range(at: 2), in: text),
+                      let hVal = Int64(text[hR]),
+                      let mVal = Int64(text[mR]),
+                      (0...24).contains(hVal) else { continue }
+                results.append(mVal == 0 ? "\(hVal)" : String(format: "%lld:%02lld", hVal, mVal))
+                text.replaceSubrange(fullR, with: " ")
+            }
+        }
+
+        // 2. Spoken clock phrases: "三点半" / "3点半" / "三点一刻" / "三点三刻" / "三点二十分" / "3点20" / "三点整" / "三点钟"
+        let spokenClockPattern = #"([零〇一二两三四五六七八九十]{1,3}|\d{1,2})\s*点\s*(?:(半|一刻|三刻|整|钟)|(\d{1,2}|[零〇一二三四五六七八九十]{1,3})\s*分|([零〇][一二三四五六七八九]|[一二三四五]十[一二三四五六七八九]?)(?![万亿千百\d]))"#
+        if let clockRegex = try? NSRegularExpression(pattern: spokenClockPattern) {
+            let matches = clockRegex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).reversed()
+            for m in matches {
+                guard let fullR = Range(m.range, in: text),
+                      let hR = Range(m.range(at: 1), in: text),
+                      let hStr = canonicalizeNumberToken(String(text[hR])),
+                      let hVal = Int64(hStr),
+                      (0...24).contains(hVal) else { continue }
+                if let tagR = Range(m.range(at: 2), in: text) {
+                    let tag = String(text[tagR])
+                    switch tag {
+                    case "半": results.append("\(hVal):30")
+                    case "一刻": results.append("\(hVal):15")
+                    case "三刻": results.append("\(hVal):45")
+                    default: results.append("\(hVal)")
+                    }
+                    text.replaceSubrange(fullR, with: " ")
+                } else {
+                    let minRange = Range(m.range(at: 3), in: text) ?? Range(m.range(at: 4), in: text)
+                    if let mr = minRange,
+                       let mStr = canonicalizeNumberToken(String(text[mr])),
+                       let mVal = Int64(mStr),
+                       (0...59).contains(mVal) {
+                        results.append(mVal == 0 ? "\(hVal)" : String(format: "%lld:%02lld", hVal, mVal))
+                        text.replaceSubrange(fullR, with: " ")
+                    }
+                }
+            }
+        }
+
+        // 3. "X个半小时/月/年/周/天" <-> "X.5 小时/个月/年/周/天" (e.g. "一个半小时" == "1.5 小时")
+        let halfSpanPattern = #"([零〇一二两三四五六七八九十]{1,3}|\d+)\s*个\s*半(?=\s*(?:小时|钟头|月|年|星期|周|天))"#
+        if let halfRegex = try? NSRegularExpression(pattern: halfSpanPattern) {
+            let matches = halfRegex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).reversed()
+            for m in matches {
+                guard let fullR = Range(m.range, in: text),
+                      let nR = Range(m.range(at: 1), in: text),
+                      let nStr = canonicalizeNumberToken(String(text[nR])),
+                      let nVal = Double(nStr) else { continue }
+                results.append(formatCanonicalDouble(nVal + 0.5))
+                text.replaceSubrange(fullR, with: " ")
+            }
+        }
+
+        return text
     }
 
     private static func canonicalizeNumberToken(_ raw: String) -> String? {
@@ -2564,7 +2685,18 @@ public final class PolishEngine {
 
     private static func parseChineseNumeralToCanonical(_ token: String) -> String? {
         if token.contains("点") {
-            let parts = token.split(separator: "点", omittingEmptySubsequences: false).map(String.init)
+            var workingTok = token
+            var multiplier: Double = 1.0
+            if let last = workingTok.last {
+                switch last {
+                case "亿": multiplier = 100_000_000; workingTok.removeLast()
+                case "万": multiplier = 10_000; workingTok.removeLast()
+                case "千": multiplier = 1_000; workingTok.removeLast()
+                case "百": multiplier = 100; workingTok.removeLast()
+                default: break
+                }
+            }
+            let parts = workingTok.split(separator: "点", omittingEmptySubsequences: false).map(String.init)
             guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
             guard let intPart = parseChineseInteger(parts[0]) else { return nil }
             let digitMap: [Character: Character] = [
@@ -2577,7 +2709,12 @@ public final class PolishEngine {
                 frac.append(d)
             }
             while frac.last == "0" { frac.removeLast() }
-            return frac.isEmpty ? "\(intPart)" : "\(intPart).\(frac)"
+            let decimalString = frac.isEmpty ? "\(intPart)" : "\(intPart).\(frac)"
+            if multiplier == 1.0 {
+                return decimalString
+            }
+            guard let val = Double(decimalString) else { return nil }
+            return formatCanonicalDouble(val * multiplier)
         }
         guard let intVal = parseChineseInteger(token) else { return nil }
         return "\(intVal)"
@@ -2662,6 +2799,58 @@ public final class PolishEngine {
         return str
     }
 
+    private static let nonNegativeLexicalCompounds: [String] = [
+        // Compounds containing "别"
+        "特别", "分别", "区别", "差别", "个别", "级别", "类别", "性别", "识别", "鉴别", "判别",
+        "告别", "道别", "辞别", "送别", "离别", "阔别", "久别", "永别", "别人", "别处", "别样",
+        "别致", "别墅", "别针", "派别", "国别", "组别", "科别", "职别", "天壤之别",
+        // Compounds containing "未"
+        "未来", "未知", "未成年",
+        // Compounds containing "非"
+        "非常", "非凡", "非洲", "非遗", "非典", "想入非非", "无可厚非",
+        // Compounds containing "无"
+        "无论", "无比", "无数", "无疑", "无奈", "无聊", "无辜", "无所谓", "无微不至", "一往无前",
+        // Compounds containing "没" (mò)
+        "沉没", "淹没", "没收", "出没", "罚没", "辱没", "覆没", "埋没", "湮没", "没落",
+        // Compounds containing "禁" / "不" / idioms with affirmative polarity
+        "不禁", "紫禁城", "禁区", "门禁", "监禁", "拘禁",
+        "不妨", "不料", "不愧", "不惜", "不凡", "不俗", "不菲", "不懈", "不朽",
+        "不好意思", "不客气", "不见不散", "不知不觉", "不约而同", "迫不及待", "好不容易", "是否"
+    ]
+
+    private static func normalizeAndCountNegations(_ text: String) -> Int {
+        var cleaned = replaceRegex(
+            in: text.lowercased(),
+            pattern: #"可不可以|知不知道|喜不喜欢|愿不愿意|同不同意|有[没]有|([是否好行对能要会敢肯该懂想])不\1|不得不|不能不|不是不|并非不|未尝不|无不|没什么不|不无|莫不"#,
+            template: " "
+        )
+        cleaned = cleaned.replacingOccurrences(of: "不对", with: " ")
+        for word in nonNegativeLexicalCompounds {
+            cleaned = cleaned.replacingOccurrences(of: word, with: " ")
+        }
+        // Collapse spoken stuttered repetitions like "不不不，不要" or "不要、不要" into a single negative token
+        cleaned = replaceRegex(
+            in: cleaned,
+            pattern: #"(?:不要|不能|不可|不得|没有|千万别)(?:[，、,\s]*(?:不要|不能|不可|不得|没有|千万别))+"#,
+            template: "不要"
+        )
+        cleaned = replaceRegex(
+            in: cleaned,
+            pattern: #"(?:不[，、,\s]*){2,}(?=要|能|可|得|准|许|该|必|用|会|是)"#,
+            template: "不"
+        )
+        cleaned = replaceRegex(
+            in: cleaned,
+            pattern: #"(?:^|[，。！？；,\s])不+[，、,\s]+(?=.{0,10}(?:不要|不能|不可|不得|别|切勿|禁止|没有|没|未|不))"#,
+            template: " "
+        )
+
+        let negTokenPattern = #"千万别|不要|不能|不可|不得|不准|不许|不该|不必|不用|无需|毋庸|不会|不是|切勿|请勿|禁止|严禁|绝不|决不|并非|并不是|并没有|并未|尚未|还未|仍未|从未|未曾|未必|无法|无权|无效|无关|毫无|绝无|否认|否定|拒绝|严防|杜绝|避免|阻止|取消|暂停|没有|没法|别|勿|未|不|没|无|非|否|\b(?:do\s+not|does\s+not|did\s+not|don't|doesn't|didn't|cannot|can't|could\s+not|couldn't|will\s+not|won't|would\s+not|wouldn't|should\s+not|shouldn't|must\s+not|mustn't|never|not|no|without|avoid|prevent|forbid|prohibit|refuse|reject|disable)\b"#
+        guard let regex = try? NSRegularExpression(pattern: negTokenPattern) else { return 0 }
+        let range = NSRange(cleaned.startIndex..<cleaned.endIndex, in: cleaned)
+        return regex.numberOfMatches(in: cleaned, range: range)
+    }
+
     private static func hasUnpreservedNegativePolarity(
         rawInput: String,
         llmOutput: String,
@@ -2669,27 +2858,25 @@ public final class PolishEngine {
     ) -> Bool {
         guard rawPreservedRatio >= 0.40 else { return false }
 
-        var cleanedRaw = replaceRegex(
-            in: rawInput.lowercased(),
-            pattern: #"可不可以|知不知道|喜不喜欢|愿不愿意|同不同意|有[没]有|([是否好行对能要会敢肯该懂想])不\1|不得不|不能不|不是不|并非不|未尝不|无不|没什么不"#,
-            template: " "
-        )
-        cleanedRaw = cleanedRaw.replacingOccurrences(of: "不对", with: " ")
+        let rawNegCount = normalizeAndCountNegations(rawInput)
+        guard rawNegCount > 0 else { return false }
 
-        let explicitRawNegatives = [
-            "不要", "不能", "不可", "不得", "不准", "不许", "不该", "不必", "不用", "无需", "不会", "不是",
-            "切勿", "禁止", "千万别", "别", "没有", "没", "未",
-            "do not", "don't", "cannot", "can't", "must not", "mustn't", "should not", "shouldn't", "never", "not "
-        ]
-        let rawHasNegative = explicitRawNegatives.contains { cleanedRaw.contains($0) }
-        guard rawHasNegative else { return false }
-
-        let outLower = llmOutput.lowercased()
-        let preservedNegativeSignals = [
-            "不", "别", "勿", "禁", "没", "未", "无", "非", "否", "拒绝", "阻止", "避免", "暂停", "取消",
-            "not", "n't", "never", "no ", "avoid", "prevent", "forbid", "prohibit", "disable", "without"
-        ]
-        return !preservedNegativeSignals.contains { outLower.contains($0) }
+        let outNegCount = normalizeAndCountNegations(llmOutput)
+        if outNegCount == 0 {
+            return true
+        }
+        if outNegCount < rawNegCount && rawPreservedRatio >= 0.60 {
+            // Allow legitimate coordinate predicate merging under a shared negative (e.g. "不要迟到，不要早退" -> "切勿迟到或早退")
+            let hasSharedCoordinateNegative = replaceRegex(
+                in: llmOutput,
+                pattern: #"(?:切勿|请勿|禁止|严禁|不要|不能|不可|不得|无需|不必|避免|杜绝)[^，。！？；,\n]{1,10}(?:或|和|及|与|以及|并)"#,
+                template: "§"
+            ) != llmOutput
+            if !hasSharedCoordinateNegative || (rawNegCount - outNegCount > 1) {
+                return true
+            }
+        }
+        return false
     }
 
     private static func replaceRegex(in input: String, pattern: String, template: String) -> String {

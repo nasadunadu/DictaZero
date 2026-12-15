@@ -272,4 +272,112 @@ describe("Secondary Audit v0.7.5 — Cloud Accounting, Pruning, Mail, SSE/WS & P
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("skips ASR billing when upstream returns Volcengine 0x0F binary error frame and throttles /api/version?sync=1 GitHub API calls", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tz-audit-r2-"));
+    let ghLatestHits = 0;
+
+    const mockUpstream = http.createServer((req, res) => {
+      if (req.url.startsWith("/repos/") && req.url.endsWith("/releases/latest")) {
+        ghLatestHits += 1;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          tag_name: "v0.7.5",
+          name: "DictaZero v0.7.5",
+          body: "SHA256: " + "a".repeat(64),
+          html_url: "https://github.com/example/releases/tag/v0.7.5",
+          assets: [
+            {
+              name: "TypeZero-v0.7.5-macOS-arm64.dmg",
+              size: 123456,
+              browser_download_url: "https://github.com/example/TypeZero-v0.7.5-macOS-arm64.dmg",
+              digest: "sha256:" + "a".repeat(64),
+            },
+            {
+              name: "TypeZero-v0.7.5-Windows-x64-setup.exe",
+              size: 234567,
+              browser_download_url: "https://github.com/example/TypeZero-v0.7.5-Windows-x64-setup.exe",
+              digest: "sha256:" + "b".repeat(64),
+            },
+          ],
+        }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const errFrameWss = new WebSocketServer({ server: mockUpstream, path: "/sauc-errframe" });
+    errFrameWss.on("connection", (ws) => {
+      // Volcengine Seed-ASR binary error frame: byte0=0x11, byte1=(0x0F << 4)=0xF0, byte2=0x10, byte3=0x00, len=4, payload="auth"
+      const volcErrorPacket = Buffer.from([0x11, 0xf0, 0x10, 0x00, 0x00, 0x00, 0x00, 0x04, 0x61, 0x75, 0x74, 0x68]);
+      ws.send(volcErrorPacket, { binary: true });
+      setTimeout(() => ws.close(1000, "Normal closure after error packet"), 15);
+    });
+
+    await new Promise((r) => mockUpstream.listen(0, "127.0.0.1", r));
+    const upPort = mockUpstream.address().port;
+
+    const gw = await createApp(path.join(tmpDir, "r2.sqlite"), {
+      volcSpeechApiKey: "mock-volc",
+      upstreamAsrWsUrl: `ws://127.0.0.1:${upPort}/sauc-errframe`,
+      githubApiBaseUrl: `http://127.0.0.1:${upPort}`,
+      versionForceRefreshMinIntervalMs: 60_000,
+    });
+    await new Promise((r) => gw.server.listen(0, "127.0.0.1", r));
+    const gwPort = gw.server.address().port;
+    const base = `http://127.0.0.1:${gwPort}`;
+
+    try {
+      // 1. Rapid repeated /api/version?sync=1&refresh=1 calls within cooldown window must hit GitHub API only ONCE
+      for (let i = 0; i < 5; i += 1) {
+        const vr = await fetch(`${base}/api/version?sync=1&refresh=1`);
+        assert.equal(vr.status, 200);
+        const vj = await vr.json();
+        assert.equal(vj.version, "0.7.5");
+      }
+      assert.equal(ghLatestHits, 1, "Repeated /api/version?sync=1&refresh=1 within cooldown must not spam GitHub API");
+
+      // 2. Upstream Volcengine 0x0F binary error frame followed by 1000 close must NOT deduct user balance
+      const { user } = gw.db.upsertUserAndMaybeGrantTrial({
+        id: "u-errframe-1",
+        email: "errframe@example.com",
+        deviceId: "dev-errframe-1",
+        platform: "macos",
+        ip: "198.51.100.99",
+      });
+      const token = gw.signJwt({ uid: user.id, email: user.email });
+      const before = gw.db.findUserById(user.id);
+
+      const clientWs = new WebSocket(`ws://127.0.0.1:${gwPort}/api/asr/ws`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      let receivedErrorFrame = false;
+      clientWs.on("message", (data, isBin) => {
+        if (isBin && Buffer.isBuffer(data) && (data[1] >> 4) === 0x0f) {
+          receivedErrorFrame = true;
+        }
+      });
+      await new Promise((resolve) => {
+        clientWs.on("close", resolve);
+        clientWs.on("error", resolve);
+      });
+      await new Promise((r) => setTimeout(r, 40));
+
+      const after = gw.db.findUserById(user.id);
+      assert.equal(receivedErrorFrame, true);
+      assert.equal(Number(after.balance_micro_cny), Number(before.balance_micro_cny), "0x0F error frame must not bill user");
+      assert.equal(Number(after.asr_seconds_used), Number(before.asr_seconds_used));
+    } finally {
+      for (const c of errFrameWss.clients) c.terminate();
+      errFrameWss.close();
+      gw.server.closeAllConnections?.();
+      mockUpstream.closeAllConnections?.();
+      await Promise.all([
+        new Promise((r) => gw.server.close(r)),
+        new Promise((r) => mockUpstream.close(r)),
+      ]);
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

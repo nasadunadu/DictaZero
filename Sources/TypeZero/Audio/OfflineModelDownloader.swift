@@ -147,7 +147,7 @@ public final class OfflineModelDownloader: NSObject, URLSessionDownloadDelegate,
             do {
                 try proc.run()
                 proc.waitUntilExit()
-                try? bgFM.trashItem(at: archiveDest, resultingItemURL: nil)
+                try? bgFM.removeItem(at: archiveDest)
                 self.cleanupSession(session)
 
                 let stagedModelDir = stagingRoot.appendingPathComponent(folderName, isDirectory: true)
@@ -155,7 +155,7 @@ public final class OfflineModelDownloader: NSObject, URLSessionDownloadDelegate,
                     let finalModelDir = modelsRoot.appendingPathComponent(folderName, isDirectory: true)
                     let backupDir = modelsRoot.appendingPathComponent("\(folderName)-old", isDirectory: true)
                     if bgFM.fileExists(atPath: backupDir.path) {
-                        try? bgFM.trashItem(at: backupDir, resultingItemURL: nil)
+                        try? bgFM.removeItem(at: backupDir)
                     }
                     var movedOld = false
                     if bgFM.fileExists(atPath: finalModelDir.path) {
@@ -165,9 +165,9 @@ public final class OfflineModelDownloader: NSObject, URLSessionDownloadDelegate,
                     do {
                         try bgFM.moveItem(at: stagedModelDir, to: finalModelDir)
                         if movedOld {
-                            try? bgFM.trashItem(at: backupDir, resultingItemURL: nil)
+                            try? bgFM.removeItem(at: backupDir)
                         }
-                        try? bgFM.trashItem(at: stagingRoot, resultingItemURL: nil)
+                        try? bgFM.removeItem(at: stagingRoot)
                         Task { @MainActor in
                             self.onProgress?(1.0, "离线满血底座安装完成")
                             self.onCompletion?(true, "✅ 本机 886MB SenseVoice FP32 离线满血底座已安装并激活")
@@ -176,20 +176,20 @@ public final class OfflineModelDownloader: NSObject, URLSessionDownloadDelegate,
                         if movedOld && !bgFM.fileExists(atPath: finalModelDir.path) {
                             try? bgFM.moveItem(at: backupDir, to: finalModelDir)
                         }
-                        try? bgFM.trashItem(at: stagingRoot, resultingItemURL: nil)
+                        try? bgFM.removeItem(at: stagingRoot)
                         Task { @MainActor in
                             self.onCompletion?(false, "❌ 切换离线模型目录失败：\(error.localizedDescription)")
                         }
                     }
                 } else {
-                    try? bgFM.trashItem(at: stagingRoot, resultingItemURL: nil)
+                    try? bgFM.removeItem(at: stagingRoot)
                     Task { @MainActor in
                         self.onCompletion?(false, "❌ 离线模型包校验未通过（缺少完整的 model.onnx 或 tokens.txt 词表，退出码 \(proc.terminationStatus)）")
                     }
                 }
             } catch {
-                try? bgFM.trashItem(at: archiveDest, resultingItemURL: nil)
-                try? bgFM.trashItem(at: stagingRoot, resultingItemURL: nil)
+                try? bgFM.removeItem(at: archiveDest)
+                try? bgFM.removeItem(at: stagingRoot)
                 self.cleanupSession(session)
                 Task { @MainActor in
                     self.onCompletion?(false, "❌ 解压失败：\(error.localizedDescription)")

@@ -362,17 +362,36 @@ public enum AppUpdater {
         }
 
         if requireValidCodeSignature {
-            let verifyRes = try runProcess("/usr/bin/codesign", arguments: ["--verify", "--deep", "--strict", stagedAppURL.path])
-            guard verifyRes.status == 0 else {
-                throw AppUpdaterError.installFailed("新版本代码签名校验未通过，已拒绝替换")
-            }
-            if let reqTeam = requiredTeamID, !reqTeam.isEmpty {
+            let cleanTeam = requiredTeamID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !cleanTeam.isEmpty {
                 let stagedTeam = currentBundleTeamIdentifier(bundleURL: stagedAppURL) ?? ""
-                guard stagedTeam == reqTeam else {
+                guard stagedTeam == cleanTeam else {
                     throw AppUpdaterError.installFailed("新版本开发者签名团队（\(stagedTeam.isEmpty ? "未签名" : stagedTeam)）与当前应用不一致")
                 }
             }
+            let verifyArgs = buildCodesignVerifyArguments(
+                stagedAppPath: stagedAppURL.path,
+                requiredTeamID: cleanTeam
+            )
+            let verifyRes = try runProcess("/usr/bin/codesign", arguments: verifyArgs)
+            guard verifyRes.status == 0 else {
+                throw AppUpdaterError.installFailed("新版本代码签名或 Apple 开发者证书链校验未通过，已拒绝替换")
+            }
         }
+    }
+
+    public static func buildCodesignVerifyArguments(
+        stagedAppPath: String,
+        requiredTeamID: String?
+    ) -> [String] {
+        var args = ["--verify", "--deep", "--strict"]
+        if let rawTeam = requiredTeamID?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawTeam.isEmpty,
+           rawTeam.allSatisfy({ $0.isASCII && ($0.isUppercase || $0.isNumber) }) {
+            args.append("-R=anchor apple generic and certificate leaf[subject.OU] = \"\(rawTeam)\"")
+        }
+        args.append(stagedAppPath)
+        return args
     }
 
     public static var updaterLogURL: URL? {
@@ -492,21 +511,30 @@ public enum AppUpdater {
         log "launching updated app: $TARGET"
         /usr/bin/open -n "$TARGET" 2>>"$LOG" || true
 
+        # Literal fixed-string process probe (never treat $TARGET as a regex, which breaks on paths like "TypeZero (1).app"!)
+        is_target_alive() {
+          /bin/ps -ax -o comm= 2>/dev/null | /usr/bin/grep -Fx "$TARGET/Contents/MacOS/TypeZero" >/dev/null 2>&1
+        }
+
         sleep 1.5
-        if ! /usr/bin/pgrep -f "$TARGET/Contents/MacOS/TypeZero" >/dev/null 2>&1; then
+        if ! is_target_alive; then
           log "first launch check missed running process, retrying open"
           /usr/bin/open "$TARGET" 2>>"$LOG" || true
           sleep 1.5
         fi
 
         # Confirm updated process is healthy BEFORE trashing backup; if new build crashed on launch, auto-rollback!
-        if ! /usr/bin/pgrep -f "$TARGET/Contents/MacOS/TypeZero" >/dev/null 2>&1; then
+        if ! is_target_alive; then
           log "ERROR: updated app failed health check after retry, rolling back to previous version"
           if [ -d "$BACKUP" ]; then
-            FAILED_STAGE="${STAGED}-failed"
-            mv "$TARGET" "$FAILED_STAGE" 2>>"$LOG" || true
-            if mv "$BACKUP" "$TARGET" 2>>"$LOG"; then
+            FAILED_STAGE="${STAGED}-failed-$$"
+            if [ -e "$TARGET" ]; then
+              mv "$TARGET" "$FAILED_STAGE" 2>>"$LOG" || true
+            fi
+            if [ ! -e "$TARGET" ] && mv "$BACKUP" "$TARGET" 2>>"$LOG"; then
               /usr/bin/open -n "$TARGET" 2>>"$LOG" || true
+            else
+              log "ERROR: rollback skipped or failed because $TARGET still exists (prevented nested bundle corruption)"
             fi
             if [ -d "$FAILED_STAGE" ] && [ -x /usr/bin/trash ]; then
               /usr/bin/trash "$FAILED_STAGE" 2>/dev/null || true

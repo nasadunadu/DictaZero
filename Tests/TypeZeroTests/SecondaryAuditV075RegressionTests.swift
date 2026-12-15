@@ -402,15 +402,24 @@ struct SecondaryAuditV075RegressionTests {
             )
         }
 
-        // Swap script must roll back `$BACKUP` to `$TARGET` if new process fails post-launch health check
+        // Swap script must roll back `$BACKUP` to `$TARGET` without regex `pgrep -f` or directory nesting
         let swapScript = AppUpdater.buildSwapAndRelaunchScript(
             stagedAppPath: "/tmp/TypeZero-Update-abc/TypeZero.app",
-            targetAppPath: "/Applications/TypeZero.app",
+            targetAppPath: "/Applications/TypeZero (1).app",
             parentPID: 999,
             logPath: "/tmp/updater.log"
         )
         #expect(swapScript.contains("rolling back to previous version"))
-        #expect(swapScript.contains("mv \"$BACKUP\" \"$TARGET\""))
+        #expect(!swapScript.contains("pgrep -f"))
+        #expect(swapScript.contains("grep -Fx \"$TARGET/Contents/MacOS/TypeZero\""))
+        #expect(swapScript.contains("[ ! -e \"$TARGET\" ] && mv \"$BACKUP\" \"$TARGET\""))
+
+        // Code signature arguments must anchor to Apple CA + Team OU when requiredTeamID is provided
+        let csArgs = AppUpdater.buildCodesignVerifyArguments(
+            stagedAppPath: "/tmp/TypeZero.app",
+            requiredTeamID: "TEAM123456"
+        )
+        #expect(csArgs.contains("-R=anchor apple generic and certificate leaf[subject.OU] = \"TEAM123456\""))
 
         // OfflineModelDownloader requires BOTH non-truncated model.onnx AND non-empty tokens.txt
         let modelDir = tmpStage.appendingPathComponent("sensevoice-check", isDirectory: true)
@@ -419,5 +428,198 @@ struct SecondaryAuditV075RegressionTests {
         #expect(OfflineModelDownloader.validateExtractedSenseVoiceDirectory(modelDir, minModelBytes: 1024) == false)
         try Data(repeating: 0x61, count: 128).write(to: modelDir.appendingPathComponent("tokens.txt"))
         #expect(OfflineModelDownloader.validateExtractedSenseVoiceDirectory(modelDir, minModelBytes: 1024) == true)
+    }
+
+    // MARK: - 6. Cross-Audit Round 2 Counterexamples (Colloquial "一", Clock Time, Negation Compounds, Clipboard & Keychain)
+
+    @Test("Number & negation guards pass colloquial counterexamples while catching clock-time mutations and compound traps")
+    func round2NumberAndNegationCounterexamples() {
+        // 1a. Colloquial indefinite "一个 / 一次 / 一位 / 一条" elision must NOT trigger false rollback
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "我有一个想法，想先试一次。",
+                llmOutput: "我有个想法，想先试下。"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "今天有一位同事提了一条建议。",
+                llmOutput: "今天有位同事提了条建议。"
+            ).guardHit == "none"
+        )
+        // Mutating indefinite "一个" into a different number ("三个") must STILL be blocked
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "我有一个想法需要同步。",
+                llmOutput: "我有三个想法需要同步。"
+            ).guardHit == "numericFactGuard"
+        )
+
+        // 1b. Clock-time expressions ("三点开会", "两点半", "下午一点") must catch mutations and allow HH:MM formatting
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "我们明天下午三点开会讨论方案。",
+                llmOutput: "我们明天下午 5 点开会讨论方案。"
+            ).guardHit == "numericFactGuard"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "我们明天下午三点开会讨论方案。",
+                llmOutput: "我们明天下午 3:00 开会讨论方案。"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "明天下午两点半准时开会。",
+                llmOutput: "明天下午 3:30 准时开会。"
+            ).guardHit == "numericFactGuard"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "明天下午两点半准时开会。",
+                llmOutput: "明天下午 2:30 准时开会。"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "下午一点钟同步测试进度。",
+                llmOutput: "下午 2 点同步测试进度。"
+            ).guardHit == "numericFactGuard"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "稍微快一点处理就行。",
+                llmOutput: "稍微快些处理就行。"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "周三下午两点不对改成周四三点",
+                llmOutput: "改成周四 3 点。"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "我们计划一周三次同步进度。",
+                llmOutput: "我们计划一周 3 次同步进度。"
+            ).guardHit == "none"
+        )
+
+        // 2a. Non-negative compounds containing "别 / 未" ("分别", "特别", "未来", "级别") must NOT false-rollback
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "我们分别讨论一下未来的产品级别规划。",
+                llmOutput: "我们各自讨论一下后续的产品层级规划。"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "这个设计特别好，别人也很认可。",
+                llmOutput: "这个设计很好，大家也很认可。"
+            ).guardHit == "none"
+        )
+
+        // 2b. Output compounds containing "非 / 无" ("非常", "无论") must NOT mask a dropped negation
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "今天不要发布，情况很紧急。",
+                llmOutput: "今天要发布，情况非常紧急。"
+            ).guardHit == "negationGuard"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "这个分支不能合并，大家都很关注。",
+                llmOutput: "这个分支能合并，大家无论如何都很关注。"
+            ).guardHit == "negationGuard"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "这个版本不要上线，而且不能对外透露。",
+                llmOutput: "这个版本要上线，但不能对外透露。"
+            ).guardHit == "negationGuard"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "明天开会不要迟到，不要早退。",
+                llmOutput: "明天开会切勿迟到或早退。"
+            ).guardHit == "none"
+        )
+    }
+
+    @Test("Oversize clipboard routes short vs long text, long-box fuzzy merge protects early paragraphs, and Keychain errors surface cleanly")
+    @MainActor
+    func round2ClipboardRoutingLongBoxWindowAndKeychainErrorChecks() {
+        // 1. Oversize / lazy-promise clipboard routing: short single-line -> direct Unicode; long / multi-line -> Cmd+V
+        #expect(ContextInjector.shouldUseDirectUnicodeForIncompleteClipboard("简短回复不覆盖截图") == true)
+        #expect(ContextInjector.shouldUseDirectUnicodeForIncompleteClipboard("第一行\n第二行") == false)
+        #expect(ContextInjector.shouldUseDirectUnicodeForIncompleteClipboard(String(repeating: "长", count: 64)) == false)
+
+        // 2. Long-box 4-char anchor trap: earlier paragraph sharing "今天我们" must NOT be overwritten when short draft isn't near tail
+        let earlyParagraph = "今天我们讨论上季度的研发效能复盘。" + String(repeating: "后续章节详细记录了各项工程指标与稳定性基线数据。", count: 14)
+        #expect(
+            LiveInputSession.buildFuzzyTailMergedReplacement(
+                boxText: earlyParagraph,
+                alreadyEmitted: "今天我们开会",
+                finalText: "今天我们开会。"
+            ) == nil
+        )
+        // When a real draft sits near the tail of the same long document, tail fuzzy merge still preserves the full prefix & suffix
+        let docWithTailDraft = earlyParagraph + "今天我们讨论发版计画（待定）"
+        #expect(
+            LiveInputSession.buildFuzzyTailMergedReplacement(
+                boxText: docWithTailDraft,
+                alreadyEmitted: "今天我们讨论发布计划",
+                finalText: "今天我们讨论发布计划"
+            ) == earlyParagraph + "今天我们讨论发布计划（待定）"
+        )
+
+        // 3. Keychain startup migration must NEVER clear old Volc slot if saving voucher slot fails
+        var clearedOldSlot = false
+        let failedMigration = AppState.migrateLegacyVolcVoucherSlotIfNeeded(
+            rawVolcSlot: "tz-abcd-1234",
+            saveVoucher: { _ in false },
+            clearVolcSlot: {
+                clearedOldSlot = true
+                return true
+            }
+        )
+        #expect(failedMigration == false)
+        #expect(clearedOldSlot == false)
+
+        let succeededMigration = AppState.migrateLegacyVolcVoucherSlotIfNeeded(
+            rawVolcSlot: "tz-abcd-1234",
+            saveVoucher: { code in code == "TZ-ABCD-1234" },
+            clearVolcSlot: {
+                clearedOldSlot = true
+                return true
+            }
+        )
+        #expect(succeededMigration == true)
+        #expect(clearedOldSlot == true)
+
+        // 4. UI save actions must check Keychain write status and report failure instead of claiming saved
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tz_kc_fail_\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.trashItem(at: dir, resultingItemURL: nil) }
+
+        let state = AppState(forQAPreview: true, isolatedStorageDirectory: dir)
+        KeychainHelper.saveSlotOverrideForTesting = { _, val in !val.contains("KCFAIL") }
+        defer { KeychainHelper.saveSlotOverrideForTesting = nil }
+
+        state.saveLLMProviderDraft(provider: .deepseek, baseURL: "", modelName: "deepseek-chat", apiKey: "sk-KCFAIL-1")
+        #expect(state.statusBanner == AppState.keychainWriteFailedMessage)
+        #expect(state.llmActivationErrors[.deepseek] == AppState.keychainWriteFailedMessage)
+
+        state.statusBanner = ""
+        state.volcSpeechKeyInput = "volc-KCFAIL-2"
+        state.saveVolcSpeechAPIKey()
+        #expect(state.statusBanner == AppState.keychainWriteFailedMessage)
+        #expect(state.asrActivationErrors[.volcSeedASR] == AppState.keychainWriteFailedMessage)
+
+        state.statusBanner = ""
+        state.openAIASRKeyInput = "sk-KCFAIL-3"
+        state.saveOpenAIASRConfig()
+        #expect(state.statusBanner == AppState.keychainWriteFailedMessage)
+        #expect(state.asrActivationErrors[.openAIWhisper] == AppState.keychainWriteFailedMessage)
     }
 }

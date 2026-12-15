@@ -11,6 +11,7 @@ public enum KeychainHelper {
     private static let cacheLock = NSLock()
     /// In-memory write-through cache eliminating repeated synchronous `SecItemCopyMatching` IPC on dictation hot paths.
     private static var slotCache: [String: String?] = [:]
+    nonisolated(unsafe) static var saveSlotOverrideForTesting: ((String, String) -> Bool)? = nil
 
     public static func clearMemoryCacheForTesting() {
         cacheLock.lock()
@@ -157,6 +158,9 @@ public enum KeychainHelper {
         }
         if uppercase {
             cleaned = cleaned.uppercased()
+        }
+        if let testOverride = saveSlotOverrideForTesting {
+            return testOverride(slot, cleaned)
         }
         if cleaned.isEmpty {
             return deleteSlot(slot)
