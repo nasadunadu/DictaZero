@@ -189,6 +189,8 @@ public final class AppState: ObservableObject {
     @Published public var updateStatusText: String = ""
     @Published public var skippedUpdateVersion: String = UserDefaults.standard.string(forKey: "tz_skipped_update_version") ?? ""
     private var updateCheckTimer: Timer? = nil
+    var lastSuccessfulUpdateCheckAt: Date? = nil
+    var lastUpdateCheckAttemptAt: Date? = nil
 
     public var currentAppVersion: String {
         AppUpdater.currentAppVersion
@@ -196,7 +198,7 @@ public final class AppState: ObservableObject {
 
     public var shouldShowUpdateBanner: Bool {
         guard let upd = availableUpdate else { return false }
-        return isInstallingUpdate || upd.version != skippedUpdateVersion
+        return isInstallingUpdate || upd.effectiveMacOSVersion != skippedUpdateVersion
     }
 
     public var activeCloudTrial: CloudTrialSummary? {
@@ -461,10 +463,12 @@ public final class AppState: ObservableObject {
                 object: nil,
                 queue: .main
             ) { [weak self] _ in
-                Task { @MainActor in
+                Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.refreshPermissionStatus()
                     self.hotkeyMonitor.restartIfStarted()
+                    try? await Task.sleep(nanoseconds: 2_500_000_000)
+                    self.maybeCheckForUpdatesOnUserActivity()
                 }
             }
             self.screenUnlockObserver = DistributedNotificationCenter.default().addObserver(
@@ -472,10 +476,12 @@ public final class AppState: ObservableObject {
                 object: nil,
                 queue: .main
             ) { [weak self] _ in
-                Task { @MainActor in
+                Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.refreshPermissionStatus()
                     self.hotkeyMonitor.restartIfStarted()
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    self.maybeCheckForUpdatesOnUserActivity()
                 }
             }
             self.installMicLifecyclePrivacyGuards()
@@ -557,6 +563,7 @@ public final class AppState: ObservableObject {
     public func checkForUpdates(manual: Bool) async {
         guard !isCheckingForUpdate, !isInstallingUpdate else { return }
         isCheckingForUpdate = true
+        lastUpdateCheckAttemptAt = Date()
         if manual {
             updateStatusText = "正在检查最新版本…"
         }
@@ -564,6 +571,7 @@ public final class AppState: ObservableObject {
 
         do {
             let manifest = try await AppUpdater.fetchLatestManifest(forceRefresh: manual)
+            lastSuccessfulUpdateCheckAt = Date()
             if AppUpdater.isNewerVersion(manifest.effectiveMacOSVersion, than: currentAppVersion) {
                 availableUpdate = manifest
                 if manual {

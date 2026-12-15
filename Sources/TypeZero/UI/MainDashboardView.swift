@@ -340,7 +340,7 @@ public struct MainDashboardView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.down.circle.fill")
                                 .font(.system(size: 10.5))
-                            Text(appState.isInstallingUpdate ? L10n.t("update.installing") : L10n.f("update.upgradeTo", upd.tag))
+                            Text(appState.isInstallingUpdate ? L10n.t("update.installing") : L10n.f("update.upgradeTo", upd.effectiveMacOSTag))
                                 .font(.system(size: 11, weight: .semibold))
                         }
                         .foregroundStyle(TZTheme.accent)
@@ -444,7 +444,7 @@ public struct MainDashboardView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(TZTheme.accent)
                 VStack(alignment: .leading, spacing: 1.5) {
-                    Text(L10n.f("update.banner.title", upd.tag))
+                    Text(L10n.f("update.banner.title", upd.effectiveMacOSTag))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(TZTheme.inkPrimary)
                     Text(appState.isInstallingUpdate ? appState.updateStatusText : L10n.t("update.banner.subtitle"))

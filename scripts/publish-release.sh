@@ -8,6 +8,7 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
 REMOTE_HOST="${TYPEZERO_SITE_HOST:-deploy@k.mykkai.com}"
+REMOTE_CLOUD_DIR="${TYPEZERO_CLOUD_DIR:-/srv/typezero-cloud}"
 NOTES=""
 NOTES_FILE=""
 SKIP_GIT=0
@@ -162,13 +163,20 @@ if [ "$GH_RC" -ne 0 ] || [ "$ECS_RC" -ne 0 ]; then
     exit 1
 fi
 
-# 3. Refresh cloud /api/version cache after BOTH origins have landed
-echo "==> [Publish 3/5] Refreshing cloud gateway service on ${REMOTE_HOST}..."
+# 3. Sync cloud gateway code & refresh /api/version cache after BOTH origins have landed
+echo "==> [Publish 3/5] Syncing cloud gateway & restarting service on ${REMOTE_HOST}..."
 if [ "$DRY_RUN" -eq 1 ]; then
-    echo "  [dry-run] ssh '${REMOTE_HOST}' 'sudo systemctl restart typezero-cloud.service'"
+    echo "  [dry-run] COPYFILE_DISABLE=1 scp cloud/db.js cloud/server.js '${REMOTE_HOST}:${REMOTE_CLOUD_DIR}/'"
+    echo "  [dry-run] ssh '${REMOTE_HOST}' 'node --check ${REMOTE_CLOUD_DIR}/db.js && node --check ${REMOTE_CLOUD_DIR}/server.js && sudo systemctl restart typezero-cloud.service'"
 else
     # shellcheck disable=SC2029
-    ssh "$REMOTE_HOST" "sudo systemctl restart typezero-cloud.service"
+    ssh "$REMOTE_HOST" "cp -p '${REMOTE_CLOUD_DIR}/db.js' '${REMOTE_CLOUD_DIR}/db.js.bak' && cp -p '${REMOTE_CLOUD_DIR}/server.js' '${REMOTE_CLOUD_DIR}/server.js.bak'"
+    COPYFILE_DISABLE=1 scp "$ROOT_DIR/cloud/db.js" "$ROOT_DIR/cloud/server.js" "${REMOTE_HOST}:${REMOTE_CLOUD_DIR}/"
+    if [ -f "$ROOT_DIR/cloud/public/admin.html" ]; then
+        COPYFILE_DISABLE=1 scp "$ROOT_DIR/cloud/public/admin.html" "${REMOTE_HOST}:${REMOTE_CLOUD_DIR}/public/admin.html"
+    fi
+    # shellcheck disable=SC2029
+    ssh "$REMOTE_HOST" "node --check '${REMOTE_CLOUD_DIR}/db.js' && node --check '${REMOTE_CLOUD_DIR}/server.js' && sudo systemctl restart typezero-cloud.service"
     sleep 2
 fi
 

@@ -798,7 +798,7 @@ struct SettingsView: View {
                                 .font(TZFont.mono(11))
                                 .foregroundStyle(TZTheme.inkMuted)
                         }
-                        Text(appState.availableUpdate.map { L10n.f("settings.about.updateAvailable", $0.tag) } ?? L10n.t("settings.about.upToDate"))
+                        Text(appState.availableUpdate.map { L10n.f("settings.about.updateAvailable", $0.effectiveMacOSTag) } ?? L10n.t("settings.about.upToDate"))
                             .font(.system(size: 12))
                             .foregroundStyle(TZTheme.inkSecondary)
                     }

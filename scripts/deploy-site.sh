@@ -32,10 +32,10 @@ fi
 
 echo "==> [Deploy-Site 1/3] Syncing lightweight static site -> ${REMOTE_HOST}:${REMOTE_DIR}/"
 if [ "$DRY_RUN" -eq 1 ]; then
-    echo "  [dry-run] tar -C site --exclude='downloads' --exclude='hero-typezero.png' --exclude='.DS_Store' -czf - . | ssh ${REMOTE_HOST} 'tar -xzf - -C ${REMOTE_DIR}'"
+    echo "  [dry-run] COPYFILE_DISABLE=1 tar --no-xattrs -C site --exclude='downloads' --exclude='hero-typezero.png' --exclude='.DS_Store' -czf - . | ssh ${REMOTE_HOST} 'tar -xzf - -C ${REMOTE_DIR}'"
 else
     # shellcheck disable=SC2029
-    tar -C "$ROOT_DIR/site" \
+    COPYFILE_DISABLE=1 tar --no-xattrs -C "$ROOT_DIR/site" \
         --exclude='downloads' \
         --exclude='hero-typezero.png' \
         --exclude='.DS_Store' \
@@ -49,14 +49,14 @@ if [ -n "$DMG_PATH" ]; then
     fi
     echo "==> [Deploy-Site 2/3] Uploading stapled DMG separately -> ${REMOTE_HOST}:${REMOTE_DIR}/downloads/"
     if [ "$DRY_RUN" -eq 1 ]; then
-        echo "  [dry-run] scp '${DMG_PATH}' '${REMOTE_HOST}:${REMOTE_DIR}/downloads/'"
+        echo "  [dry-run] COPYFILE_DISABLE=1 scp '${DMG_PATH}' '${REMOTE_HOST}:${REMOTE_DIR}/downloads/'"
         if [ -f "$SHA_SIDECAR" ]; then
-            echo "  [dry-run] scp '${SHA_SIDECAR}' '${REMOTE_HOST}:${REMOTE_DIR}/downloads/'"
+            echo "  [dry-run] COPYFILE_DISABLE=1 scp '${SHA_SIDECAR}' '${REMOTE_HOST}:${REMOTE_DIR}/downloads/'"
         fi
     else
-        scp "$DMG_PATH" "${REMOTE_HOST}:${REMOTE_DIR}/downloads/"
+        COPYFILE_DISABLE=1 scp "$DMG_PATH" "${REMOTE_HOST}:${REMOTE_DIR}/downloads/"
         if [ -f "$SHA_SIDECAR" ]; then
-            scp "$SHA_SIDECAR" "${REMOTE_HOST}:${REMOTE_DIR}/downloads/"
+            COPYFILE_DISABLE=1 scp "$SHA_SIDECAR" "${REMOTE_HOST}:${REMOTE_DIR}/downloads/"
             echo "  ✓ Uploaded matching SHA-256 sidecar: $(basename "$SHA_SIDECAR")"
         fi
     fi

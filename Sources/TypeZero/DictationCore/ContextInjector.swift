@@ -1963,6 +1963,33 @@ public enum ContextInjector {
         }
     }
 
+    private static func isTiffPasteboardType(_ raw: String) -> Bool {
+        raw == NSPasteboard.PasteboardType.tiff.rawValue
+            || raw == "public.tiff"
+            || raw == "NeXT TIFF v4.0 pasteboard type"
+    }
+
+    private static func isLosslessImageOrFilePasteboardType(_ raw: String) -> Bool {
+        raw == NSPasteboard.PasteboardType.png.rawValue
+            || raw == "public.png"
+            || raw == "Apple PNG pasteboard type"
+            || raw == NSPasteboard.PasteboardType.fileURL.rawValue
+            || raw == "public.file-url"
+            || raw == "NSFilenamesPboardType"
+    }
+
+    private static func isFilePromisePasteboardType(_ raw: String) -> Bool {
+        raw.contains("promised")
+            || raw == "NSFilesPromisePboardType"
+            || raw == "com.apple.pasteboard.promised-file-url"
+            || raw == "com.apple.pasteboard.promised-file-content-type"
+    }
+
+    private static func transcodeTIFFToLosslessPNG(_ tiffData: Data) -> Data? {
+        guard let rep = NSBitmapImageRep(data: tiffData) else { return nil }
+        return rep.representation(using: .png, properties: [:])
+    }
+
     public static func capturePasteboardSnapshot(
         _ pasteboard: NSPasteboard,
         maxBytes: Int = 8 * 1024 * 1024
@@ -1977,23 +2004,52 @@ public enum ContextInjector {
         for item in rawItems {
             let types = item.types
             if types.isEmpty { continue }
+            // Capture compact/primary representations (file-url, PNG, UTF-8, RTF, HTML) BEFORE uncompressed Retina TIFFs
+            // so a multi-megabyte TIFF never starves compact flavors or triggers false incomplete warnings!
+            let orderedTypes = types.filter { !isTiffPasteboardType($0.rawValue) }
+                + types.filter { isTiffPasteboardType($0.rawValue) }
+
             var dict: [NSPasteboard.PasteboardType: Data] = [:]
-            for type in types {
+            var hasLosslessImageOrFile = false
+            var droppedNonRedundantPayload = false
+            var hasUnfulfilledFilePromise = false
+
+            for type in orderedTypes {
+                let raw = type.rawValue
                 if let data = item.data(forType: type) {
                     if totalSavedBytes + data.count <= maxBytes {
                         dict[type] = data
                         totalSavedBytes += data.count
+                        if isLosslessImageOrFilePasteboardType(raw) {
+                            hasLosslessImageOrFile = true
+                        }
+                    } else if isTiffPasteboardType(raw) {
+                        if hasLosslessImageOrFile {
+                            // Redundant uncompressed TIFF alongside already-captured lossless PNG or file URL.
+                            continue
+                        } else if let pngData = transcodeTIFFToLosslessPNG(data),
+                                  totalSavedBytes + pngData.count <= maxBytes {
+                            dict[.png] = pngData
+                            totalSavedBytes += pngData.count
+                            hasLosslessImageOrFile = true
+                        } else {
+                            droppedNonRedundantPayload = true
+                        }
                     } else {
-                        complete = false
+                        droppedNonRedundantPayload = true
                     }
-                } else {
-                    complete = false
+                } else if isFilePromisePasteboardType(raw) {
+                    hasUnfulfilledFilePromise = true
                 }
             }
-            if !dict.isEmpty {
-                savedItems.append(dict)
-            } else {
+
+            if dict.isEmpty {
                 complete = false
+            } else {
+                savedItems.append(dict)
+                if droppedNonRedundantPayload || (hasUnfulfilledFilePromise && !hasLosslessImageOrFile) {
+                    complete = false
+                }
             }
         }
         return PasteboardSnapshot(items: savedItems, wasOriginallyEmpty: false, isComplete: complete)
@@ -2173,15 +2229,15 @@ public enum ContextInjector {
 
         let safeRestoreDelay = max(0.85, restoreDelaySeconds)
         DispatchQueue.main.asyncAfter(deadline: .now() + safeRestoreDelay) {
-            if !savedSnapshot.isComplete {
-                NotificationCenter.default.post(name: incompleteClipboardRestoreNotification, object: nil)
-            }
             guard pasteboard.changeCount == writtenChangeCount else {
                 appendInjectionTrace("pasteRestore skipped=changeCountMoved expected=\(writtenChangeCount) actual=\(pasteboard.changeCount)")
                 return
             }
             if savedSnapshot.wasOriginallyEmpty || !savedSnapshot.items.isEmpty {
                 restorePasteboardSnapshot(pasteboard, snapshot: savedSnapshot)
+            }
+            if !savedSnapshot.isComplete {
+                NotificationCenter.default.post(name: incompleteClipboardRestoreNotification, object: nil)
             }
         }
     }
