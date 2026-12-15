@@ -1936,7 +1936,8 @@ public enum SelfTestSuite {
             isPunctuatedCloudASR: true
         )
         expect(
-            defaultStructuredSys.contains("同一块说同一件事，不同事必须分开")
+            defaultStructuredSys.contains("格式塔接近律")
+                && defaultStructuredSys.contains("同义同段，同类分条，异类分块")
                 && defaultStructuredSys.contains("信息零删减，表达要收紧")
                 && defaultStructuredSys.contains("改口以后面为准")
                 && (dsPayload["temperature"] as? Double) == 0.15

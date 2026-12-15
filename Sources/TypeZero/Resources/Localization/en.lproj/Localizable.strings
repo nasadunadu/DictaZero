@@ -437,8 +437,8 @@
 "style.rules.defaults" = "Default Behavior";
 "style.rules.d1.title" = "Filler & Self-Correction Cleanup";
 "style.rules.d1.detail" = "Removes \"um, uh, like, you know\" fillers and keeps your final corrected phrasing";
-"style.rules.d2.title" = "Smart Paragraphing & Lists";
-"style.rules.d2.detail" = "Splits distinct topics into clean paragraphs or numbered bullets automatically";
+"style.rules.d2.title" = "Semantic Grouping (Proximity)";
+"style.rules.d2.detail" = "Follows Gestalt proximity: tight within related points, listed for parallels, and blank-line separated across topics";
 "style.rules.d3.title" = "Personal Dictionary Sync";
 "style.rules.d3.detail" = "Uses your local dictionary to fix names, product terms, and homophones";
 "style.rules.d4.title" = "Your Style First";

@@ -437,8 +437,8 @@
 "style.rules.defaults" = "默认策略";
 "style.rules.d1.title" = "强去口语与改口";
 "style.rules.d1.detail" = "彻底清理“呃、嗯、那个、就是说、其实、这块”等冗余词，改口以后面为准";
-"style.rules.d2.title" = "同块同主题·空行分块";
-"style.rules.d2.detail" = "深度整理默认按主题/阶段自动空行分块，复杂口述自动拆成总起 + 编号小标题与分条";
+"style.rules.d2.title" = "语义分组·接近律排版";
+"style.rules.d2.detail" = "遵循格式塔接近律：同义同段、同类分条、异类分块，组内紧凑、组间疏朗，一眼扫清信息主次";
 "style.rules.d3.title" = "联动个人词库";
 "style.rules.d3.detail" = "自动结合词库中的人名、项目名与术语直接纠正同音词";
 "style.rules.d4.title" = "我的风格优先";
