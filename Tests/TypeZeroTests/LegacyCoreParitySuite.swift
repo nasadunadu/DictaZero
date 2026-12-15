@@ -1938,13 +1938,18 @@ public enum SelfTestSuite {
         expect(
             defaultStructuredSys.contains("格式塔接近律")
                 && defaultStructuredSys.contains("同义同段，同类分条，异类分块")
+                && defaultStructuredSys.contains("只有一句完整短话或单个提问时保持单行紧凑，不硬拆、不回答")
+                && defaultStructuredSys.contains("1. 前端：")
+                && defaultStructuredSys.contains("2. 后台：")
+                && !defaultStructuredSys.contains("前端这边：")
+                && !defaultStructuredSys.contains("后台这块：")
                 && defaultStructuredSys.contains("信息零删减，表达要收紧")
                 && defaultStructuredSys.contains("改口以后面为准")
                 && (dsPayload["temperature"] as? Double) == 0.15
                 && bypassUltraShort
                 && !bypassFillerShort
                 && !bypassMediumSentence,
-            "Deep polish defaults enforce semantic blank-line blocks, strict filler removal, tightened bypass guard, and deterministic 0.15 temperature"
+            "Deep polish defaults enforce semantic blank-line blocks, short-sentence protection, clean example fillers, strict filler removal, tightened bypass guard, and deterministic 0.15 temperature"
         )
 
         print("==> Summary: \(passed) passed, \(failed) failed.")
