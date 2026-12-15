@@ -1,7 +1,9 @@
 import Foundation
 import AppKit
+import ApplicationServices
 import CoreAudio
 import AudioToolbox
+import IOKit.pwr_mgt
 
 /// Thread-safe macOS dictation media pauser + CoreAudio output muter.
 /// - When dictation starts:
@@ -18,8 +20,25 @@ import AudioToolbox
 public final class SystemAudioDucker: @unchecked Sendable {
     public enum MediaPauseStrategy: Equatable, Sendable {
         case none
+        case axMenu
         case mediaRemote
         case mediaKey
+    }
+
+    public enum AXPlaybackMenuClassification: Equatable, Sendable {
+        case playing
+        case paused
+        case unknown
+    }
+
+    public struct ExternalAudioProcess: Equatable, Sendable {
+        public let bundleID: String
+        public let pid: pid_t
+
+        public init(bundleID: String, pid: pid_t) {
+            self.bundleID = bundleID
+            self.pid = pid
+        }
     }
 
     public enum MediaRemotePauseCheckAction: Equatable, Sendable {
@@ -185,8 +204,10 @@ public final class SystemAudioDucker: @unchecked Sendable {
     private var secondarySnapshot: MutedDeviceSnapshot?
     private var mediaPauseStrategy: MediaPauseStrategy = .none
     private var pausedBundleIDs: Set<String> = []
+    private var pausedAXTargets: [String: pid_t] = [:]
     private var owedResumeStrategy: MediaPauseStrategy = .none
     private var owedPausedBundleIDs: Set<String> = []
+    private var owedPausedAXTargets: [String: pid_t] = [:]
     private var sessionGeneration: UInt64 = 0
 
     public init() {
@@ -293,7 +314,63 @@ public final class SystemAudioDucker: @unchecked Sendable {
         currentlyRunningExternal: Set<String>
     ) -> Bool {
         guard strategy != .none, !pausedBundleIDs.isEmpty else { return false }
+        if strategy == .axMenu {
+            return true
+        }
         return pausedBundleIDs.isDisjoint(with: currentlyRunningExternal)
+    }
+
+    /// Classifies a leaf `AXMenuItem` title from a native media player's menu bar (`播放控制 / Playback / Controls`)
+    /// into unidirectional playback state:
+    /// - `"暂停" / "Pause"` proves the player is actively playing right now;
+    /// - `"播放" / "Play" / "Resume"` proves the player is currently paused (even if CoreAudio still holds an idle silent IOProc!).
+    public static func classifyAXPlaybackLeafMenuTitle(_ rawTitle: String) -> AXPlaybackMenuClassification {
+        var cleaned = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        while cleaned.hasSuffix("…") || cleaned.hasSuffix(".") {
+            cleaned.removeLast()
+        }
+        cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return .unknown }
+        let lower = cleaned.lowercased()
+        let pauseTitles: Set<String> = ["暂停", "暂停播放", "pause"]
+        if pauseTitles.contains(lower) {
+            return .playing
+        }
+        let playTitles: Set<String> = ["播放", "开始播放", "继续播放", "play", "resume"]
+        if playTitles.contains(lower) {
+            return .paused
+        }
+        return .unknown
+    }
+
+    /// Pure deterministic check over `IOPMCopyAssertionsByProcess` dictionaries:
+    /// Returns `true` ONLY when at least one PID in `targetPIDs` holds an active sleep-preventing playback assertion.
+    /// Paused players spinning an idle silent CoreAudio keep-alive stream (e.g. QQ Music post-pause warm window) hold `0` assertions.
+    public static func hasActivePlaybackPowerAssertion(
+        assertionsByPID: [Int: [[String: Any]]],
+        targetPIDs: Set<pid_t>
+    ) -> Bool {
+        guard !targetPIDs.isEmpty else { return false }
+        let playbackAssertionTypes: Set<String> = [
+            "PreventUserIdleSystemSleep",
+            "NoIdleSleepAssertion",
+            "PreventUserIdleDisplaySleep",
+            "NoDisplaySleepAssertion"
+        ]
+        for pid in targetPIDs where pid > 0 {
+            guard let assertions = assertionsByPID[Int(pid)] else { continue }
+            for entry in assertions {
+                if let level = entry["AssertionLevel"] as? Int, level == 0 {
+                    continue
+                }
+                let typeA = entry["AssertType"] as? String ?? ""
+                let typeB = entry["AssertionTrueType"] as? String ?? ""
+                if playbackAssertionTypes.contains(typeA) || playbackAssertionTypes.contains(typeB) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     /// Pure helper: chooses either Master mute (`0`) or ALL settable stereo output channels (`[1, 2]`),
@@ -343,23 +420,29 @@ public final class SystemAudioDucker: @unchecked Sendable {
             primarySnapshot = snap
             secondarySnapshot = nil
 
-            let externalActive = Self.activeExternalOutputBundleIDs()
+            let externalProcesses = Self.activeExternalOutputProcesses()
+            let externalActive = Self.externalActiveAudioBundleIDs(from: externalProcesses.map(\.bundleID))
             let inheritedStrategy = owedResumeStrategy
             let inheritedTargets = owedPausedBundleIDs
+            let inheritedAXTargets = owedPausedAXTargets
             owedResumeStrategy = .none
             owedPausedBundleIDs = []
+            owedPausedAXTargets = [:]
 
             if inheritedStrategy != .none && !inheritedTargets.isEmpty {
                 mediaPauseStrategy = inheritedStrategy
                 pausedBundleIDs = inheritedTargets
+                pausedAXTargets = inheritedAXTargets
                 ContextInjector.appendInjectionTrace(
                     "ducker mute gen=\(gen) inherited=\(inheritedStrategy) targets=\(inheritedTargets.sorted().joined(separator: ","))"
                 )
             } else {
                 mediaPauseStrategy = .none
                 pausedBundleIDs = []
+                pausedAXTargets = [:]
 
                 let pausableTargets = Self.pausableMediaBundleIDs(from: externalActive)
+                let pausableProcs = externalProcesses.filter { pausableTargets.contains($0.bundleID) }
                 let willPause = Self.shouldSendInitialMediaRemotePause(
                     externalActiveBundleIDs: externalActive,
                     ignoreMediaPause: ignoreMediaPause
@@ -369,7 +452,11 @@ public final class SystemAudioDucker: @unchecked Sendable {
                 )
                 if willPause {
                     duckerQueue.async { [weak self] in
-                        self?.triggerMediaPauseWithVerification(initialTargets: pausableTargets, generation: gen)
+                        self?.triggerMediaPauseWithVerification(
+                            initialTargets: pausableTargets,
+                            initialProcesses: pausableProcs,
+                            generation: gen
+                        )
                     }
                 }
             }
@@ -394,19 +481,69 @@ public final class SystemAudioDucker: @unchecked Sendable {
         }
     }
 
-    private func triggerMediaPauseWithVerification(initialTargets: Set<String>, generation gen: UInt64) {
+    private func triggerMediaPauseWithVerification(
+        initialTargets: Set<String>,
+        initialProcesses: [ExternalAudioProcess],
+        generation gen: UInt64
+    ) {
         guard isSessionActive, sessionGeneration == gen else { return }
+
+        // Layer 1: Unidirectional AXMenuBar inspection & pause for allowlisted native players (QQ Music, NetEase, Apple Music, Spotify, IINA, VLC).
+        // Never touches browsers or excluded apps, and strictly refuses to press Play when a player is already paused with an idle CoreAudio stream!
+        var axPausedMap: [String: pid_t] = [:]
+        var confirmedPausedBundles = Set<String>()
+        for proc in initialProcesses where proc.pid > 0 && Self.isAllowlistedMediaPlayerBundleID(proc.bundleID) {
+            switch Self.probeAndControlAXPlayerMenu(pid: proc.pid, bundleID: proc.bundleID, clickWhenMatching: .playing) {
+            case .playing:
+                axPausedMap[proc.bundleID] = proc.pid
+            case .paused:
+                confirmedPausedBundles.insert(proc.bundleID)
+            case .unknown:
+                break
+            }
+        }
+
+        let remainingTargets = initialTargets
+            .subtracting(axPausedMap.keys)
+            .subtracting(confirmedPausedBundles)
+
+        if remainingTargets.isEmpty {
+            if !axPausedMap.isEmpty {
+                mediaPauseStrategy = .axMenu
+                pausedBundleIDs = Set(axPausedMap.keys)
+                pausedAXTargets = axPausedMap
+                ContextInjector.appendInjectionTrace(
+                    "ducker pauseCheck gen=\(gen) strategy=axMenu paused=\(axPausedMap.keys.sorted().joined(separator: ","))"
+                )
+            } else {
+                mediaPauseStrategy = .none
+                pausedBundleIDs = []
+                pausedAXTargets = [:]
+                ContextInjector.appendInjectionTrace(
+                    "ducker pauseCheck gen=\(gen) strategy=none reason=axConfirmedAlreadyPaused skipped=\(confirmedPausedBundles.sorted().joined(separator: ","))"
+                )
+            }
+            return
+        }
+
         // Secondary guard: if MediaRemote explicitly reports NO active NowPlaying playback AND no native media player
-        // is outputting audio (e.g. a browser tab played a brief notification ping), keep hardware mute only so we
+        // remains in `remainingTargets` (e.g. a browser tab played a brief notification ping), keep hardware mute only so we
         // NEVER send a global `kMRPlay` on stop that wakes Apple Music!
-        let hasAllowlistedNativePlayer = initialTargets.contains { Self.isAllowlistedMediaPlayerBundleID($0) }
+        let hasAllowlistedNativePlayer = remainingTargets.contains { Self.isAllowlistedMediaPlayerBundleID($0) }
         if !hasAllowlistedNativePlayer,
            let nowPlayingActive = MediaRemoteBridge.queryNowPlayingIsPlaying(timeoutMs: 25),
            !nowPlayingActive {
-            mediaPauseStrategy = .none
-            pausedBundleIDs = []
+            if !axPausedMap.isEmpty {
+                mediaPauseStrategy = .axMenu
+                pausedBundleIDs = Set(axPausedMap.keys)
+                pausedAXTargets = axPausedMap
+            } else {
+                mediaPauseStrategy = .none
+                pausedBundleIDs = []
+                pausedAXTargets = [:]
+            }
             ContextInjector.appendInjectionTrace(
-                "ducker pauseCheck gen=\(gen) strategy=none reason=nowPlayingInactive targets=\(initialTargets.sorted().joined(separator: ","))"
+                "ducker pauseCheck gen=\(gen) strategy=\(mediaPauseStrategy) reason=nowPlayingInactive targets=\(remainingTargets.sorted().joined(separator: ","))"
             )
             return
         }
@@ -418,33 +555,72 @@ public final class SystemAudioDucker: @unchecked Sendable {
 
             let currentExternal = Self.activeExternalOutputBundleIDs()
             let action = Self.evaluatePostMediaRemotePause(
-                initialTargets: initialTargets,
+                initialTargets: remainingTargets,
                 currentlyRunningExternal: currentExternal
             )
             switch action {
             case .pausedByMediaRemote(let paused):
                 self.mediaPauseStrategy = .mediaRemote
-                self.pausedBundleIDs = paused
+                self.pausedBundleIDs = paused.union(axPausedMap.keys)
+                self.pausedAXTargets = axPausedMap
                 ContextInjector.appendInjectionTrace(
-                    "ducker pauseCheck gen=\(gen) strategy=mediaRemote paused=\(paused.sorted().joined(separator: ","))"
+                    "ducker pauseCheck gen=\(gen) strategy=mediaRemote paused=\(self.pausedBundleIDs.sorted().joined(separator: ","))"
                 )
             case .giveUpMuteOnly:
-                self.mediaPauseStrategy = .none
-                self.pausedBundleIDs = []
+                if !axPausedMap.isEmpty {
+                    self.mediaPauseStrategy = .axMenu
+                    self.pausedBundleIDs = Set(axPausedMap.keys)
+                    self.pausedAXTargets = axPausedMap
+                } else {
+                    self.mediaPauseStrategy = .none
+                    self.pausedBundleIDs = []
+                    self.pausedAXTargets = [:]
+                }
                 ContextInjector.appendInjectionTrace(
-                    "ducker pauseCheck gen=\(gen) strategy=none reason=nonAllowlistedStillRunning running=\(currentExternal.sorted().joined(separator: ","))"
+                    "ducker pauseCheck gen=\(gen) strategy=\(self.mediaPauseStrategy) reason=nonAllowlistedStillRunning running=\(currentExternal.sorted().joined(separator: ","))"
                 )
             case .fallbackToMediaKey(let allowlisted):
+                // Layer 2: Before EVER posting a state-blind hardware F8 Play/Pause toggle key, require proof via
+                // `IOPMCopyAssertionsByProcess` that the player actually holds an active playback sleep assertion!
+                let verifiedPlaying = Self.filterTargetsWithActivePlaybackAssertion(
+                    allowlisted,
+                    processes: initialProcesses
+                )
+                guard !verifiedPlaying.isEmpty else {
+                    if !axPausedMap.isEmpty {
+                        self.mediaPauseStrategy = .axMenu
+                        self.pausedBundleIDs = Set(axPausedMap.keys)
+                        self.pausedAXTargets = axPausedMap
+                    } else {
+                        self.mediaPauseStrategy = .none
+                        self.pausedBundleIDs = []
+                        self.pausedAXTargets = [:]
+                    }
+                    ContextInjector.appendInjectionTrace(
+                        "ducker pauseCheck gen=\(gen) strategy=\(self.mediaPauseStrategy) reason=noPlaybackPowerAssertion idle=\(allowlisted.sorted().joined(separator: ","))"
+                    )
+                    return
+                }
                 ContextInjector.appendInjectionTrace(
-                    "ducker pauseCheck gen=\(gen) action=fallbackMediaKey targets=\(allowlisted.sorted().joined(separator: ","))"
+                    "ducker pauseCheck gen=\(gen) action=fallbackMediaKey targets=\(verifiedPlaying.sorted().joined(separator: ","))"
                 )
                 MediaRemoteBridge.postSystemPlayPauseMediaKey()
-                self.verifyPostMediaKeyPause(allowlisted: allowlisted, generation: gen, allowPassiveRetry: true)
+                self.verifyPostMediaKeyPause(
+                    allowlisted: verifiedPlaying,
+                    axPausedFallback: axPausedMap,
+                    generation: gen,
+                    allowPassiveRetry: true
+                )
             }
         }
     }
 
-    private func verifyPostMediaKeyPause(allowlisted: Set<String>, generation gen: UInt64, allowPassiveRetry: Bool) {
+    private func verifyPostMediaKeyPause(
+        allowlisted: Set<String>,
+        axPausedFallback: [String: pid_t],
+        generation gen: UInt64,
+        allowPassiveRetry: Bool
+    ) {
         duckerQueue.asyncAfter(deadline: .now() + .milliseconds(190)) { [weak self] in
             guard let self, self.isSessionActive, self.sessionGeneration == gen else { return }
             let curExternal = Self.activeExternalOutputBundleIDs()
@@ -454,17 +630,31 @@ public final class SystemAudioDucker: @unchecked Sendable {
             )
             if outcome.strategy == .mediaKey {
                 self.mediaPauseStrategy = .mediaKey
-                self.pausedBundleIDs = outcome.pausedBundleIDs
+                self.pausedBundleIDs = outcome.pausedBundleIDs.union(axPausedFallback.keys)
+                self.pausedAXTargets = axPausedFallback
                 ContextInjector.appendInjectionTrace(
-                    "ducker mediaKeyVerified gen=\(gen) strategy=mediaKey paused=\(outcome.pausedBundleIDs.sorted().joined(separator: ","))"
+                    "ducker mediaKeyVerified gen=\(gen) strategy=mediaKey paused=\(self.pausedBundleIDs.sorted().joined(separator: ","))"
                 )
             } else if allowPassiveRetry {
                 // Player may still be draining its short ~200ms fade-out buffer after receiving hardware key;
                 // perform ONE passive re-check without sending another toggle key!
-                self.verifyPostMediaKeyPause(allowlisted: allowlisted, generation: gen, allowPassiveRetry: false)
+                self.verifyPostMediaKeyPause(
+                    allowlisted: allowlisted,
+                    axPausedFallback: axPausedFallback,
+                    generation: gen,
+                    allowPassiveRetry: false
+                )
+            } else if !axPausedFallback.isEmpty {
+                self.mediaPauseStrategy = .axMenu
+                self.pausedBundleIDs = Set(axPausedFallback.keys)
+                self.pausedAXTargets = axPausedFallback
+                ContextInjector.appendInjectionTrace(
+                    "ducker mediaKeyVerified gen=\(gen) strategy=axMenu running=\(curExternal.sorted().joined(separator: ","))"
+                )
             } else {
                 self.mediaPauseStrategy = .none
                 self.pausedBundleIDs = []
+                self.pausedAXTargets = [:]
                 ContextInjector.appendInjectionTrace(
                     "ducker mediaKeyVerified gen=\(gen) strategy=none running=\(curExternal.sorted().joined(separator: ","))"
                 )
@@ -480,6 +670,7 @@ public final class SystemAudioDucker: @unchecked Sendable {
             let secondary = secondarySnapshot
             let pauseStrategy = mediaPauseStrategy
             let targets = pausedBundleIDs
+            let axTargets = pausedAXTargets
             let gen = sessionGeneration
 
             isSessionActive = false
@@ -487,13 +678,16 @@ public final class SystemAudioDucker: @unchecked Sendable {
             secondarySnapshot = nil
             mediaPauseStrategy = .none
             pausedBundleIDs = []
+            pausedAXTargets = [:]
 
             if resumeMedia && pauseStrategy != .none && !targets.isEmpty && scheduleBluetoothRecheck {
                 owedResumeStrategy = pauseStrategy
                 owedPausedBundleIDs = targets
+                owedPausedAXTargets = axTargets
             } else {
                 owedResumeStrategy = .none
                 owedPausedBundleIDs = []
+                owedPausedAXTargets = [:]
             }
 
             Self.applyRestore(primary: primary, secondary: secondary)
@@ -506,6 +700,7 @@ public final class SystemAudioDucker: @unchecked Sendable {
                     if stillSameSession {
                         self.owedResumeStrategy = .none
                         self.owedPausedBundleIDs = []
+                        self.owedPausedAXTargets = [:]
                     }
                     guard stillSameSession else { return }
 
@@ -522,9 +717,31 @@ public final class SystemAudioDucker: @unchecked Sendable {
                     guard canResume else { return }
 
                     switch pauseStrategy {
+                    case .axMenu:
+                        for (bundleID, pid) in axTargets where pid > 0 {
+                            _ = Self.probeAndControlAXPlayerMenu(
+                                pid: pid,
+                                bundleID: bundleID,
+                                clickWhenMatching: .paused
+                            )
+                        }
                     case .mediaRemote:
+                        for (bundleID, pid) in axTargets where pid > 0 {
+                            _ = Self.probeAndControlAXPlayerMenu(
+                                pid: pid,
+                                bundleID: bundleID,
+                                clickWhenMatching: .paused
+                            )
+                        }
                         _ = MediaRemoteBridge.sendPlay()
                     case .mediaKey:
+                        for (bundleID, pid) in axTargets where pid > 0 {
+                            _ = Self.probeAndControlAXPlayerMenu(
+                                pid: pid,
+                                bundleID: bundleID,
+                                clickWhenMatching: .paused
+                            )
+                        }
                         MediaRemoteBridge.postSystemPlayPauseMediaKey()
                     case .none:
                         break
@@ -570,12 +787,129 @@ public final class SystemAudioDucker: @unchecked Sendable {
     }
 
     public static func activeExternalOutputBundleIDs() -> Set<String> {
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        let rawIDs = queryRunningOutputProcessBundleIDs(excludingPID: ownPID)
-        return externalActiveAudioBundleIDs(from: rawIDs)
+        let procs = activeExternalOutputProcesses()
+        return externalActiveAudioBundleIDs(from: procs.map(\.bundleID))
     }
 
-    private static func queryRunningOutputProcessBundleIDs(excludingPID ownPID: pid_t) -> [String] {
+    public static func activeExternalOutputProcesses() -> [ExternalAudioProcess] {
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        return queryRunningOutputProcesses(excludingPID: ownPID)
+    }
+
+    private static func asAXElement(_ ref: CFTypeRef?) -> AXUIElement? {
+        guard let ref, CFGetTypeID(ref) == AXUIElementGetTypeID() else { return nil }
+        return unsafeBitCast(ref, to: AXUIElement.self)
+    }
+
+    /// Inspects an allowlisted native media player's `AXMenuBar` (`<= 25ms` IPC cap) for a leaf playback control item:
+    /// - Never touches non-allowlisted apps or `com.tencent.xinWeChat`.
+    /// - When `clickWhenMatching` matches the discovered state (`.playing` to pause, or `.paused` to resume), invokes `kAXPressAction` unidirectionally.
+    private static func probeAndControlAXPlayerMenu(
+        pid: pid_t,
+        bundleID: String,
+        clickWhenMatching desiredState: AXPlaybackMenuClassification
+    ) -> AXPlaybackMenuClassification {
+        guard pid > 0,
+              isAllowlistedMediaPlayerBundleID(bundleID),
+              !bundleID.lowercased().contains("xinwechat"),
+              AXIsProcessTrusted() else {
+            return .unknown
+        }
+        let appElem = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appElem, 0.025)
+        var menuBarRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appElem, kAXMenuBarAttribute as CFString, &menuBarRef) == .success,
+              let menuBar = asAXElement(menuBarRef) else {
+            return .unknown
+        }
+        var topItemsRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(menuBar, kAXChildrenAttribute as CFString, &topItemsRef) == .success,
+              let topItems = topItemsRef as? [AXUIElement] else {
+            return .unknown
+        }
+
+        // Skip index 0 (Apple system menu) and scan top-level menus for enabled leaf Play / Pause items.
+        for topItem in topItems.dropFirst() {
+            var subMenusRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(topItem, kAXChildrenAttribute as CFString, &subMenusRef) == .success,
+                  let subMenus = subMenusRef as? [AXUIElement] else {
+                continue
+            }
+            for subMenu in subMenus {
+                var itemsRef: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(subMenu, kAXChildrenAttribute as CFString, &itemsRef) == .success,
+                      let items = itemsRef as? [AXUIElement] else {
+                    continue
+                }
+                for item in items {
+                    // Must be a leaf menu item (not a submenu container like "播放控制")
+                    var itemChildrenRef: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(item, kAXChildrenAttribute as CFString, &itemChildrenRef) == .success,
+                       let itemChildren = itemChildrenRef as? [AXUIElement],
+                       !itemChildren.isEmpty {
+                        continue
+                    }
+                    var enabledRef: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(item, kAXEnabledAttribute as CFString, &enabledRef) == .success,
+                       let enabled = enabledRef as? Bool,
+                       !enabled {
+                        continue
+                    }
+                    var titleRef: CFTypeRef?
+                    guard AXUIElementCopyAttributeValue(item, kAXTitleAttribute as CFString, &titleRef) == .success,
+                          let title = titleRef as? String else {
+                        continue
+                    }
+                    let state = classifyAXPlaybackLeafMenuTitle(title)
+                    guard state != .unknown else { continue }
+                    if state == desiredState {
+                        _ = AXUIElementPerformAction(item, kAXPressAction as CFString)
+                    }
+                    return state
+                }
+            }
+        }
+        return .unknown
+    }
+
+    private static func filterTargetsWithActivePlaybackAssertion(
+        _ candidateBundles: Set<String>,
+        processes: [ExternalAudioProcess]
+    ) -> Set<String> {
+        guard !candidateBundles.isEmpty else { return [] }
+        var unmanagedAssertions: Unmanaged<CFDictionary>?
+        guard IOPMCopyAssertionsByProcess(&unmanagedAssertions) == kIOReturnSuccess,
+              let assertionsByPID = unmanagedAssertions?.takeRetainedValue() as? [Int: [[String: Any]]] else {
+            return []
+        }
+
+        let runningApps = NSWorkspace.shared.runningApplications
+        var verified = Set<String>()
+        for bundle in candidateBundles {
+            let lower = bundle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !lower.isEmpty else { continue }
+            var pids = Set<pid_t>()
+            for proc in processes where proc.pid > 0 {
+                let procLower = proc.bundleID.lowercased()
+                if procLower == lower || procLower.hasPrefix(lower + ".") || lower.hasPrefix(procLower + ".") {
+                    pids.insert(proc.pid)
+                }
+            }
+            for app in runningApps where app.processIdentifier > 0 {
+                if let bid = app.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                   !bid.isEmpty,
+                   (bid == lower || bid.hasPrefix(lower + ".") || lower.hasPrefix(bid + ".")) {
+                    pids.insert(app.processIdentifier)
+                }
+            }
+            if hasActivePlaybackPowerAssertion(assertionsByPID: assertionsByPID, targetPIDs: pids) {
+                verified.insert(bundle)
+            }
+        }
+        return verified
+    }
+
+    private static func queryRunningOutputProcesses(excludingPID ownPID: pid_t) -> [ExternalAudioProcess] {
         var listAddr = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyProcessObjectList,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -606,7 +940,7 @@ public final class SystemAudioDucker: @unchecked Sendable {
             return []
         }
 
-        var result: [String] = []
+        var result: [ExternalAudioProcess] = []
         for objID in processObjectIDs where objID != kAudioObjectUnknown {
             guard isProcessRunningOutput(objectID: objID) else { continue }
             let pid = readProcessPID(objectID: objID)
@@ -615,9 +949,9 @@ public final class SystemAudioDucker: @unchecked Sendable {
             }
             let bundleID = readProcessBundleID(objectID: objID).trimmingCharacters(in: .whitespacesAndNewlines)
             if !bundleID.isEmpty {
-                result.append(bundleID)
+                result.append(ExternalAudioProcess(bundleID: bundleID, pid: pid))
             } else if pid > 0 {
-                result.append("pid:\(pid)")
+                result.append(ExternalAudioProcess(bundleID: "pid:\(pid)", pid: pid))
             }
         }
         return result

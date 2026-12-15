@@ -5,6 +5,56 @@ import AppKit
 /// modularized outside `AppState.swift`.
 extension AppState {
     static let notifiedUpdateBannerVersionKey = "tz_notified_update_banner_version"
+    nonisolated public static let activityUpdateCheckMinInterval: TimeInterval = 30 * 60
+    nonisolated public static let failedUpdateAttemptRetryCooldown: TimeInterval = 60
+
+    /// Pure deterministic eligibility gate for silent update checks triggered by system wake, screen unlock,
+    /// or opening the menu bar popover:
+    /// - Throttles to once every `30 minutes` (`1800s`) after a successful check;
+    /// - If the previous attempt failed transiently (e.g. Wi-Fi still re-associating right after sleep), allows retry after `60s`;
+    /// - Never runs during active dictation, session finalization, or an in-flight check/install.
+    nonisolated public static func shouldTriggerActivityUpdateCheck(
+        lastSucceededAt: Date?,
+        lastAttemptedAt: Date?,
+        now: Date,
+        minInterval: TimeInterval = activityUpdateCheckMinInterval,
+        retryCooldown: TimeInterval = failedUpdateAttemptRetryCooldown,
+        isChecking: Bool,
+        isInstalling: Bool,
+        isSessionActive: Bool,
+        isFinalizing: Bool
+    ) -> Bool {
+        guard !isChecking, !isInstalling, !isSessionActive, !isFinalizing else {
+            return false
+        }
+        if let lastSucceededAt, now.timeIntervalSince(lastSucceededAt) < minInterval {
+            return false
+        }
+        if let lastAttemptedAt, now.timeIntervalSince(lastAttemptedAt) < retryCooldown {
+            return false
+        }
+        return true
+    }
+
+    /// Opportunistically checks for updates in the background when the user wakes/unlocks the Mac or opens the menu bar popover,
+    /// provided at least `30 minutes` have elapsed since the last completed check.
+    public func maybeCheckForUpdatesOnUserActivity(now: Date = Date()) {
+        guard !isQAPreviewInstance else { return }
+        guard Self.shouldTriggerActivityUpdateCheck(
+            lastSucceededAt: lastSuccessfulUpdateCheckAt,
+            lastAttemptedAt: lastUpdateCheckAttemptAt,
+            now: now,
+            isChecking: isCheckingForUpdate,
+            isInstalling: isInstallingUpdate,
+            isSessionActive: isSessionActive,
+            isFinalizing: isFinalizingSession
+        ) else {
+            return
+        }
+        Task { @MainActor [weak self] in
+            await self?.checkForUpdates(manual: false)
+        }
+    }
 
     /// Red dot on the menu bar status icon: visible whenever a newer release is available,
     /// not currently installing, and not explicitly skipped by the user.

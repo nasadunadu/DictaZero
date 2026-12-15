@@ -170,7 +170,7 @@ final class TZMenuBarPopoverController: NSObject {
         let showDot = appState.shouldShowMenuBarUpdateDot
         updateDotView?.isHidden = !showDot
         if let button = statusItem.button {
-            if showDot, let tag = appState.availableUpdate?.tag {
+            if showDot, let tag = appState.availableUpdate?.effectiveMacOSTag {
                 button.toolTip = L10n.f("update.menubar.tooltip", L10n.t("brand.name"), tag)
             } else {
                 button.toolTip = L10n.t("brand.name")
@@ -205,6 +205,7 @@ final class TZMenuBarPopoverController: NSObject {
         }
 
         installDismissMonitors()
+        appState.maybeCheckForUpdatesOnUserActivity()
     }
 
     func closePopover() {
@@ -454,7 +455,7 @@ struct TypeZeroMenuBarPopover: View {
         .padding(.horizontal, Self.shadowPadH)
         .background(Color.clear)
         .preferredColorScheme(appState.llmConfig.appearance.colorScheme)
-        .onChange(of: appState.availableUpdate?.tag) { _, _ in
+        .onChange(of: appState.availableUpdate?.effectiveMacOSTag) { _, _ in
             DispatchQueue.main.async { onContentSizeChange() }
         }
         .onChange(of: appState.llmConfig.enableTranslationHotkey) { _, _ in
@@ -550,7 +551,7 @@ struct TypeZeroMenuBarPopover: View {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.down.circle.fill")
                     .font(.system(size: 11.5))
-                Text(L10n.f("menubar.updateAvailable", upd.tag))
+                Text(L10n.f("menubar.updateAvailable", upd.effectiveMacOSTag))
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
                 Image(systemName: "chevron.right")

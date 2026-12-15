@@ -745,4 +745,176 @@ struct SecondaryAuditV075RegressionTests {
             #expect(res.text == pair.raw)
         }
     }
+
+    // MARK: - 9. v0.7.7 SystemAudioDucker Unidirectional Guards, 30-Min Wake Update Check & Lossless Retina TIFF Clipboard
+
+    @Test("SystemAudioDucker refuses paused players, activity update check enforces 30m/60s cooldowns, and Retina TIFF snapshots transcode losslessly")
+    @MainActor
+    func v077DuckerActivityUpdateAndRetinaClipboardGuards() throws {
+        // 1. SystemAudioDucker unidirectional AXMenuBar leaf classifier + IOKit playback assertion gate
+        #expect(SystemAudioDucker.classifyAXPlaybackLeafMenuTitle("播放") == .paused)
+        #expect(SystemAudioDucker.classifyAXPlaybackLeafMenuTitle("继续播放…") == .paused)
+        #expect(SystemAudioDucker.classifyAXPlaybackLeafMenuTitle("Play") == .paused)
+        #expect(SystemAudioDucker.classifyAXPlaybackLeafMenuTitle("Resume") == .paused)
+        #expect(SystemAudioDucker.classifyAXPlaybackLeafMenuTitle("暂停") == .playing)
+        #expect(SystemAudioDucker.classifyAXPlaybackLeafMenuTitle("暂停播放") == .playing)
+        #expect(SystemAudioDucker.classifyAXPlaybackLeafMenuTitle("Pause") == .playing)
+        #expect(SystemAudioDucker.classifyAXPlaybackLeafMenuTitle("播放控制") == .unknown)
+        #expect(SystemAudioDucker.classifyAXPlaybackLeafMenuTitle("播放列表") == .unknown)
+        #expect(SystemAudioDucker.classifyAXPlaybackLeafMenuTitle("Play Next") == .unknown)
+
+        // Paused QQ Music with open silent CoreAudio IOProc holds 0 assertions (even if coreaudiod PID 310 holds mic assertion)
+        let micOnlyAssertions: [Int: [[String: Any]]] = [
+            310: [["AssertType": "PreventUserIdleSystemSleep", "AssertionLevel": 255]]
+        ]
+        #expect(SystemAudioDucker.hasActivePlaybackPowerAssertion(assertionsByPID: micOnlyAssertions, targetPIDs: [70622]) == false)
+
+        let inactiveLevelZero: [Int: [[String: Any]]] = [
+            70622: [["AssertType": "PreventUserIdleSystemSleep", "AssertionLevel": 0]]
+        ]
+        #expect(SystemAudioDucker.hasActivePlaybackPowerAssertion(assertionsByPID: inactiveLevelZero, targetPIDs: [70622]) == false)
+
+        let activeQQMusicAssertions: [Int: [[String: Any]]] = [
+            70622: [["AssertType": "PreventUserIdleSystemSleep", "AssertionLevel": 255]]
+        ]
+        #expect(SystemAudioDucker.hasActivePlaybackPowerAssertion(assertionsByPID: activeQQMusicAssertions, targetPIDs: [70622]) == true)
+
+        // `.axMenu` resume remains allowed even when paused QQ Music keeps its silent CoreAudio IOProc open
+        #expect(
+            SystemAudioDucker.shouldResumeMedia(
+                strategy: .axMenu,
+                pausedBundleIDs: ["com.tencent.QQMusicMac"],
+                currentlyRunningExternal: ["com.tencent.QQMusicMac"]
+            ) == true
+        )
+
+        // 2. 30-min wake / unlock / menu-bar silent update check eligibility & 60s transient retry cooldown
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        #expect(
+            AppState.shouldTriggerActivityUpdateCheck(
+                lastSucceededAt: nil,
+                lastAttemptedAt: nil,
+                now: t0,
+                isChecking: false,
+                isInstalling: false,
+                isSessionActive: false,
+                isFinalizing: false
+            ) == true
+        )
+        #expect(
+            AppState.shouldTriggerActivityUpdateCheck(
+                lastSucceededAt: t0,
+                lastAttemptedAt: t0,
+                now: t0.addingTimeInterval(29 * 60),
+                isChecking: false,
+                isInstalling: false,
+                isSessionActive: false,
+                isFinalizing: false
+            ) == false
+        )
+        #expect(
+            AppState.shouldTriggerActivityUpdateCheck(
+                lastSucceededAt: t0,
+                lastAttemptedAt: t0,
+                now: t0.addingTimeInterval(30 * 60 + 1),
+                isChecking: false,
+                isInstalling: false,
+                isSessionActive: false,
+                isFinalizing: false
+            ) == true
+        )
+        // Transient post-wake Wi-Fi failure (lastSucceededAt == nil, lastAttemptedAt set): blocked at +20s, allowed at +65s!
+        #expect(
+            AppState.shouldTriggerActivityUpdateCheck(
+                lastSucceededAt: nil,
+                lastAttemptedAt: t0,
+                now: t0.addingTimeInterval(20),
+                isChecking: false,
+                isInstalling: false,
+                isSessionActive: false,
+                isFinalizing: false
+            ) == false
+        )
+        #expect(
+            AppState.shouldTriggerActivityUpdateCheck(
+                lastSucceededAt: nil,
+                lastAttemptedAt: t0,
+                now: t0.addingTimeInterval(65),
+                isChecking: false,
+                isInstalling: false,
+                isSessionActive: false,
+                isFinalizing: false
+            ) == true
+        )
+        // Never interrupts active dictation
+        #expect(
+            AppState.shouldTriggerActivityUpdateCheck(
+                lastSucceededAt: nil,
+                lastAttemptedAt: nil,
+                now: t0,
+                isChecking: false,
+                isInstalling: false,
+                isSessionActive: true,
+                isFinalizing: false
+            ) == false
+        )
+
+        // 3. shouldShowUpdateBanner uses effectiveMacOSVersion (not top-level Windows version)
+        let isolatedDir = FileManager.default.temporaryDirectory.appendingPathComponent("tz_v077_test_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: isolatedDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.trashItem(at: isolatedDir, resultingItemURL: nil) }
+        let state = AppState(forQAPreview: true, isolatedStorageDirectory: isolatedDir)
+        state.availableUpdate = AppVersionManifest(
+            ok: true,
+            version: "0.9.0",
+            tag: "v0.9.0",
+            macos: MacOSReleaseAsset(dmgUrl: "https://example.com/a.dmg", sha256: String(repeating: "a", count: 64), version: "0.7.7", tag: "v0.7.7")
+        )
+        state.skippedUpdateVersion = "0.7.7"
+        #expect(state.shouldShowUpdateBanner == false)
+        state.skippedUpdateVersion = ""
+        #expect(state.shouldShowUpdateBanner == true)
+
+        // 4. Lossless Retina TIFF -> PNG pasteboard snapshot transcoding & file-url + redundant TIFF handling
+        let pb = NSPasteboard(name: NSPasteboard.Name("io.github.typezero.test.retina.\(UUID().uuidString)"))
+        defer { pb.releaseGlobally() }
+        pb.clearContents()
+
+        let repOpt = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 120,
+            pixelsHigh: 120,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )
+        let rep = try #require(repOpt)
+        let rawTiff = try #require(rep.tiffRepresentation)
+        #expect(rawTiff.count > 40_000)
+
+        // Case A: Pure uncompressed Retina TIFF exceeding 16 KiB cap -> losslessly transcoded to compact PNG (<16 KiB) with isComplete == true!
+        pb.setData(rawTiff, forType: .tiff)
+        let retinaSnap = ContextInjector.capturePasteboardSnapshot(pb, maxBytes: 16_384)
+        #expect(retinaSnap.isComplete == true)
+        #expect(retinaSnap.items.first?[.png] != nil)
+        ContextInjector.restorePasteboardSnapshot(pb, snapshot: retinaSnap)
+        let restoredPng = try #require(pb.data(forType: .png))
+        let decodedRep = try #require(NSBitmapImageRep(data: restoredPng))
+        #expect(decodedRep.pixelsWide == 120 && decodedRep.pixelsHigh == 120)
+
+        // Case B: file-url + oversized TIFF + 0-byte Qt/Chromium auxiliary flavors -> keeps file-url, skips redundant TIFF, isComplete == true!
+        pb.clearContents()
+        let fileItem = NSPasteboardItem()
+        fileItem.setString("file:///tmp/screenshot.png", forType: .fileURL)
+        fileItem.setData(Data(), forType: NSPasteboard.PasteboardType("com.trolltech.anymime.application--x-qt-image"))
+        fileItem.setData(rawTiff, forType: .tiff)
+        pb.writeObjects([fileItem])
+        let fileSnap = ContextInjector.capturePasteboardSnapshot(pb, maxBytes: 2_048)
+        #expect(fileSnap.isComplete == true)
+        #expect(fileSnap.items.first?[.fileURL] != nil)
+    }
 }
