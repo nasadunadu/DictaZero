@@ -1099,5 +1099,48 @@ struct SecondaryAuditV075RegressionTests {
                 llmOutput: "B2B 和 Web3 赛道本质只是 2 个核心问题，可能下个月就有结果。"
             ).guardHit == "none"
         )
+
+        // 8. Seed-ASR intra-Han VAD spaces ("是 不是", "根据 我") + epistemic "我不知道...是不是" + multi-paragraph Gestalt split
+        let asrSpacedNegRaw = "其实刚才那些场景都是我想出来的，并不是已经经过所有的全部的录音场景的严谨的推导。所以现在的问题在于我这个 pk 的可信度有多少？然后只是在我的官网的基础上做了二次选择，并没有往外扩展。所以我需要去根据 我给你的所有的相关那些资料，对吧？然后去找北美录音常青藤是怎么样的，然后现在我们除了教会，除了学生，除了这个工工作或者说是白领以外，我们现在还可以到底做什么？我其实是想从头开始去选词的。那我不知道刚才的 pk 是 不是基于这样的前置条件下进行的。"
+        let asrSpacedNegPolished = """
+        刚才那些场景都是我想出来的，并不是经过全部录音场景严谨推导的结果，所以现在的问题在于这次 PK 的可信度有多少？
+
+        目前只是在官网基础上做了二次选择，并没有往外扩展。所以我需要根据给你的所有相关资料，去找北美录音常青词是什么情况——除了教会、学生、白领工作场景以外，我们到底还能做什么？
+
+        我想从头开始选词，不确定刚才的 PK 是否基于这样的前置条件进行？
+        """
+        #expect(PolishEngine.guardAgainstHallucinatedAnswerWithReason(rawInput: asrSpacedNegRaw, llmOutput: asrSpacedNegPolished).guardHit == "none")
+
+        // Also passes when epistemic "我不知道...是不是" is tightened directly into "我想确认...是否"
+        let asrSpacedNegDirectQ = asrSpacedNegPolished.replacingOccurrences(of: "不确定刚才的 PK 是否基于这样的前置条件进行？", with: "我想确认刚才的 PK 是否基于这样的前置条件进行？")
+        #expect(PolishEngine.guardAgainstHallucinatedAnswerWithReason(rawInput: asrSpacedNegRaw, llmOutput: asrSpacedNegDirectQ).guardHit == "none")
+
+        // 9. CJK-glued 3D / 5G / HH:MM clock, list items starting with "万" or digits ("2. 万年历", "3. 40 天"), verbal "下", and "一块七 -> 1 块 7"
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "周一早晨9:30看了一下，是一张照片做的3D吗？连上NASA5G以后已经一块七没有了，频闪点五下。",
+                llmOutput: "周一早晨 9:30 看了一下，是一张照片做的 3D 吗？\n\n连上 NAS 5G 以后已经 1 块 7 没有了，频闪点 5 下。"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "第一个问题是 iPhone 15 没满屏。第二个问题是万年历气泡要能拖动。第三个问题是40天气温报表偏小。",
+                llmOutput: "1. iPhone 15 没满屏。\n\n2. 万年历气泡要能拖动。\n\n3. 40 天气温报表偏小。"
+            ).guardHit == "none"
+        )
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "频闪点五下再往前移。",
+                llmOutput: "频闪点 8 下再往前移。"
+            ).guardHit == "numericFactGuard"
+        )
+
+        // 10. Spoken negation stutters ("非非晚高峰", "质量不下降。质量不下降", "你没，你不是看过吗", "用完了没有的时候", "还有地方没有？")
+        #expect(
+            PolishEngine.guardAgainstHallucinatedAnswerWithReason(
+                rawInput: "你总说晚高峰和非非晚高峰，但要保证质量不下降。质量不下降，用完了没有的时候提醒我，还有类似需要整理的地方没有？你没，你不是看过本地界面吗？",
+                llmOutput: "你总说晚高峰和非晚高峰，但要保证质量不下降。\n\n用完了的时候提醒我，还有没有类似需要整理的地方？你不是看过本地界面吗？"
+            ).guardHit == "none"
+        )
     }
 }

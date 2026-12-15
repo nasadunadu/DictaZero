@@ -2497,23 +2497,38 @@ public final class PolishEngine {
     }
 
     private static let spokenSelfRepairMarkers: [String] = [
-        "不对", "不是，", "不是,", "改成", "改为", "改到", "更正", "应该是", "说错了",
+        "不对", "不是，", "不是,", "，不，", ",不,", "，不 ", "哦不", "啊不", "改成", "改为", "改到", "更正", "应该是", "说错了",
         "口误", "算了", "重说", "我是说", "我的意思是", "no wait", "i mean", "actually "
     ]
 
+    private static func collapseIntraHanSpaces(_ text: String) -> String {
+        replaceRegex(in: text, pattern: #"(\p{Han})[ \t]+(?=\p{Han})"#, template: "$1")
+    }
+
     private static func hasExplicitSpokenSelfRepair(_ text: String) -> Bool {
-        let lower = text.lowercased()
+        let lower = collapseIntraHanSpaces(text.lowercased())
         if spokenSelfRepairMarkers.contains(where: { lower.contains($0) }) {
             return true
         }
-        if replaceRegex(in: lower, pattern: #"[零〇一二两三四五六七八九十百千万亿\d]+[^，。！？,\n]{0,3}不是[零〇一二两三四五六七八九十百千万亿\d]+"#, template: "§") != lower {
+        if replaceRegex(in: lower, pattern: #"[零〇一二两三四五六七八九十百千万亿\d]+[^。！？!?\n]{0,10}不是[零〇一二两三四五六七八九十百千万亿\d]+"#, template: "§") != lower {
+            return true
+        }
+        // Spoken mid-sentence correction repeating the repaired phrase: "用一个永久的地址，我们不是用一个永久的地址" / "开启键盘打字的，不是录音的声音"
+        if replaceRegex(in: lower, pattern: #"([\p{Han}a-z\d]{2,10})[^。！？!?\n]{0,10}(?:不是|不对)[^。！？!?\n]{0,5}\1"#, template: "§") != lower {
+            return true
+        }
+        if replaceRegex(in: lower, pattern: #"的[，,]\s*不是[\p{Han}]{1,8}的"#, template: "§") != lower {
+            return true
+        }
+        // Spoken self-questioning numeric estimate: "显三，显示几下？五下？"
+        if replaceRegex(in: lower, pattern: #"几[个位次件条下天秒分钟小时步][？?，,\s]+[零〇一二两三四五六七八九十\d]+\s*[个位次件条下天秒分钟小时步][？?]"#, template: "§") != lower {
             return true
         }
         return false
     }
 
     public static func extractCanonicalVersionTokens(_ text: String) -> [String] {
-        let pattern = #"(?i)\bv\d+(?:\.\d+)+(?:-[a-z0-9.]+)?\b|\b\d+(?:\.\d+){2,}(?:-[a-z0-9.]+)?\b"#
+        let pattern = #"(?i)(?<![a-z0-9.])v\d+(?:\.\d+)+(?:-[a-z0-9.]+)?(?![a-z0-9.])|(?<![a-z0-9.])\d+(?:\.\d+){2,}(?:-[a-z0-9.]+)?(?![a-z0-9.])"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
         let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
         return regex.matches(in: text, range: nsRange).compactMap { m -> String? in
@@ -2557,21 +2572,34 @@ public final class PolishEngine {
     }
 
     public static func extractFactualNumberProfile(_ text: String) -> FactualNumberProfile {
-        var working = replaceRegex(
-            in: text,
-            pattern: #"(?i)\bv\d+(?:\.\d+)+(?:-[a-z0-9.]+)?\b|\b\d+(?:\.\d+){2,}(?:-[a-z0-9.]+)?\b"#,
-            template: " "
-        )
-        // Mask fixed alphanumeric technical tokens (e.g. homophone fixes "必途必" -> "B2B", "外部三" -> "Web3")
+        var working = collapseIntraHanSpaces(text)
         working = replaceRegex(
             in: working,
-            pattern: #"(?i)\b(?:b2b|b2c|c2c|o2o|p2p|web3|mp3|mp4|h264|h265|arm64|x86_64|x86|x64|base64|sha256|sha512|md5|utf-?8|utf-?16|ipv4|ipv6|http/?2|http/?3|deepseek-v\d+|3d|2d)\b"#,
+            pattern: #"(?i)(?<![a-z0-9.])v\d+(?:\.\d+)+(?:-[a-z0-9.]+)?(?![a-z0-9.])|(?<![a-z0-9.])\d+(?:\.\d+){2,}(?:-[a-z0-9.]+)?(?![a-z0-9.])"#,
+            template: " "
+        )
+        // Mask domain/URL hostnames (e.g. "kong77.vip"), letter-prefixed alphanumeric handles/SSIDs ("NASA5G", "kong77", "Web3", "B2B", "mp4", "arm64"),
+        // and CJK-glued display/network spec tokens ("做的3D", "5G信号") while keeping currency codes (RMB/USD/CNY/...) and "2K" (2,000 / 2 keys) numeric.
+        working = replaceRegex(
+            in: working,
+            pattern: #"(?i)(?:https?://[^\s，。！？、；：]+|[a-z0-9-]+\.(?:com|cn|net|org|io|ai|vip|work|app|dev|top|xyz|co|me)\b)"#,
+            template: " "
+        )
+        working = replaceRegex(
+            in: working,
+            pattern: #"(?i)(?:(?<![a-z0-9])(?:3d|2d|4d|5g|4g|6g|1080p|720p)(?![a-z0-9])|(?<![a-z])(?!rmb|usd|cny|hkd|eur|gbp|jpy|twd|krw|aud|cad|sgd)(?!q[1-4](?![a-z0-9]))[a-z][a-z0-9_-]*\d[a-z0-9_-]*)"#,
+            template: " "
+        )
+        // Mask sequential placeholder digit strings ("123" / "1234" / "123123123" <-> "1、2、3" / "一二三")
+        working = replaceRegex(
+            in: working,
+            pattern: #"(?<!\d)(?:12345|1234|123)+(?![.\d])|(?<![零〇一二两三四五六七八九十百千万亿\d])1\s*[、,，]\s*2\s*[、,，]\s*3(?:\s*[、,，]\s*4(?:\s*[、,，]\s*5)?)?(?![\d万亿千百])|(?<![零〇一二两三四五六七八九十百千万亿\d])一[、,，]?二[、,，]?三(?:[、,，]?四(?:[、,，]?五)?)?(?![十百千万亿])"#,
             template: " "
         )
 
         var results: [String] = []
         // Extract quarters ("第三季度" / "第 3 季度" / "Q3") symmetrically into canonical "q:1".."q:4" before ordinal masking
-        if let qRegex = try? NSRegularExpression(pattern: #"(?i)(?:第\s*([一二三四1-4])\s*季度|\bQ([1-4])\b)"#) {
+        if let qRegex = try? NSRegularExpression(pattern: #"(?i)(?:第\s*([一二三四1-4])\s*季度|(?<![a-z0-9])Q([1-4])(?![a-z0-9]))"#) {
             let qMap: [String: String] = [
                 "一": "1", "1": "1", "二": "2", "2": "2", "三": "3", "3": "3", "四": "4", "4": "4"
             ]
@@ -2587,27 +2615,33 @@ public final class PolishEngine {
         }
 
         // Mask structural list & heading markers:
-        // 1) Line-start numbered items ("1. 前端", "1、前端", "1）前端", "1) 前端", "- 1. 前端")
+        // 1a) Line-start "1. xxx" / "1) xxx" / "1）xxx" / "1] xxx": allows item text starting with digits or "万年历" ("2. 40 天气温", "2. 万年历")
         working = replaceRegex(
             in: working,
-            pattern: #"(?m)^\s*(?:[-*•]\s*)?[1-9]\d?\s*(?:[、）\]]|[.)](?!\d))[ \t]*(?=[^\s\d零〇一二两三四五六七八九十百千万亿])"#,
+            pattern: #"(?m)^[ \t]*(?:[-*•][ \t]*)?[1-9]\d?[ \t]*(?:[）)\]]|\.(?!\d))[ \t]*(?=\S)"#,
+            template: " "
+        )
+        // 1b) Line-start "1、xxx" (not followed by ASCII/Chinese numeral so coordinate "1、2 周" at line start is preserved, while "万年历" is allowed)
+        working = replaceRegex(
+            in: working,
+            pattern: #"(?m)^[ \t]*(?:[-*•][ \t]*)?[1-9]\d?[ \t]*、(?![\d零〇一二两三四五六七八九十])[ \t]*(?=\S)"#,
             template: " "
         )
         // 2) Inline list items using unambiguous Chinese/paren delimiters ("包括：1、场景，2、选词" / "：1）场景；2）选词")
         working = replaceRegex(
             in: working,
-            pattern: #"[：:；;，,]\s*[1-9]\d?\s*[、）)\]][ \t]*(?=[^\s\d零〇一二两三四五六七八九十百千万亿])"#,
+            pattern: #"[：:；;，,][ \t]*[1-9]\d?[ \t]*[、）)\]][ \t]*(?=[^\s\d零〇一二两三四五六七八九十])"#,
             template: " "
         )
         // 3) Inline "1. xxx；2. xxx" lists (only when both "1." and "2." co-occur, never masking English "Cost: 5. Please pay.")
         if replaceRegex(in: working, pattern: #"(?:^|[：:；;，,\s])1\.(?!\d).{1,160}[：:；;，,\s]2\.(?!\d)"#, template: "§") != working {
             working = replaceRegex(
                 in: working,
-                pattern: #"[：:；;，,]\s*[1-9]\d?\.(?!\d)[ \t]*(?=[^\s\d零〇一二两三四五六七八九十百千万亿])"#,
+                pattern: #"[：:；;，,][ \t]*[1-9]\d?\.(?!\d)[ \t]*(?=\S)"#,
                 template: " "
             )
         }
-        // 4) Parenthesized list markers "(1)" / "（1）" / "（一）" and line-start Chinese section headers "一、背景"
+        // 4) Parenthesized list markers "(1)" / "（1）" / "（一）" and line-start Chinese section headers "一、背景" / "一，背景"
         working = replaceRegex(
             in: working,
             pattern: #"(?:^|[\s，。；：,;:!\?！？])[（(]\s*(?:[1-9]\d?|[一二三四五六七八九十]{1,2})\s*[)）]"#,
@@ -2615,7 +2649,7 @@ public final class PolishEngine {
         )
         working = replaceRegex(
             in: working,
-            pattern: #"(?m)^\s*[一二三四五六七八九十]{1,2}[、.](?![\d零〇一二两三四五六七八九十百千万亿])[ \t]*(?=\S)"#,
+            pattern: #"(?m)^[ \t]*[一二三四五六七八九十]{1,2}[、.](?![\d零〇一二两三四五六七八九十])[ \t]*(?=\S)"#,
             template: " "
         )
 
@@ -2636,10 +2670,10 @@ public final class PolishEngine {
         for word in nonNumericChineseYiCompounds {
             working = working.replacingOccurrences(of: word, with: " ")
         }
-        // Mask Mandarin "V一V" verb reduplications ("看一看" -> "看看", "分一分" -> "拆分", "点一点" -> "点下")
+        // Mask "一一对应 / 一一排查" and Mandarin "V一V" verb reduplications ("看一看" -> "看看", "分一分" -> "拆分")
         working = replaceRegex(
             in: working,
-            pattern: #"(?<![零〇一二两三四五六七八九十百千万亿\d])(\p{Han})一\1"#,
+            pattern: #"(?<![零〇一二两三四五六七八九十百千万亿点\d])一一(?![零〇一二两三四五六七八九十百千万亿\d])|(?<![零〇一二两三四五六七八九十百千万亿\d])(\p{Han})一\1"#,
             template: " "
         )
 
@@ -2650,20 +2684,26 @@ public final class PolishEngine {
         working = normalizeSpokenNumericExpressions(working)
 
         // Spoken Mandarin demonstrative singulars ("这一关" <-> "这关" / "这 1 关", "前端这一块" -> "前端", "每一次" -> "每次")
-        // and indefinite singular "一 + countable classifier" ("一个想法" -> "个想法", "截了一张图" -> "截了张图", "一人一百" -> "每人 100")
+        // and indefinite singular "一 + countable classifier" ("一个想法" -> "个想法", "有一块颜色" <-> "有一个颜色", "截了一张图" -> "截了张图")
         // are optional in polished prose, whereas mutating them to another number ("三个想法" / "这两块") must still be blocked.
         let demonstrativeOnePattern = #"(?<![零〇一二两三四五六七八九十百千万亿点第\d])(?:这|那|每|同|某|哪|另)\s*(?:一|1)(?![\d零〇一二两三四五六七八九十百千万亿]|[.点]\d|\s*[万亿千百十])"#
         let beforeDemoMask = working
         working = replaceRegex(in: working, pattern: demonstrativeOnePattern, template: " ")
         let sawDemoOne = (working != beforeDemoMask)
 
-        let countableClassifiers = #"个位次件条名种类番阵眼趟遍顿场门桩把口声句段篇份项套张本支台部家处层轮波笔款间座辆根颗片只页行版期批单关环步招道题科封首幅顶盏艘架列栋幢扇盒瓶杯碗盘箱包袋双对副群伙帮串束朵棵株粒滴人"#
+        // Indefinite "一块 + non-currency noun" ("有一块颜色", "中间一块屏幕"), while keeping currency "一块钱" as strict hard number "1"!
+        let nonCurrencyYiKuaiPattern = #"(?<![零〇一二两三四五六七八九十百千万亿点第\d])一块(?!钱|毛|角|分|[零〇一二三四五六七八九\d]|$|[，。！？；,\s])"#
+        let beforeKuaiMask = working
+        working = replaceRegex(in: working, pattern: nonCurrencyYiKuaiPattern, template: " ")
+        let sawKuaiOne = (working != beforeKuaiMask)
+
+        let countableClassifiers = #"个位次件条名种类番阵眼趟遍顿场门桩把口声句段篇份项套张本支台部家处层轮波笔款间座辆根颗片只页行版期批单关环步招道题科封首幅顶盏艘架列栋幢扇盒瓶杯碗盘箱包袋双对副群伙帮串束朵棵株粒滴人集季册卷课讲堂席桌格针刀拍"#
         let indefiniteOnePattern = #"(?<![零〇一二两三四五六七八九十百千万亿点第\d])一(?=[\#(countableClassifiers)])"#
         let beforeIndefiniteMask = working
         working = replaceRegex(in: working, pattern: indefiniteOnePattern, template: " ")
-        let sawOptionalIndefiniteOne = sawDemoOne || (working != beforeIndefiniteMask)
+        let sawOptionalIndefiniteOne = sawDemoOne || sawKuaiOne || (working != beforeIndefiniteMask)
 
-        let measuredUnitClass = #"[\#(countableClassifiers)元块角毛分万亿千百年月日号周天岁事倍折%度米克斤吨楼室秒点成]|小时|分钟|星期|美元|人民币|公里"#
+        let measuredUnitClass = #"[\#(countableClassifiers)元块角毛分万亿千百年月日号周天岁事倍折%度米克斤吨楼室秒点成下]|小时|分钟|星期|美元|人民币|公里"#
         // Real factual Chinese numerals begin with `[零〇一二两三四五六七八九十]` (never bare `[百千万亿]` like "千万不要").
         // Decimal `点` requires at least one Chinese digit after `点` so clock/point phrases like "三点开会" match `"三"` via `measuredUnitClass`.
         let tokenPattern = #"\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*[万亿千百]?|\d+(?:\.\d+)?\s*[万亿千百]?|[零〇一二两三四五六七八九十](?:[零〇一二两三四五六七八九十百千万亿]+|点[零〇一二三四五六七八九]+[万亿千百]?)|[零〇一二两三四五六七八九十](?=\#(measuredUnitClass))"#
@@ -2699,12 +2739,12 @@ public final class PolishEngine {
             template: " $1% "
         )
 
-        // 2. Spoken unit-middle decimal shorthand: "一块五" -> " 1.5元 ", "两米八" -> " 2.8米 " (excludes "一块五毛")
+        // 2. Spoken unit-middle decimal shorthand: "一块五" / "1 块 7" -> " 1.5元 " / " 1.7元 ", "两米八" -> " 2.8元 " (excludes "一块五毛")
         let digitCharMap: [Character: Int] = [
-            "零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
-            "五": 5, "六": 6, "七": 7, "八": 8, "九": 9
+            "零": 0, "〇": 0, "0": 0, "一": 1, "1": 1, "二": 2, "两": 2, "2": 2, "三": 3, "3": 3, "四": 4, "4": 4,
+            "五": 5, "5": 5, "六": 6, "6": 6, "七": 7, "7": 7, "八": 8, "8": 8, "九": 9, "9": 9
         ]
-        if let midUnitRegex = try? NSRegularExpression(pattern: #"([零〇一二两三四五六七八九十]{1,3}|\d+)[块元米斤里]([一二三四五六七八九])(?![毛角分十百千万亿\d])"#) {
+        if let midUnitRegex = try? NSRegularExpression(pattern: #"([零〇一二两三四五六七八九十]{1,3}|\d+)\s*[块元米斤里]\s*([一二三四五六七八九1-9])(?![毛角分十百千万亿\d])"#) {
             let matches = midUnitRegex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).reversed()
             for m in matches {
                 guard let fullR = Range(m.range, in: text),
@@ -2814,8 +2854,8 @@ public final class PolishEngine {
         // Separate "初一..初十" from an immediately following time/count digit (e.g. "初三两点" -> "三号 两点")
         text = replaceRegex(in: text, pattern: #"初([一二三四五六七八九十])"#, template: " $1号 ")
 
-        // 1. Standard HH:MM clock notation (e.g. "3:00" -> "3", "3:30" -> "3:30", "14:05" -> "14:05")
-        if let colonRegex = try? NSRegularExpression(pattern: #"\b(\d{1,2}):([0-5]\d)\b"#) {
+        // 1. Standard HH:MM clock notation (e.g. "3:00" -> "3", "9:30" / "早晨9:30" -> "9:30", "14:05" -> "14:05")
+        if let colonRegex = try? NSRegularExpression(pattern: #"(?<!\d)(\d{1,2}):([0-5]\d)(?!\d)"#) {
             let matches = colonRegex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).reversed()
             for m in matches {
                 guard let fullR = Range(m.range, in: text),
@@ -3044,9 +3084,20 @@ public final class PolishEngine {
         #"不过(?!关|审|期|去)|不错(?!过)|不同(?!意)|不断(?!网|电|连|流|供)|不少(?!于)|不管(?!用)|不安(?!全|装|排|静|定|稳)|不满(?!足|十八|二十|周岁|\d)|不难(?=发现|看出|理解|想象)|不得了(?!解|结)|(?:^|[，。！？；,.!?\s]|那么?)要不(?=[，,\s]*(?:我们|咱们|咱|你|您|就|先|还是|再|干脆))"#
 
     private static func normalizeAndCountNegations(_ text: String) -> Int {
-        var cleaned = replaceRegex(
-            in: text.lowercased(),
-            pattern: #"可不可以|知不知道|喜不喜欢|愿不愿意|同不同意|有[没]有|([是否好行对能要会敢肯该懂想])不\1|不得不|不能不|不是不|并非不|未尝不|无不|没什么不|不无|莫不"#,
+        // Strip intra-Han streaming VAD spaces first so Seed-ASR artifacts like "是 不是" / "有 没有" / "不 过" match cleanly
+        var cleaned = collapseIntraHanSpaces(text.lowercased())
+
+        // Mask universal Mandarin A-not-A questions ("是不是", "会不会", "够不够", "方不方便", "需不需要", "有没有"),
+        // aspectual completion questions ("用完了没有", "看过没", "还有...地方没有？"), double negatives ("不得不"),
+        // and spoken epistemic indirect-question openers ("我不知道...是不是/是否/为什么/...")
+        cleaned = replaceRegex(
+            in: cleaned,
+            pattern: #"有[没]有|(?:了|过)(?:没有|没)(?=[，。！？、；,\s]|$|的时候)|还(?:有|能|会)[^。！？!?\n]{1,35}(?:没有|没)\s*[？?]|([^\s不没无非未别勿否\p{P}])[不没]\1|不得不|不能不|不是不|并非不|未尝不|无不|没什么不|不无|莫不"#,
+            template: " "
+        )
+        cleaned = replaceRegex(
+            in: cleaned,
+            pattern: #"(?:不(?:太|大|怎么)?(?:知道|清楚|确定|明白|了解|晓得|好说)|搞不清|弄不清|记不清|说不清|拿不准|吃不准)(?=[^。！？!?\n]{0,45}(?:是不是|是否|能否|可否|有无|有没有|为什么|怎么|如何|多少|几|哪|谁|什么|[？?]))"#,
             template: " "
         )
         cleaned = cleaned.replacingOccurrences(of: "不对", with: " ")
@@ -3054,6 +3105,16 @@ public final class PolishEngine {
         for word in nonNegativeLexicalCompounds {
             cleaned = cleaned.replacingOccurrences(of: word, with: " ")
         }
+        // Collapse spoken duplicate-char stutters ("非非晚高峰", "不不", "没没"), immediate phrase repetitions ("质量不下降。质量不下降"),
+        // and aborted false-start negations ("你没，你不是", "我没有你看，我没有看到", "没有跟别人没有区别", "我不说不清楚")
+        cleaned = replaceRegex(in: cleaned, pattern: #"([非未无没别勿否])\1+"#, template: "$1")
+        cleaned = replaceRegex(in: cleaned, pattern: #"([\p{Han}]{2,10})[，。、；,\s]+\1"#, template: "$1")
+        cleaned = replaceRegex(
+            in: cleaned,
+            pattern: #"(?:没有|没)[^，。！？,\n]{0,5}[，,]?\s*(?=(?![^，。！？,\n]{0,4}(?:也|而且|并且|还))[^，。！？,\n]{0,5}(?:没有|没|不是))"#,
+            template: " "
+        )
+        cleaned = replaceRegex(in: cleaned, pattern: #"不([\p{Han}])(?=不)"#, template: "$1")
         // Collapse spoken stuttered repetitions like "不不不，不要" or "不要、不要" into a single negative token
         cleaned = replaceRegex(
             in: cleaned,
@@ -3071,8 +3132,25 @@ public final class PolishEngine {
             template: " "
         )
 
-        let negTokenPattern = #"千万别|不要|不能|不可|不得|不准|不许|不该|不必|不用|无需|毋庸|不会|不是|切勿|请勿|禁止|严禁|绝不|决不|并非|并不是|并没有|并未|尚未|还未|仍未|从未|未曾|未必|无法|无权|无效|无关|毫无|绝无|否认|否定|拒绝|严防|杜绝|避免|阻止|取消|暂停|没有|没法|别|勿|未|不|没|无|非|否|\b(?:do\s+not|does\s+not|did\s+not|don't|doesn't|didn't|cannot|can't|could\s+not|couldn't|will\s+not|won't|would\s+not|wouldn't|should\s+not|shouldn't|must\s+not|mustn't|never|not|no|without|avoid|prevent|forbid|prohibit|refuse|reject|disable)\b"#
+        let negTokenPattern = #"千万别|不要|不能|不可|不得|不准|不许|不该|不必|不用|无需|毋庸|不会|不是|切勿|请勿|禁止|严禁|绝不|决不|并非|并不是|并没有|并未|尚未|还未|仍未|从未|未曾|未必|无法|无权|无效|无关|毫无|绝无|否认|否定|拒绝|严防|杜绝|避免|阻止|取消|暂停|缺乏|缺少|欠缺|用完|耗尽|没有|没法|别|勿|未|不|没|无|非|否|\b(?:do\s+not|does\s+not|did\s+not|don't|doesn't|didn't|cannot|can't|could\s+not|couldn't|will\s+not|won't|would\s+not|wouldn't|should\s+not|shouldn't|must\s+not|mustn't|never|not|no|without|avoid|prevent|forbid|prohibit|refuse|reject|disable)\b"#
         guard let regex = try? NSRegularExpression(pattern: negTokenPattern) else { return 0 }
+        let range = NSRange(cleaned.startIndex..<cleaned.endIndex, in: cleaned)
+        return regex.numberOfMatches(in: cleaned, range: range)
+    }
+
+    private static func countHardProhibitiveDirectives(_ text: String) -> Int {
+        var cleaned = collapseIntraHanSpaces(text.lowercased())
+        cleaned = replaceRegex(in: cleaned, pattern: #"([^\s不没无非未别勿否\p{P}])[不没]\1|不得不|不能不"#, template: " ")
+        for word in nonNegativeLexicalCompounds {
+            cleaned = cleaned.replacingOccurrences(of: word, with: " ")
+        }
+        cleaned = replaceRegex(
+            in: cleaned,
+            pattern: #"(?:不要|不能|不可|不得|千万别)(?:[，、,\s]*(?:不要|不能|不可|不得|千万别))+"#,
+            template: "不要"
+        )
+        let hardDirectivePattern = #"千万别|不要|不能|不可|不得|不准|不许|切勿|请勿|禁止|严禁|绝不|决不|杜绝|严防|别|\b(?:do\s+not|don't|cannot|can't|must\s+not|mustn't|never|forbid|prohibit)\b"#
+        guard let regex = try? NSRegularExpression(pattern: hardDirectivePattern) else { return 0 }
         let range = NSRange(cleaned.startIndex..<cleaned.endIndex, in: cleaned)
         return regex.numberOfMatches(in: cleaned, range: range)
     }
@@ -3098,9 +3176,19 @@ public final class PolishEngine {
                 pattern: #"(?:切勿|请勿|禁止|严禁|不要|不能|不可|不得|无需|不必|避免|杜绝)[^，。！？；,\n]{1,10}(?:或|和|及|与|以及|并)"#,
                 template: "§"
             ) != llmOutput
-            if !hasSharedCoordinateNegative || (rawNegCount - outNegCount > 1) {
-                return true
+            if hasSharedCoordinateNegative && (rawNegCount - outNegCount <= 1) {
+                return false
             }
+            // In long conversational monologues (>=75 chars) containing multiple spoken clauses/pleonasms,
+            // allow tightening at most 1 non-directive descriptive negation as long as every prohibitive directive ("不要/不能/禁止/别...") is preserved.
+            if rawInput.count >= 75 && rawNegCount >= 2 && (rawNegCount - outNegCount <= 1) {
+                let rawDirectives = countHardProhibitiveDirectives(rawInput)
+                let outDirectives = countHardProhibitiveDirectives(llmOutput)
+                if outDirectives >= rawDirectives {
+                    return false
+                }
+            }
+            return true
         }
         return false
     }
