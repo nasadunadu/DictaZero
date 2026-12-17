@@ -103,7 +103,7 @@
         <tbody>
           <tr><td><strong>广告与纯净度</strong></td><td class="muted">闭源商业软件，常带推荐/皮肤/会员入口</td><td class="win">MIT 全量开源 · 零广告 · 零弹窗 · 零遥测</td></tr>
           <tr><td><strong>AI 去口癖与自动排版</strong></td><td class="muted">以逐字听写为主，保留大量「嗯/那个/就是说」</td><td class="win">DeepSeek / OpenAI / 本地 Ollama 语境润色，按微信/邮件/IDE 自动切风格</td></tr>
-          <tr><td><strong>中英混排与代码术语</strong></td><td class="muted">编程词、API 名称易误识别，缺中英自动空格</td><td class="win">&lt;0.5ms 音素模糊召回个人词库 + 被动自学习 + 自动中英盘古空格</td></tr>
+          <tr><td><strong>中英混排与代码术语</strong></td><td class="muted">编程词、API 名称易误识别，缺中英自动空格</td><td class="win">本地个人词库音素模糊召回（1,000 词召回 P95 &lt;1.5ms，200 词预编译匹配 P95 &lt;0.50ms）+ 被动自学习 + 自动中英盘古空格</td></tr>
           <tr><td><strong>离线隐私兜底</strong></td><td class="muted">离线包能力受限，主力依赖云端</td><td class="win">内置 886MB SenseVoice FP32 全精度离线模型，断网自动 0 丢字热备</td></tr>
           <tr><td><strong>系统底层架构</strong></td><td class="muted">需接管系统输入法候选框，易与 IDE 快捷键冲突</td><td class="win">纯原生 Swift/C++ (Mac) &amp; Rust/Win32 (Win)，180ms 左侧修饰键防误触 + 35ms（微信等富文本 55ms）剪贴板保护粘贴 + 干净短句 0ms 直通（深度 ≤14 字 / 轻量 ≤26 字 / 本地 SenseVoice 轻量 ≤18 字）</td></tr>
           <tr><td><strong>使用成本</strong></td><td>基础免费，高级 AI 增值需会员</td><td class="win">永久免费无月费 · BYOK 自配 API（月均 ¥1~3）或 100% 离线 0 费用</td></tr>

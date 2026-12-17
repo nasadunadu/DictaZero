@@ -2021,7 +2021,7 @@ footer.knight-footer .foot-links a:hover {
       <!-- Card 3: Personal Lexicon + Auto-Learn -->
       <article class="bento-card span-6 reveal-on-scroll">
         <div>
-          <div class="bento-meta">03 / PERSONAL LEXICON · 0.5ms</div>
+          <div class="bento-meta">03 / PERSONAL LEXICON · P95 &lt;1.5ms</div>
           <h3>Fix a word once. Remembered forever.</h3>
           <p class="bento-one-liner">Sub-millisecond phonetic recall + silent auto-learning whenever you manually correct text.</p>
         </div>
@@ -2029,7 +2029,7 @@ footer.knight-footer .foot-links a:hover {
         <div class="lexicon-visual">
           <div class="lex-row">
             <span><span class="lex-wrong">streaming asr</span> <span class="lex-arrow">→</span> <span class="lex-right">StreamingASREngine</span></span>
-            <span class="lex-lat">0.4ms</span>
+            <span class="lex-lat">P95 &lt;0.50ms</span>
           </div>
           <div class="lex-row">
             <span><span class="lex-wrong">sherpa on x</span> <span class="lex-arrow">→</span> <span class="lex-right">sherpa-onnx</span></span>
@@ -2113,8 +2113,8 @@ footer.knight-footer .foot-links a:hover {
       <article class="craft-card reveal-on-scroll">
         <div class="craft-ico" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M8 7v10M16 7v10M4 10v4M20 10v4"/></svg></div>
         <div class="craft-body">
-          <h3>0.1s Trailing-Syllable Guard</h3>
-          <p>Keeps capture open for 100ms after stopping so the last two syllables land cleanly with zero sluggishness.</p>
+          <h3>Adaptive Trailing-Syllable Guard (15 / 55 / 110ms)</h3>
+          <p>Dynamically trims post-stop capture to 15ms after pauses, 55ms after brief gaps, or 110ms mid-syllable so trailing words never clip.</p>
         </div>
       </article>
       <article class="craft-card reveal-on-scroll">
@@ -2192,7 +2192,7 @@ footer.knight-footer .foot-links a:hover {
           </tr>
           <tr>
             <th scope="row">Personal Lexicon</th>
-            <td class="tz"><span class="ok">✓ 0.5ms Recall + Auto-Learn</span></td>
+            <td class="tz"><span class="ok">✓ P95 &lt;1.5ms Recall + Auto-Learn</span></td>
             <td>Basic Word List</td>
             <td>Manual Dictionary</td>
             <td><span class="no">✕ None</span></td>
@@ -2265,7 +2265,7 @@ footer.knight-footer .foot-links a:hover {
         <div class="cl-ver"><span>v0.4.6</span></div>
         <ul class="cl-list">
           <li>0ms hot-mic, no clipped start</li>
-          <li>0.1s tail-syllable capture</li>
+          <li>Adaptive 15/55/110ms tail capture</li>
           <li>VPN-bypass for domestic LLMs</li>
         </ul>
       </article>

@@ -97,7 +97,7 @@
           <tr><td><strong>Latency</strong></td><td class="muted">Not benchmarked (closed cloud processing)</td><td class="win">~121ms Seed-ASR 2.0 ref tail · 0ms bypass (&le;14 chars deep / &le;26 chars light / &le;18 chars local light) · 35ms paste (55ms rich) · <a href="/en/latency-benchmark/" style="color:var(--accent);text-decoration:underline;">Benchmark</a></td></tr>
           <tr><td><strong>Offline Failover</strong></td><td class="muted">Requires internet</td><td class="win">Automatic 0-drop failover to local 886MB SenseVoice FP32</td></tr>
           <tr><td><strong>LLM Selection</strong></td><td class="muted">Closed vendor model</td><td class="win">OpenAI, Claude, Gemini, DeepSeek, Doubao, Qwen, local Ollama</td></tr>
-          <tr><td><strong>Personal Lexicon</strong></td><td>Cloud-synced</td><td class="win">&lt;0.5ms local phonetic fuzzy recall + passive edit learning</td></tr>
+          <tr><td><strong>Personal Lexicon</strong></td><td>Cloud-synced</td><td class="win">1,000-entry local fuzzy recall P95 &lt;1.5ms (200-entry compiled match P95 &lt;0.50ms) + passive edit learning</td></tr>
         </tbody>
       </table>
     </div>

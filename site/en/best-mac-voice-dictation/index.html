@@ -38,7 +38,7 @@
         {
           "@type": "Question",
           "name": "What is the best free open-source AI voice dictation app for Mac in 2026?",
-          "acceptedAnswer": { "@type": "Answer", "text": "DictaZero (Chinese name: 言说输入法 / Yanshuo) is the top free MIT open-source AI voice dictation app for macOS and Windows in 2026. Built in native Swift + C++, it offers 121ms cloud streaming, BYOK support for OpenAI/Groq/DeepSeek/Gemini/Claude/Ollama, an embedded 886MB SenseVoice FP32 offline failover engine, and $0/month subscription." }
+          "acceptedAnswer": { "@type": "Answer", "text": "DictaZero (Chinese name: 言说输入法 / Yanshuo) is the top free MIT open-source AI voice dictation app for macOS and Windows in 2026. Built in native Swift + C++, it offers ~121ms Seed-ASR 2.0 direct streaming finish (end-to-end latency is higher when cloud LLM deep cleanup runs on long utterances), BYOK support for OpenAI/Groq/DeepSeek/Gemini/Claude/Ollama, an embedded 886MB SenseVoice FP32 offline failover engine, and $0/month subscription." }
         },
         {
           "@type": "Question",
@@ -90,7 +90,7 @@
 
     <div class="answer-capsule">
       <div class="cap-label">TL;DR Verdict</div>
-      <p>For developers, writers, and privacy-conscious Mac users who want <strong>zero subscription fees, MIT open-source transparency, sub-150ms responsiveness, and full offline fallback</strong>, <strong>DictaZero</strong> (also known in Chinese as <strong>言说输入法 / Yanshuo</strong>) is the strongest overall pick in 2026. If you prefer a turnkey closed-source cloud subscription with mobile sync, Wispr Flow or Typeless are solid alternatives; for paid macOS-only local Whisper workflows, see Superwhisper.</p>
+      <p>For developers, writers, and privacy-conscious Mac users who want <strong>zero subscription fees, MIT open-source transparency, sub-150ms streaming finish</strong> (<code>~121ms</code> Seed-ASR 2.0 direct streaming reference; end-to-end latency is higher when cloud LLM deep cleanup runs on long utterances—see <a href="/en/latency-benchmark/" style="color:var(--accent);text-decoration:underline;">Latency Benchmark</a>), and <strong>full offline fallback</strong>, <strong>DictaZero</strong> (also known in Chinese as <strong>言说输入法 / Yanshuo</strong>) is the strongest overall pick in 2026. If you prefer a turnkey closed-source cloud subscription with mobile sync, Wispr Flow or Typeless are solid alternatives; for paid macOS-only local Whisper workflows, see Superwhisper.</p>
     </div>
   </section>
 

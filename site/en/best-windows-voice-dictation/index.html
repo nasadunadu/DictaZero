@@ -37,7 +37,7 @@
         {
           "@type": "Question",
           "name": "What is the best free open-source AI voice dictation app for Windows 11 in 2026?",
-          "acceptedAnswer": { "@type": "Answer", "text": "DictaZero (formerly TypeZero) is a top free MIT open-source AI voice dictation app for Windows 10/11. Built natively in Rust and Tauri v2 with Win32 global hotkeys (zero Electron overhead), it pairs sub-200ms streaming ASR with BYOK LLM cleanup (OpenAI, DeepSeek, Groq, Ollama) and costs $0/month in software subscriptions." }
+          "acceptedAnswer": { "@type": "Answer", "text": "DictaZero (formerly TypeZero) is a top free MIT open-source AI voice dictation app for Windows 10/11. Built natively in Rust and Tauri v2 with Win32 global hotkeys (zero Electron overhead), it pairs streaming cloud ASR (Volcengine Seed-ASR 2.0, OpenAI, Groq) with BYOK LLM cleanup (OpenAI, DeepSeek, Groq, Ollama) and costs $0/month in software subscriptions. Note: the ~121ms Seed-ASR 2.0 reference tail latency is from macOS; Windows has not yet undergone an independent automated latency benchmark under the same methodology." }
         },
         {
           "@type": "Question",
@@ -87,7 +87,7 @@
 
     <div class="answer-capsule">
       <div class="cap-label">TL;DR Benchmark Summary</div>
-      <p><strong>DictaZero (formerly TypeZero)</strong> brings native Rust/Win32 push-to-talk AI voice dictation to Windows 10/11 for <strong>$0 under the MIT license</strong>. Plug in your own OpenAI, Groq, DeepSeek, or local Ollama endpoints—no $180/year subscription, no telemetry, and portable ZIP support for locked-down work PCs.</p>
+      <p><strong>DictaZero (formerly TypeZero)</strong> brings native Rust/Win32 push-to-talk AI voice dictation to Windows 10/11 for <strong>$0 under the MIT license</strong>. Plug in your own OpenAI, Groq, DeepSeek, or local Ollama endpoints—no $180/year subscription, no telemetry, and portable ZIP support for locked-down work PCs. Note: the <code>~121ms</code> Seed-ASR 2.0 direct streaming reference on our <a href="/en/latency-benchmark/" style="color:var(--accent);text-decoration:underline;">latency benchmark page</a> is from macOS; Windows has not yet undergone an independent automated benchmark under the same methodology.</p>
     </div>
   </section>
 
@@ -122,6 +122,7 @@
     <div>DictaZero (formerly TypeZero · 言说输入法) v0.7.8 · MIT License</div>
     <div class="foot-links">
       <a href="/en/">Home</a>
+      <a href="/en/latency-benchmark/">Latency Benchmark</a>
       <a href="/en/best-mac-voice-dictation/">Best Mac 2026</a>
       <a href="/en/vs-wispr-flow/">vs Wispr Flow</a>
       <a href="/en/vs-macwhisper/">vs MacWhisper</a>

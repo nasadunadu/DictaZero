@@ -2005,15 +2005,15 @@ footer.knight-footer .foot-links a:hover {
       <!-- Card 3: Personal Lexicon + Auto-Learn -->
       <article class="bento-card span-6 reveal-on-scroll">
         <div>
-          <div class="bento-meta">03 / PERSONAL LEXICON · 0.5ms</div>
+          <div class="bento-meta">03 / PERSONAL LEXICON · P95 &lt;1.5ms</div>
           <h3>一度直した専門用語は、二度と間違えない。</h3>
-          <p class="bento-one-liner">0.5ms の高速音韻照合＋手動修正からの自動学習で、使うほどあなたの専門用語に適応します。</p>
+          <p class="bento-one-liner">1,000語照合 P95 &lt;1.5ms（200語コンパイル照合 P95 &lt;0.50ms）の音韻照合＋手動修正からの自動学習で、使うほどあなたの専門用語に適応します。</p>
         </div>
 
         <div class="lexicon-visual">
           <div class="lex-row">
             <span><span class="lex-wrong">streaming asr</span> <span class="lex-arrow">→</span> <span class="lex-right">StreamingASREngine</span></span>
-            <span class="lex-lat">0.4ms</span>
+            <span class="lex-lat">P95 &lt;0.50ms</span>
           </div>
           <div class="lex-row">
             <span><span class="lex-wrong">シェルパ オンエックス</span> <span class="lex-arrow">→</span> <span class="lex-right">sherpa-onnx</span></span>
@@ -2094,8 +2094,8 @@ footer.knight-footer .foot-links a:hover {
       <article class="craft-card reveal-on-scroll">
         <div class="craft-ico" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M8 7v10M16 7v10M4 10v4M20 10v4"/></svg></div>
         <div class="craft-body">
-          <h3>0.1 秒の語尾保護ウィンドウ</h3>
-          <p>停止キー後に 100ms だけ収音を維持し、軽快な体感を保ったまま語尾の取りこぼしを防ぎます。</p>
+          <h3>適応型語尾保護ウィンドウ（15 / 55 / 110ms）</h3>
+          <p>停止後の収音余白を文末の無音に応じて 15ms・55ms・110ms の3段階で自動調整し、軽快な体感と語尾の取りこぼし防止を両立します。</p>
         </div>
       </article>
       <article class="craft-card reveal-on-scroll">
@@ -2173,7 +2173,7 @@ footer.knight-footer .foot-links a:hover {
           </tr>
           <tr>
             <th scope="row">個人辞書・自動学習</th>
-            <td class="tz"><span class="ok">✓ 0.5ms 照合 + 自動学習</span></td>
+            <td class="tz"><span class="ok">✓ P95 &lt;1.5ms 照合 + 自動学習</span></td>
             <td>基本単語リスト</td>
             <td>手動登録のみ</td>
             <td><span class="no">✕ なし</span></td>
@@ -2246,7 +2246,7 @@ footer.knight-footer .foot-links a:hover {
         <div class="cl-ver"><span>v0.4.6</span></div>
         <ul class="cl-list">
           <li>0ms先行録音で頭欠けゼロ</li>
-          <li>0.1秒の語尾保護ウィンドウ</li>
+          <li>適応型 15/55/110ms 語尾保護</li>
           <li>国内LLM直結で超高速化</li>
         </ul>
       </article>

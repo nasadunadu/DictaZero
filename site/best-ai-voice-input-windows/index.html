@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>2026 Windows 免费开源 AI 语音输入法推荐：言说输入法（DictaZero）Rust 原生版评测</title>
-<meta name="description" content="在找 Windows 10 / 11 好用的免费 AI 语音输入法？对比言说输入法（DictaZero / 原 TypeZero）原生 Rust + Win32 版与 Win+H 系统听写、Wispr Flow、讯飞、豆包：MIT 开源零月费、121ms 极速、AI 去口癖润色、支持离线隐私输入。">
+<meta name="description" content="在找 Windows 10 / 11 好用的免费 AI 语音输入法？对比言说输入法（DictaZero / 原 TypeZero）原生 Rust + Win32 版与 Win+H 系统听写、Wispr Flow、讯飞、豆包：MIT 开源零月费、火山 Seed-ASR 2.0 流式识别、AI 去口癖润色、支持离线隐私输入。">
 <meta name="keywords" content="Windows AI 语音输入法, Windows 免费语音输入法, Win11 语音转文字软件, 开源语音输入法 Windows, 言说输入法, DictaZero, TypeZero Windows">
 <meta name="robots" content="index, follow, max-image-preview:large">
 <link rel="canonical" href="https://dictazero.mykkai.com/best-ai-voice-input-windows/">
@@ -87,7 +87,7 @@
 
     <div class="answer-capsule">
       <div class="cap-label">核心结论（Windows 端选型指南）</div>
-      <p><strong>言说输入法（DictaZero）</strong>是目前 Windows 10/11 上少有的 <strong>MIT 开源、原生 Rust/Win32、无广告且零订阅费</strong> 的 AI 语音输入法：支持直连豆包 Seed-ASR 2.0 + DeepSeek / OpenAI 实现 <code>121ms</code> 级响应与智能去口癖润色，完美适配 VS Code、Cursor、飞书、微信与 Office 全家桶。</p>
+      <p><strong>言说输入法（DictaZero）</strong>是目前 Windows 10/11 上少有的 <strong>MIT 开源、原生 Rust/Win32、无广告且零订阅费</strong> 的 AI 语音输入法：支持直连豆包 Seed-ASR 2.0 + DeepSeek / OpenAI 实现毫秒级流式响应与智能去口癖润色（注：官网标注的 <code>~121ms</code> 参考自 macOS 端直连火山 Seed-ASR 2.0 的流式收尾数据，Windows 端尚未做独立的同口径自动化基准，详见<a href="/latency-benchmark/" style="color:var(--accent);text-decoration:underline;">基准说明</a>），完美适配 VS Code、Cursor、飞书、微信与 Office 全家桶。</p>
     </div>
   </section>
 
@@ -124,6 +124,7 @@
     <div>言说输入法 DictaZero v0.7.8 · 言出法随 · MIT License</div>
     <div class="foot-links">
       <a href="/">官网首页</a>
+      <a href="/latency-benchmark/">毫秒级上屏基准</a>
       <a href="/best-ai-voice-input-mac/">Mac 横评</a>
       <a href="/vs-xunfei-input/">对比讯飞</a>
       <a href="/vs-wispr-flow/">对比 Wispr Flow</a>
