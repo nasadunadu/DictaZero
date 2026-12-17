@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
 <title>言说输入法（DictaZero）— 言出法随，免费开源 AI 语音输入法与桌宠（macOS &amp; Windows）</title>
-<meta name="description" content="言说输入法（英文名 DictaZero / 原 TypeZero，寓意言出法随）是免费开源的 AI 语音输入法与桌面猫咪搭子（支持 macOS &amp; Windows）。121ms 极速直出，自动剔除口水话与中途改口，支持 BYOK 自配 API 与 886MB SenseVoice 离线模式，说话打字时桌面小黑猫同步狂敲键盘。">
-<meta name="keywords" content="言说输入法, 言说, DictaZero, 言法, 言出法随, TypeZero, 免费桌宠语音输入法, AI 语音输入法, macOS 语音转文字, Windows AI 语音输入, Typeless 免费替代, Wispr Flow 平替, 闪电说开源替代, 离线语音输入法, Vibe Coding 语音编程">
+<meta name="description" content="言说输入法（英文名 DictaZero / 原 TypeZero，寓意言出法随）是免费开源的 AI 语音输入法与桌面猫咪搭子（支持 macOS &amp; Windows）。121ms 毫秒级上屏，内置深度整理自动剔除口癖与中途改口，个人隐私词库 100% 本机自学习并支持 886MB SenseVoice 离线模式，说话打字时桌面小黑猫同步狂敲键盘。">
+<meta name="keywords" content="言说输入法, 言说, DictaZero, 言法, 言出法随, TypeZero, 隐私词库, 毫秒级上屏, 深度整理, 免费桌宠语音输入法, AI 语音输入法, macOS 语音转文字, Windows AI 语音输入, Typeless 免费替代, Wispr Flow 平替, 闪电说开源替代, 离线语音输入法, Vibe Coding 语音编程">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
 <link rel="canonical" href="https://dictazero.mykkai.com/">
 <link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/">
@@ -1364,6 +1364,14 @@ button { font: inherit; cursor: pointer; border: 0; background: none; }
 .bento-action-link:hover {
   background: rgba(255, 255, 255, 0.18);
 }
+.bento-action-link.is-light {
+  background: rgba(23, 24, 26, 0.06);
+  color: var(--ink);
+}
+.bento-action-link.is-light:hover {
+  background: rgba(43, 90, 237, 0.10);
+  color: var(--accent);
+}
 
 .bento-cat-roster {
   display: grid;
@@ -2657,15 +2665,19 @@ body.motion-paused *::after {
         <div class="vs-card vs-fast">
           <div>
             <div class="vs-top">
-              <span class="vs-title">DictaZero 语音净化直出</span>
+              <span class="vs-title">DictaZero 毫秒级上屏直出</span>
               <span class="vs-tag-fast">4 倍极速</span>
             </div>
             <div class="vs-metric" style="margin-top:20px;color:#FFFFFF;">220+<small>字 / 分钟</small></div>
           </div>
           <div class="vs-visual-fast">
-            按住快捷键随口说，流式引擎在 120ms 内同步滤除口癖、纠正中途改口并识别分点序号，松手瞬间干净终稿直接落入光标处。
+            按住快捷键随口说，流式引擎在 121ms 参考收尾内同步滤除口癖、纠正中途改口并识别分点序号，干净短句 0ms 跳过云端润色直接落入光标处。
           </div>
         </div>
+      </div>
+
+      <div class="compare-sublinks">
+        <a href="/latency-benchmark/">查看毫秒级上屏架构与 121ms 可复现基准 →</a>
       </div>
     </div>
   </section>
@@ -2690,6 +2702,10 @@ body.motion-paused *::after {
               <div class="purify-pill-mid">••|•• 118ms</div>
               <div class="purify-card-dark">“周四下午三点我们准时开会。”</div>
             </div>
+            <a class="bento-action-link is-light" href="/deep-cleanup/">
+              <span>了解深度整理原理与 4 组实测对照</span>
+              <span aria-hidden="true">→</span>
+            </a>
           </article>
 
           <article class="bento-tile is-dark">
@@ -2735,6 +2751,10 @@ body.motion-paused *::after {
               <span class="glass-word">Figma</span>
               <span class="glass-word">SenseVoice</span>
             </div>
+            <a class="bento-action-link" href="/private-lexicon/">
+              <span>查看个人隐私词库与 30 天半衰期机制</span>
+              <span aria-hidden="true">→</span>
+            </a>
           </article>
 
           <article class="bento-tile">
@@ -2750,6 +2770,12 @@ body.motion-paused *::after {
             </div>
           </article>
         </div>
+      </div>
+
+      <div class="compare-sublinks" style="margin-top:28px;flex-wrap:wrap;">
+        <a href="/private-lexicon/">深入了解个人隐私词库 →</a>
+        <a href="/deep-cleanup/">深入了解深度整理 →</a>
+        <a href="/latency-benchmark/">深入了解毫秒级上屏基准 →</a>
       </div>
     </div>
   </section>
@@ -3043,6 +3069,9 @@ body.motion-paused *::after {
         <div>言说输入法 DictaZero v0.7.8 · 言出法随 · Pure Native AI Voice Dictation · MIT License</div>
         <div class="foot-links">
           <a href="/" hreflang="zh-Hans">中文首页</a>
+          <a href="/private-lexicon/">个人隐私词库</a>
+          <a href="/deep-cleanup/">深度整理</a>
+          <a href="/latency-benchmark/">毫秒级上屏</a>
           <a href="/best-ai-voice-input-mac/">AI 语音输入法横评</a>
           <a href="/vs-typeless/">对比 Typeless</a>
           <a href="/vs-wispr-flow/">对比 Wispr Flow</a>

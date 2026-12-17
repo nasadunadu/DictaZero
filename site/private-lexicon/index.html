@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>个人隐私词库：改一次自动记住，100% 本地自进化语音词库 | 言说输入法 DictaZero</title>
+<meta name="description" content="言说输入法（DictaZero，原 TypeZero）个人隐私词库：词库、输入历史与 886MB SenseVoice 离线模型 100% 存在本机；输入框改一次自动记住，支持模糊拼音召回、30 天半衰期动态淘汰与微信/1Password 等敏感应用默认屏蔽。">
+<meta name="keywords" content="个人隐私词库, 语音输入法热词自学习, 模糊拼音召回, 30天半衰期词库, 本地语音输入法隐私, 言说输入法, DictaZero, TypeZero">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://dictazero.mykkai.com/private-lexicon/">
+<link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/private-lexicon/">
+<link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/private-lexicon/">
+<link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/private-lexicon/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="言说输入法 DictaZero">
+<meta property="og:title" content="个人隐私词库：改一次自动记住，100% 本地自进化 | 言说输入法 DictaZero">
+<meta property="og:description" content="个人词库、输入历史与离线模型 100% 存本机；手改即记住、模糊拼音亚毫秒召回、30 天半衰期淘汰旧词、敏感应用硬编码屏蔽。">
+<meta property="og:url" content="https://dictazero.mykkai.com/private-lexicon/">
+<meta property="og:image" content="https://dictazero.mykkai.com/hero-typezero.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%2317181A'/%3E%3Cpath d='M16 45 L19 18 L30 27 L34 27 L45 18 L48 45 Q32 51 16 45 Z' fill='%2317181A' stroke='%23FFFFFF' stroke-width='2.5' stroke-linejoin='round'/%3E%3Cellipse cx='25.5' cy='34.5' rx='4.2' ry='4.6' fill='%23E5F672'/%3E%3Cellipse cx='38.5' cy='34.5' rx='4.2' ry='4.6' fill='%23E5F672'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/assets/seo-page.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "言说输入法（DictaZero）首页", "item": "https://dictazero.mykkai.com/" },
+        { "@type": "ListItem", "position": 2, "name": "个人隐私词库", "item": "https://dictazero.mykkai.com/private-lexicon/" }
+      ]
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://dictazero.mykkai.com/#app",
+      "name": "言说输入法 DictaZero",
+      "alternateName": ["DictaZero", "TypeZero", "言说输入法", "言出法随"],
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "macOS 14.0+ (Apple Silicon), Windows 10/11 (x64)",
+      "softwareVersion": "0.7.8",
+      "license": "https://opensource.org/licenses/MIT",
+      "isAccessibleForFree": true,
+      "url": "https://dictazero.mykkai.com/private-lexicon/",
+      "downloadUrl": "https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg",
+      "codeRepository": "https://github.com/nasadunadu/DictaZero",
+      "featureList": [
+        "个人词库 lexicon.json、输入历史 history.json 与 886MB SenseVoice 离线模型 100% 本地落盘",
+        "输入框手动改字自动对齐学习（Apple NLTokenizer）与选中文字语音改写入库",
+        "平翘舌/前后鼻音/n-l 模糊拼音召回（1,000 词条 Release 实测 P95 < 1.5ms）",
+        "30 天半衰期指数衰减淘汰旧词与 65 词四级场景热词配额",
+        "硬编码屏蔽微信、QQ、企业微信、1Password、Bitwarden、钥匙串等敏感应用"
+      ],
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "CNY" }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "言说输入法的个人词库和输入历史会上传到云端服务器吗？",
+          "acceptedAnswer": { "@type": "Answer", "text": "不会。个人词库（lexicon.json）、输入历史（history.json）和 886MB SenseVoice FP32 离线模型 100% 存储在本地 ~/Library/Application Support/TypeZero/ 目录中，API Key 仅加密存于 macOS 系统钥匙串。言说输入法本身不留存用户音频与文本，也不会将数据用于模型训练。" }
+        },
+        {
+          "@type": "Question",
+          "name": "如何在不手动维护热词表的情况下让输入法记住专有名词？",
+          "acceptedAnswer": { "@type": "Answer", "text": "只要在任意输入框里把识别错的人名、项目名或英文缩写手动修改一次，言说输入法会通过本机 Apple NLTokenizer 词边界对齐自动识别「误听词 → 正确词」并写入本地词库；也可以选中错词按快捷键语音改写，或等待每累计 20 条 / 1,500 字的本机增量挖掘。" }
+        },
+        {
+          "@type": "Question",
+          "name": "词库越积越多会不会变慢或互相干扰？",
+          "acceptedAnswer": { "@type": "Answer", "text": "不会。言说输入法内置 30 天半衰期指数衰减公式 exp(-0.0231049 * deltaDays)，长期未用的旧项目词权重会自动回落（最低 0.15，手动置顶核心词受保护不低于 0.80）；同时按场景隔离，闲聊场景自动过滤纯编程术语，且 1,000 条词库的模糊拼音召回在 Release 下实测 P95 低于 1.5ms。" }
+        },
+        {
+          "@type": "Question",
+          "name": "开启屏幕词预热后，会读取我的微信聊天或密码管理器内容吗？",
+          "acceptedAnswer": { "@type": "Answer", "text": "绝对不会。代码层在 SceneContextClassifier.builtInPrivacyExcludedHints 中硬编码排除了微信、QQ、企业微信、1Password、Bitwarden、KeePass、LastPass、Dashlane、macOS 钥匙串访问及系统密码应用，同时跳过所有安全密码输入框，并支持用户自由追加自定义屏蔽名单。" }
+        }
+      ]
+    }
+  ]
+}
+</script>
+  <script defer src="https://stats.mykkai.com/script.js" data-website-id="fb13430e-b28d-41c5-af1d-0b5773b1ccbe" data-domains="dictazero.mykkai.com"></script>
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 64 64" fill="none"><path d="M14 47 L18 16 L29 26 L35 26 L46 16 L50 47 Q32 53 14 47 Z" fill="#17181A" stroke="#FFFFFF" stroke-width="3" stroke-linejoin="round"/><ellipse cx="24.5" cy="35.5" rx="4.5" ry="5" fill="#E5F672"/><ellipse cx="39.5" cy="35.5" rx="4.5" ry="5" fill="#E5F672"/></svg>
+      </span>
+      <span>言说输入法 <small>DictaZero</small></span>
+    </a>
+    <nav class="nav-links" aria-label="主导航">
+      <a href="/private-lexicon/" aria-current="page" style="color:var(--accent);font-weight:600;">隐私词库</a>
+      <a href="/deep-cleanup/">深度整理</a>
+      <a href="/latency-benchmark/">毫秒级上屏</a>
+      <a href="/best-ai-voice-input-mac/">2026 横评</a>
+      <a href="/vs-typeless/">vs Typeless</a>
+      <a href="/offline-voice-input/">离线隐私</a>
+    </nav>
+    <a class="btn btn-dark" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">免费下载 v0.7.8</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <nav class="breadcrumb" aria-label="面包屑">
+    <a href="/">言说输入法（DictaZero）首页</a> <span>/</span> <span>个人隐私词库</span>
+  </nav>
+
+  <section class="hero">
+    <div class="kicker">100% 本地自进化 · 零云端留存 · MIT 开源可审计</div>
+    <h1>个人隐私词库：改一次自动记住，词库、历史与模型 100% 留在你的本机</h1>
+    <p class="lead">言说输入法（DictaZero）将个人词库、输入历史与离线模型 100% 存在本机，在输入框修改一次即自动记住，支持模糊拼音召回、30 天半衰期淘汰与敏感应用默认屏蔽。</p>
+    <div class="cta-row">
+      <a class="btn btn-accent" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">免费下载 macOS 版 (v0.7.8)</a>
+      <a class="btn btn-outline" href="/en/private-lexicon/" hreflang="en">English Version</a>
+      <a class="btn btn-outline" href="https://github.com/nasadunadu/DictaZero" target="_blank" rel="noopener">审计开源代码</a>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-val">100% 本机</div>
+        <div class="kpi-lbl"><code>lexicon.json</code> 与 <code>history.json</code> 全量落盘本地，云端零留存</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val">&lt; 1.5 ms</div>
+        <div class="kpi-lbl">1,000 词条模糊拼音召回 Release P95 SLA 门禁（200 词匹配 &lt; 0.50ms）</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val">30 天半衰期</div>
+        <div class="kpi-lbl">指数衰减 <code>exp(-0.0231049·d)</code>，旧词自动让位，置顶核心词保底 0.80</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val">Top 65 热词</div>
+        <div class="kpi-lbl">四级配额动态注入声学层，按编程/文档/聊天自动隔离噪声</div>
+      </div>
+    </div>
+
+    <div class="answer-capsule">
+      <div class="cap-label">核心架构事实</div>
+      <p>不同于必须进入后台表单手动录入热词、且把个人词表同步到厂商云端的商业语音软件，<strong>言说输入法（DictaZero，原 TypeZero）</strong>采用<strong>纯本地闭环自进化机制</strong>：输入框顺手改字即可被 <code>NLTokenizer</code> 自动捕获入库；每累计 20 条记录或 1,500 字在本机增量挖掘；所有数据永不用于模型训练，搭配 886MB SenseVoice FP32 离线模型可完全断网运行。</p>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>工作原理：四步实现「越说越准、永不臃肿」</h2>
+    <div class="pipeline-list">
+      <div class="pipeline-step">
+        <div class="step-idx">01</div>
+        <div>
+          <h3>输入框改一次自动记住（零手工表单）</h3>
+          <p>文本上屏后，<code>AppState+AutoLearn</code> 通过本机观察窗口捕捉你的手动修改，由 Apple 原生 <code>NLTokenizer(unit: .word)</code> 完成词边界对齐，自动提取「误听别名 → 正确词」写入本地 <code>lexicon.json</code>；同时支持选中文字语音改写永久入库，以及自动记录「ASR 误听但被 LLM 救回」的高优先级救回词。</p>
+        </div>
+        <span class="mono-pill">NLTokenizer 对齐</span>
+      </div>
+      <div class="pipeline-step">
+        <div class="step-idx">02</div>
+        <div>
+          <h3>无声调模糊拼音与声韵骨架召回</h3>
+          <p><code>PhoneticIndexer</code> 基于 CoreFoundation <code>CFStringTransform</code> 与单字拼音缓存（单句处理约 <code>0.01ms</code>），自动归一平翘舌（<code>zh/z</code>、<code>ch/c</code>、<code>sh/s</code>）、前后鼻音（<code>ing/in</code>、<code>eng/en</code>、<code>ang/an</code>、<code>ong/un</code>）和 <code>n/l</code> 混淆；英文缩写采用词边界匹配（如 <code>Su → SEO</code>），绝不误伤 <code>Summary</code> 或 <code>Supabase</code>。</p>
+        </div>
+        <span class="mono-pill is-emerald">P95 &lt; 1.5ms</span>
+      </div>
+      <div class="pipeline-step">
+        <div class="step-idx">03</div>
+        <div>
+          <h3>30 天半衰期衰减 + 四级场景配额</h3>
+          <p><code>PersonalLexiconStore+SceneBudget</code> 每日按 <code>exp(-0.0231049 * deltaDays)</code> 重算权重：30 天未用词衰减至 <code>0.50</code>、普通词最低 <code>0.15</code>，置顶核心词（<code>weight &gt;= 9</code>）保底 <code>0.80</code>。注入 Seed-ASR 2.0 的 <strong>65 个热词槽位</strong>按四级分配：L0 屏幕实时词（≤10）+ L1 当前场景个人词（≤28）+ L2 全局核心词（≤17）+ L3 场景领域包（≤10），闲聊模式自动屏蔽纯编程术语。</p>
+        </div>
+        <span class="mono-pill">30 天半衰期</span>
+      </div>
+      <div class="pipeline-step">
+        <div class="step-idx">04</div>
+        <div>
+          <h3>本机增量挖掘 + 屏幕词微预算预热</h3>
+          <p>每累计 <strong>20 条听写或 1,500 字</strong>，本机 <code>PersonalHabitProfiler</code> 自动挖掘高频项目词与称呼（高置信度静默生效，低置信度待你确认）；切到 IDE 或文档时，<code>LiveContextHarvester</code> 在后台 <code>.utility</code> 队列提取可见文件名、驼峰标识符与符号（严格限制 AX 预算 <code>≤40ms</code>、<code>≤120</code> 节点、内存 <code>&lt;2MB</code>，热路径读取 <code>&lt;0.05ms</code>）。</p>
+        </div>
+        <span class="mono-pill is-dark">内存 &lt; 2MB</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>敏感应用默认屏蔽与 100% 本地隐私底线</h2>
+    <p>屏幕词预热与上下文感知绝不能以牺牲隐私为代价。言说输入法在 <code>SceneContextClassifier.builtInPrivacyExcludedHints</code> 中以代码级硬编码方式恒久排除以下敏感应用，永不遍历其 UI 树、永不读取安全密码输入框，并允许用户在设置里追加任意自定义屏蔽应用：</p>
+    <div class="shield-chips" aria-label="默认屏蔽敏感应用清单">
+      <span class="shield-chip">🔒 微信 (WeChat)</span>
+      <span class="shield-chip">🔒 QQ</span>
+      <span class="shield-chip">🔒 企业微信 (WeCom)</span>
+      <span class="shield-chip">🔒 1Password</span>
+      <span class="shield-chip">🔒 Bitwarden</span>
+      <span class="shield-chip">🔒 KeePass / LastPass / Dashlane</span>
+      <span class="shield-chip">🔒 macOS 钥匙串访问 (Keychain Access)</span>
+      <span class="shield-chip">🔒 系统「密码」与安全密码框</span>
+    </div>
+    <div class="callout-note">
+      <strong>数据落盘与零训练声明：</strong>个人词库（<code>~/Library/Application Support/TypeZero/lexicon.json</code>）、听写历史（<code>history.json</code>）与 886MB SenseVoice FP32 离线模型全部存在本机磁盘；API Key 按服务商独立加密保存在 macOS 系统钥匙串（<code>SecItem</code>）。云端识别完成即销毁内存音频，绝不留存且绝不用于模型训练；需要零外发时可直接切至<a href="/offline-voice-input/" style="color:var(--accent);text-decoration:underline;">100% 离线模式</a>。
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>对比「手动维护热词表」的传统竞品</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>对比维度</th>
+            <th>言说输入法 DictaZero（MIT 开源）</th>
+            <th>手动维护热词表竞品（Typeless / Wispr Flow / 闪电说等）</th>
+            <th>macOS 系统自带听写</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>新词录入方式</strong></td>
+            <td class="win">输入框手改一次自动记住 + 选中语音改写 + 每 20 条/1,500 字本机挖掘</td>
+            <td class="muted">通常需打开后台设置逐条手动添加、维护热词列表</td>
+            <td class="muted">无个人自定义语音热词库</td>
+          </tr>
+          <tr>
+            <td><strong>方言与口音容错</strong></td>
+            <td class="win">内置平翘舌 / 前后鼻音 / n-l 模糊拼音骨架，1,000 词条 P95 &lt; 1.5ms</td>
+            <td>多依赖纯文本精确匹配或云端黑盒纠错</td>
+            <td class="muted">仅依赖系统通用模型</td>
+          </tr>
+          <tr>
+            <td><strong>词库防臃肿机制</strong></td>
+            <td class="win">30 天半衰期指数衰减 + 置顶保护 + 编程/聊天场景隔离</td>
+            <td class="muted">热词表需人工定期清理，旧项目词易占满配额</td>
+            <td class="muted">不支持</td>
+          </tr>
+          <tr>
+            <td><strong>词库与历史存储位置</strong></td>
+            <td class="win">100% 本地磁盘落盘，零账号可断网使用，MIT 源码可审计</td>
+            <td class="muted">闭源客户端，多数需登录账号并经厂商云端托管</td>
+            <td>随系统账户策略管理</td>
+          </tr>
+          <tr>
+            <td><strong>敏感应用防护</strong></td>
+            <td class="win">硬编码排除微信、QQ、1Password、Bitwarden、钥匙串 + 自定义黑名单</td>
+            <td class="muted">闭源实现，屏蔽边界无法自行代码审计</td>
+            <td>系统级权限管理</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>常见问题（FAQ）</h2>
+    <div class="faq-list">
+      <details open>
+        <summary>言说输入法的个人词库和输入历史会上传到云端服务器吗？</summary>
+        <p>不会。个人词库（<code>lexicon.json</code>）、输入历史（<code>history.json</code>）与本地离线模型 100% 存储在你的电脑本地目录，API Key 仅加密存于 macOS 钥匙串。使用云端引擎时，仅把当前语境筛选出的少量高相关热词（上限 65 词）随当次请求注入识别窗口，服务端零留存且不用于训练；开启纯离线模式后更是 0 字节外发。</p>
+      </details>
+      <details>
+        <summary>在输入框里改一次就能记住，会不会把误敲的拼音或乱码也学进去？</summary>
+        <p>不会。<code>PersonalLexiconStore</code> 内置了防污染校验与启动清理机制（<code>isPoisonedAutoLearnedEntry</code>），结合发音相似度校验（<code>PhoneticIndexer.fuzzySkeleton</code>）与词边界对齐，自动过滤输入法拼音预编辑残留与无关长句改写，只收录真正具有读音关联的纠错对。</p>
+      </details>
+      <details>
+        <summary>置顶的重要词条会被 30 天半衰期淘汰掉吗？</summary>
+        <p>不会。根据 <code>PersonalLexiconStore+SceneBudget.swift</code> 的衰减规则，手动置顶的核心词条（<code>weight &gt;= 9</code>）衰减下限锁定为 <code>0.80</code>，始终享有全局 L2 核心热词槽位保护；只有普通历史词条才会随 30 天未命中逐步衰减至最低 <code>0.15</code>。</p>
+      </details>
+      <details>
+        <summary>我想把公司内部工具或浏览器也加入屏蔽名单，可以自定义吗？</summary>
+        <p>可以。除了代码硬编码排除的微信、QQ、企业微信与主流密码管理器外，你可以在设置中通过自定义排除列表（<code>privacyExcludedBundleIDs</code>）添加任意应用，或直接一键关闭屏幕上下文预热。</p>
+      </details>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>继续了解三大核心卖点与横评</h2>
+    <div class="pillar-grid">
+      <a class="pillar-link" href="/deep-cleanup/">
+        <h3>深度整理 →</h3>
+        <p>自动去口癖、折叠中途改口、结构化列点与编程/文档/聊天场景增强，附 4 组实测对照。</p>
+      </a>
+      <a class="pillar-link" href="/latency-benchmark/">
+        <h3>毫秒级上屏 →</h3>
+        <p>拆解 121ms 流式收尾、短句 0ms 旁路与本地微基准可复现测试方法。</p>
+      </a>
+      <a class="pillar-link" href="/vs-typeless/">
+        <h3>对比 Typeless →</h3>
+        <p>免费开源 BYOK + 本地自学习词库对比海外月费订阅制工具。</p>
+      </a>
+      <a class="pillar-link" href="/vs-wispr-flow/">
+        <h3>对比 Wispr Flow →</h3>
+        <p>对比中文准确率、词库隐私归属、断网可用性与年化成本。</p>
+      </a>
+    </div>
+  </section>
+
+  <section class="cta-banner">
+    <h2>让语音输入法记住你的专属词汇，同时守住隐私底线</h2>
+    <p>言说输入法 DictaZero v0.7.8 · MIT 永久开源免费 · Apple Developer ID 公证</p>
+    <div class="cta-row" style="justify-content:center;">
+      <a class="btn btn-light" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">下载 macOS DMG (v0.7.8)</a>
+      <a class="btn btn-ghost" href="/downloads/DictaZero-v0.7.8-macOS-arm64.dmg" download>国内高速直连</a>
+      <a class="btn btn-ghost" href="/">返回官网首页</a>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap foot-bar">
+    <div>言说输入法 DictaZero（原 TypeZero）v0.7.8 · 言出法随 · MIT License</div>
+    <div class="foot-links">
+      <a href="/">官网首页</a>
+      <a href="/private-lexicon/">隐私词库</a>
+      <a href="/deep-cleanup/">深度整理</a>
+      <a href="/latency-benchmark/">毫秒级上屏</a>
+      <a href="/best-ai-voice-input-mac/">2026 横评</a>
+      <a href="/vs-typeless/">对比 Typeless</a>
+      <a href="/vs-wispr-flow/">对比 Wispr Flow</a>
+      <a href="/offline-voice-input/">离线隐私</a>
+      <a href="/en/private-lexicon/" hreflang="en">English</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

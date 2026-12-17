@@ -7,6 +7,24 @@
     <description>言说输入法（DictaZero / 原 TypeZero，寓意言出法随）免费开源 AI 语音输入法与桌面小黑猫官方更新、评测对比与使用指南。</description>
     <language>zh-Hans</language>
     <item>
+      <title>个人隐私词库：改一次自动记住，100% 本地自进化语音词库</title>
+      <link>https://dictazero.mykkai.com/private-lexicon/</link>
+      <guid>https://dictazero.mykkai.com/private-lexicon/</guid>
+      <description>词库、输入历史与 886MB SenseVoice 离线模型 100% 存本机；手改即记住、模糊拼音 P95 &lt; 1.5ms、30 天半衰期淘汰旧词与敏感应用硬编码屏蔽。</description>
+    </item>
+    <item>
+      <title>深度整理：开口即终稿，自动去口癖、改口折叠与场景化结构排版</title>
+      <link>https://dictazero.mykkai.com/deep-cleanup/</link>
+      <guid>https://dictazero.mykkai.com/deep-cleanup/</guid>
+      <description>剔除口头禅与中途改口，按格式塔接近律自动分块列点，编程/文档/聊天场景自适应，绝不作答或擅自翻译。</description>
+    </item>
+    <item>
+      <title>毫秒级上屏：121ms 流式架构拆解与可复现性能基准</title>
+      <link>https://dictazero.mykkai.com/latency-benchmark/</link>
+      <guid>https://dictazero.mykkai.com/latency-benchmark/</guid>
+      <description>火山 Seed-ASR 2.0 直连流式收尾参考延迟 121ms，干净短句 0ms 旁路直通，本地词库 P95 &lt; 1.5ms，附开源复现命令与客观架构对比。</description>
+    </item>
+    <item>
       <title>言说输入法（DictaZero）vs 讯飞输入法：2026 零广告开源 AI 语音输入法深度对比</title>
       <link>https://dictazero.mykkai.com/vs-xunfei-input/</link>
       <guid>https://dictazero.mykkai.com/vs-xunfei-input/</guid>

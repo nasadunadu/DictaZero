@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>深度整理：去口癖、改口折叠、结构化列点与场景增强 | 言说输入法 DictaZero</title>
+<meta name="description" content="言说输入法（DictaZero，原 TypeZero）深度语义整理引擎：自动剔除嗯/啊/那个等口癖、折叠中途改口、按格式塔接近律输出结构化列点与分段，按编程/文档/聊天场景自动增强，绝不作答或擅自翻译。">
+<meta name="keywords" content="AI 语音深度整理, 语音去口癖, 语音转文字自动排版, 改口自纠, 结构化列点, 场景增强语音输入法, 言说输入法, DictaZero">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://dictazero.mykkai.com/deep-cleanup/">
+<link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/deep-cleanup/">
+<link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/deep-cleanup/">
+<link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/deep-cleanup/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="言说输入法 DictaZero">
+<meta property="og:title" content="深度整理：开口即终稿，自动去口癖与场景化排版 | 言说输入法 DictaZero">
+<meta property="og:description" content="自动剔除口头禅与中途改口，识别并列结构输出清爽列点，按编程、文档、聊天自动适配排版深度。">
+<meta property="og:url" content="https://dictazero.mykkai.com/deep-cleanup/">
+<meta property="og:image" content="https://dictazero.mykkai.com/hero-typezero.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%2317181A'/%3E%3Cpath d='M16 45 L19 18 L30 27 L34 27 L45 18 L48 45 Q32 51 16 45 Z' fill='%2317181A' stroke='%23FFFFFF' stroke-width='2.5' stroke-linejoin='round'/%3E%3Cellipse cx='25.5' cy='34.5' rx='4.2' ry='4.6' fill='%23E5F672'/%3E%3Cellipse cx='38.5' cy='34.5' rx='4.2' ry='4.6' fill='%23E5F672'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/assets/seo-page.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "言说输入法（DictaZero）首页", "item": "https://dictazero.mykkai.com/" },
+        { "@type": "ListItem", "position": 2, "name": "深度整理", "item": "https://dictazero.mykkai.com/deep-cleanup/" }
+      ]
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://dictazero.mykkai.com/#app",
+      "name": "言说输入法 DictaZero",
+      "alternateName": ["DictaZero", "TypeZero", "言说输入法", "言出法随"],
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "macOS 14.0+ (Apple Silicon), Windows 10/11 (x64)",
+      "softwareVersion": "0.7.8",
+      "license": "https://opensource.org/licenses/MIT",
+      "isAccessibleForFree": true,
+      "url": "https://dictazero.mykkai.com/deep-cleanup/",
+      "downloadUrl": "https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg",
+      "codeRepository": "https://github.com/nasadunadu/DictaZero",
+      "featureList": [
+        "自动剔除口癖填充词（嗯/啊/呃/那个/就是说/um/uh/like）与结巴重复",
+        "识别中途改口（不对/算了/重说/改成），以后面为准折叠旧片段且不误删正常对比",
+        "基于格式塔接近律自动分段、输出有序/无序纯文本列表并防 Cursor/Notion/飞书双编号",
+        "三层场景增强：自动区分编程 IDE、产品文档、即时聊天与搜索框",
+        "纯语音整理红线：防作答护栏与防跨语种误翻译熔断，支持 BYOK 云端与本地 Ollama"
+      ],
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "CNY" }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "深度整理会擅自改写我的意思，或者像聊天机器人一样回答我的问题吗？",
+          "acceptedAnswer": { "@type": "Answer", "text": "不会。PolishEngine 在系统提示词首条设定了「纯语音转写整理器，绝非问答助手」红线，并内置多层防作答与防误翻译熔断（guardAgainstUnexpectedTranslation）。当你口述「帮我查一下今天的日程安排吧」时，它只会原样整理出这句话本身，绝不会编造日程或替你作答。" }
+        },
+        {
+          "@type": "Question",
+          "name": "如果我说话时做正常转折对比（例如「不是不能做，是没时间」），改口折叠会误删前半句吗？",
+          "acceptedAnswer": { "@type": "Answer", "text": "不会。深度整理明确区分「自我纠正改口」（如「周三不对改成周四」「算了重说」）与「正常语义对比」（如「不是不想早点定，是因为会议室还没确认好」），只折叠被否定的口误片段，完整保留约束条件、原因解释与真实立场。" }
+        },
+        {
+          "@type": "Question",
+          "name": "不同软件（Cursor、Notion、微信、搜索框）的整理风格会自动切换吗？",
+          "acceptedAnswer": { "@type": "Answer", "text": "会。SceneContextClassifier 采用三层场景识别（浏览器站点标题 → 前台应用 Bundle/名称 → 默认通用场景）：在 Cursor/VS Code/终端中重点保护英文符号与文件名，在 Notion/飞书文档中按语义分块列点，在微信/飞书聊天保持自然有人味，在搜索框自动去除末尾句号。" }
+        },
+        {
+          "@type": "Question",
+          "name": "深度整理必须绑定某一家收费大模型吗？能否完全离线整理？",
+          "acceptedAnswer": { "@type": "Answer", "text": "完全不绑定。言说输入法支持 BYOK 自由切换 DeepSeek、OpenAI GPT、Anthropic Claude、Google Gemini、火山方舟 Doubao-Seed、阿里百炼 Qwen-Flash，也原生兼容本机 Ollama / LM Studio（http://127.0.0.1:11434/v1）实现 100% 断网整理。" }
+        }
+      ]
+    }
+  ]
+}
+</script>
+  <script defer src="https://stats.mykkai.com/script.js" data-website-id="fb13430e-b28d-41c5-af1d-0b5773b1ccbe" data-domains="dictazero.mykkai.com"></script>
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 64 64" fill="none"><path d="M14 47 L18 16 L29 26 L35 26 L46 16 L50 47 Q32 53 14 47 Z" fill="#17181A" stroke="#FFFFFF" stroke-width="3" stroke-linejoin="round"/><ellipse cx="24.5" cy="35.5" rx="4.5" ry="5" fill="#E5F672"/><ellipse cx="39.5" cy="35.5" rx="4.5" ry="5" fill="#E5F672"/></svg>
+      </span>
+      <span>言说输入法 <small>DictaZero</small></span>
+    </a>
+    <nav class="nav-links" aria-label="主导航">
+      <a href="/private-lexicon/">隐私词库</a>
+      <a href="/deep-cleanup/" aria-current="page" style="color:var(--accent);font-weight:600;">深度整理</a>
+      <a href="/latency-benchmark/">毫秒级上屏</a>
+      <a href="/best-ai-voice-input-mac/">2026 横评</a>
+      <a href="/vs-typeless/">vs Typeless</a>
+      <a href="/coding-voice-input/">语音编程</a>
+    </nav>
+    <a class="btn btn-dark" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">免费下载 v0.7.8</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <nav class="breadcrumb" aria-label="面包屑">
+    <a href="/">言说输入法（DictaZero）首页</a> <span>/</span> <span>深度整理</span>
+  </nav>
+
+  <section class="hero">
+    <div class="kicker">五维语义整理 · 场景自适应 · 零编辑直发</div>
+    <h1>深度整理：开口即终稿，自动去口癖、折叠改口与场景化结构排版</h1>
+    <p class="lead">言说输入法（DictaZero）内置深度语义整理引擎，自动剔除口癖与中途改口，按编程、文档、聊天场景输出结构化列点与中英混排终稿，绝不擅自回答或篡改原意。</p>
+    <div class="cta-row">
+      <a class="btn btn-accent" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">免费下载 macOS 版 (v0.7.8)</a>
+      <a class="btn btn-outline" href="/en/deep-cleanup/" hreflang="en">English Version</a>
+      <a class="btn btn-outline" href="/vs-typeless/">对比 Typeless 整理效果</a>
+    </div>
+
+    <div class="answer-capsule">
+      <div class="cap-label">核心差异结论</div>
+      <p>传统听写只是把麦克风里的每个字机械敲上屏幕，用户事后仍要花一半时间删「嗯、那个」、改错别字和重新分行。<strong>言说输入法（DictaZero）</strong>在 <code>PolishEngine</code> 中实现完整的<strong>深度整理管线</strong>：去口癖与结巴、折叠中途改口、按格式塔接近律语义分块列点、阿拉伯数字规范化（ITN）与中英盘古留白，且严守「只整理、不作答、不翻译、不加多余 Markdown 符号」底线。</p>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>4 组真实「口述原话 → 终稿」对照示例</h2>
+    <p>以下对照直接取自官网交互演示与 <code>PolishEngine.swift</code> 生产整理规则，覆盖聊天改口、会议列点、代码 Prompt 与中英混说四大高频工作流：</p>
+    <div class="diff-stack">
+      <article class="diff-card">
+        <div class="diff-head">
+          <span>示例 1 · 即时聊天：去口癖 + 中途改口折叠</span>
+          <span class="mono-pill">场景：微信 / 飞书</span>
+        </div>
+        <div class="diff-body">
+          <div class="diff-pane is-raw">
+            <div class="diff-pane-label"><span>口述原话</span><span>含口头禅与口误改口</span></div>
+            <p>“<del>呃那个</del>陈总您好，新版测试报告我已经整理完了，<del>周三不对</del>周四上午十点发到项目群里您看方便吗”</p>
+          </div>
+          <div class="diff-pane is-clean">
+            <div class="diff-pane-label"><span>光标直出终稿</span><span>✓ 保留语气与问号</span></div>
+            <p>陈总您好，新版测试报告我已经整理完了，周四上午十点发到项目群里，您看方便吗？</p>
+          </div>
+        </div>
+      </article>
+
+      <article class="diff-card">
+        <div class="diff-head">
+          <span>示例 2 · 产品与文档：口述自动转为结构化列点</span>
+          <span class="mono-pill">场景：Notion / 飞书文档</span>
+        </div>
+        <div class="diff-body">
+          <div class="diff-pane is-raw">
+            <div class="diff-pane-label"><span>口述原话</span><span>连续长句含序号信号</span></div>
+            <p>“同步一下发版前检查项<del>哈</del>，第一确认苹果官方公证通过，第二核对双端安装包下载速度，第三更新版本日志”</p>
+          </div>
+          <div class="diff-pane is-clean">
+            <div class="diff-pane-label"><span>光标直出终稿</span><span>✓ 纯文本有序清单</span></div>
+            <p>同步一下发版前检查项：</p>
+            <ol>
+              <li>确认 Apple 官方公证验证通过；</li>
+              <li>核对 macOS 与 Windows 双端安装包下载速度；</li>
+              <li>同步更新官网版本日志。</li>
+            </ol>
+          </div>
+        </div>
+      </article>
+
+      <article class="diff-card">
+        <div class="diff-head">
+          <span>示例 3 · Vibe Coding 编程：代码标识符与术语精准保护</span>
+          <span class="mono-pill">场景：Cursor / VS Code / 终端</span>
+        </div>
+        <div class="diff-body">
+          <div class="diff-pane is-raw">
+            <div class="diff-pane-label"><span>口述原话</span><span>中英混说 + 驼峰类名</span></div>
+            <p>“<del>呃那个</del> 把 <del>habit profile store</del> 的 30 天半衰期逻辑，<del>那个啥</del> 同步到 <del>app state plus personalization</del> 里，再跑一下 just qa”</p>
+          </div>
+          <div class="diff-pane is-clean">
+            <div class="diff-pane-label"><span>光标直出终稿</span><span>✓ 屏幕词预热 + 术语还原</span></div>
+            <p>把 HabitProfileStore 的 30 天半衰期逻辑同步到 AppState+Personalization，再运行 just qa。</p>
+          </div>
+        </div>
+      </article>
+
+      <article class="diff-card">
+        <div class="diff-head">
+          <span>示例 4 · 中英混说与复杂两级结构：专有名词大小写 + 盘古留白</span>
+          <span class="mono-pill">场景：协作沟通 / Issue</span>
+        </div>
+        <div class="diff-body">
+          <div class="diff-pane is-raw">
+            <div class="diff-pane-label"><span>口述原话</span><span>英文缩写 + 冗余连接词</span></div>
+            <p>“请帮我把最新那版 figma 交互稿导出成 pdf，<del>然后那个</del>顺便在 github 上提一个 issue 跟进响应式适配”</p>
+          </div>
+          <div class="diff-pane is-clean">
+            <div class="diff-pane-label"><span>光标直出终稿</span><span>✓ 大小写规范 + 中英间距</span></div>
+            <p>请帮我把最新那版 Figma 交互稿导出成 PDF，顺便在 GitHub 上提一个 Issue 跟进响应式适配。</p>
+          </div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>原理与工程实现：为什么又稳又快？</h2>
+    <div class="card-grid-2">
+      <div class="card is-soft">
+        <span class="badge">语义分组 · 格式塔接近律</span>
+        <h3>同义同段，同类分条，异类分块</h3>
+        <p><code>PolishEngine</code> 先理解整段口述的主次、并列、因果与转折关系，再按语义边界插入空行与 <code>1. / - </code> 纯文本列点；同时读取光标前文（<code>&lt;preceding_text&gt;</code>），若前文已有 <code>1. 2.</code>，继续口述“第三是…”自动承接为 <code>3.</code>，并防止 Cursor / Notion / 飞书产生双倍列表序号。</p>
+      </div>
+      <div class="card is-soft">
+        <span class="badge">三层场景增强</span>
+        <h3>自动识别编程 / 文档 / 聊天 / 搜索框</h3>
+        <p><code>SceneContextClassifier</code> 按「浏览器站点标题 → 前台应用 Bundle/名称 → 通用默认」三层路由，自动切入对应领域词包与排版策略：IDE 内严保路径与驼峰变量，文档内强结构化分段，微信/飞书自然克制，搜索框自动去掉末尾句号。</p>
+      </div>
+      <div class="card is-soft">
+        <span class="badge">工程安全护栏</span>
+        <h3>防作答 · 防误翻译 · 禁 Markdown 污染</h3>
+        <p>严禁输出 <code>**加粗**</code>、<code>### 标题</code> 等破坏聊天框与表单的装饰符；内置 <code>guardAgainstUnexpectedTranslation</code> 熔断器，英文口述绝不擅自译成中文；支持用户自定义个人写作风格（最长 5,000 字）且始终服从不编造、不作答底线。</p>
+      </div>
+      <div class="card is-soft">
+        <span class="badge">延迟与 KV Cache 优化</span>
+        <h3>静态前缀缓存 + 禁用 CoT + 直连国内端点</h3>
+        <p>系统提示词保持 100% 静态以命中 DeepSeek / OpenAI KV Prefix Cache；代码层与 CI 门禁强制设置 <code>thinking: disabled</code> 关闭冗余思维链；自动识别 <code>deepseek.com</code> / <code>volces.com</code> / <code>aliyuncs.com</code> 等国内与本地端点绕过系统 VPN 代理。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>常见问题（FAQ）</h2>
+    <div class="faq-list">
+      <details open>
+        <summary>深度整理会擅自改写我的意思，或者像聊天机器人一样回答我的问题吗？</summary>
+        <p>不会。<code>PolishEngine</code> 把「纯语音转写整理器，绝非问答助手」设为最高优先级红线，同时配备防作答与防跨语种翻译校验。口述疑问句会完整保留疑问语气与问号，绝不会给出回答或建议。</p>
+      </details>
+      <details>
+        <summary>如果我只是随口说一句「好的收到」，也要等云端大模型跑一遍吗？</summary>
+        <p>不需要。对已标点且不含口癖、改口词、列点信号或未解同音词的干净短句（深度整理模式 <code>&lt;=14</code> 字、轻量模式 <code>&lt;=26</code> 字，未启用自定义风格时），系统会触发 <code>0ms</code> 旁路直通，直接跳过第二道云端大模型瞬贴上屏。详情见<a href="/latency-benchmark/" style="color:var(--accent);text-decoration:underline;">毫秒级上屏基准页</a>。</p>
+      </details>
+      <details>
+        <summary>数字和英文大小写会怎么处理？成语里的“一二”会被乱改成阿拉伯数字吗？</summary>
+        <p>序号、数量、时间、时长与比例会自动规范为阿拉伯数字（如“周四下午三点”→“周四下午 3 点”、“两三个”→“2~3 个”），但固定成语与叠词副词（如“一起、一直、一定、一下、一卡一卡”）明确保留汉字，避免生硬机械感。</p>
+      </details>
+      <details>
+        <summary>断网或企业内网环境下，深度整理还能用吗？</summary>
+        <p>可以。除了支持 DeepSeek、OpenAI、Claude、Gemini、豆包、千问等主流云端 BYOK 模型外，言说输入法原生支持接入本机运行的 <code>Ollama</code> 或 <code>LM Studio</code>（<code>http://127.0.0.1:11434/v1</code>），配合 886MB SenseVoice FP32 实现 100% 离线转写与整理。</p>
+      </details>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>继续了解三大核心卖点与横评</h2>
+    <div class="pillar-grid">
+      <a class="pillar-link" href="/private-lexicon/">
+        <h3>个人隐私词库 →</h3>
+        <p>输入框改一次自动记住、模糊拼音召回、30 天半衰期与敏感应用屏蔽。</p>
+      </a>
+      <a class="pillar-link" href="/latency-benchmark/">
+        <h3>毫秒级上屏 →</h3>
+        <p>121ms 流式收尾参考数据、短句 0ms 旁路与开源可复现测试方法。</p>
+      </a>
+      <a class="pillar-link" href="/coding-voice-input/">
+        <h3>Vibe Coding 语音编程 →</h3>
+        <p>在 Cursor / Claude Code / VS Code 里口述结构化需求提示词。</p>
+      </a>
+      <a class="pillar-link" href="/vs-typeless/">
+        <h3>对比 Typeless →</h3>
+        <p>同级别五维语义整理，MIT 永久开源免月费，支持自由切换大模型。</p>
+      </a>
+    </div>
+  </section>
+
+  <section class="cta-banner">
+    <h2>告别逐字删改，体验「开口即终稿」的深度整理</h2>
+    <p>言说输入法 DictaZero v0.7.8 · MIT 免费开源 · 支持云端 BYOK 与本地 Ollama</p>
+    <div class="cta-row" style="justify-content:center;">
+      <a class="btn btn-light" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">下载 macOS DMG (v0.7.8)</a>
+      <a class="btn btn-ghost" href="/downloads/DictaZero-v0.7.8-macOS-arm64.dmg" download>国内高速直连</a>
+      <a class="btn btn-ghost" href="/">返回官网首页</a>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap foot-bar">
+    <div>言说输入法 DictaZero（原 TypeZero）v0.7.8 · 言出法随 · MIT License</div>
+    <div class="foot-links">
+      <a href="/">官网首页</a>
+      <a href="/private-lexicon/">隐私词库</a>
+      <a href="/deep-cleanup/">深度整理</a>
+      <a href="/latency-benchmark/">毫秒级上屏</a>
+      <a href="/best-ai-voice-input-mac/">2026 横评</a>
+      <a href="/vs-typeless/">对比 Typeless</a>
+      <a href="/vs-wispr-flow/">对比 Wispr Flow</a>
+      <a href="/coding-voice-input/">Vibe Coding</a>
+      <a href="/en/deep-cleanup/" hreflang="en">English</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

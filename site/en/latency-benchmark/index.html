@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Millisecond-Level Dictation: 121ms Streaming Architecture &amp; Reproducible Benchmarks | DictaZero</title>
+<meta name="description" content="How DictaZero (formerly TypeZero) achieves millisecond-level dictation on macOS: ~121ms Volcengine Seed-ASR 2.0 reference tail latency, 0ms clean short-phrase LLM bypass, <1.5ms P95 local lexicon recall, and reproducible Swift benchmark commands.">
+<meta name="keywords" content="millisecond voice dictation, 121ms speech to text latency, macOS AI dictation benchmark, low latency voice input, Seed-ASR 2.0 streaming, DictaZero, TypeZero">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://dictazero.mykkai.com/en/latency-benchmark/">
+<link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/latency-benchmark/">
+<link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/latency-benchmark/">
+<link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/latency-benchmark/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="DictaZero">
+<meta property="og:title" content="Millisecond-Level Dictation: 121ms Streaming Architecture &amp; Reproducible Benchmarks — DictaZero">
+<meta property="og:description" content="Transparent breakdown of DictaZero's audio capture, streaming ASR, sub-1.5ms lexicon recall, 0ms short-phrase bypass, and reproducible Swift benchmark commands.">
+<meta property="og:url" content="https://dictazero.mykkai.com/en/latency-benchmark/">
+<meta property="og:image" content="https://dictazero.mykkai.com/hero-typezero.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%2317181A'/%3E%3Cpath d='M16 45 L19 18 L30 27 L34 27 L45 18 L48 45 Q32 51 16 45 Z' fill='%2317181A' stroke='%23FFFFFF' stroke-width='2.5' stroke-linejoin='round'/%3E%3Cellipse cx='25.5' cy='34.5' rx='4.2' ry='4.6' fill='%23E5F672'/%3E%3Cellipse cx='38.5' cy='34.5' rx='4.2' ry='4.6' fill='%23E5F672'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/assets/seo-page.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "DictaZero Home", "item": "https://dictazero.mykkai.com/en/" },
+        { "@type": "ListItem", "position": 2, "name": "Latency Benchmark", "item": "https://dictazero.mykkai.com/en/latency-benchmark/" }
+      ]
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://dictazero.mykkai.com/#app",
+      "name": "DictaZero",
+      "alternateName": ["TypeZero", "言说输入法", "Yanshuo"],
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "macOS 14.0+ (Apple Silicon arm64), Windows 10/11 (x64)",
+      "softwareVersion": "0.7.8",
+      "license": "https://opensource.org/licenses/MIT",
+      "isAccessibleForFree": true,
+      "url": "https://dictazero.mykkai.com/en/latency-benchmark/",
+      "downloadUrl": "https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg",
+      "codeRepository": "https://github.com/nasadunadu/DictaZero",
+      "featureList": [
+        "CoreAudio AUHAL 512-frame hardware buffer (~10.6ms @ 48kHz) + 180s warm standby and 260ms pre-roll ring",
+        "Volcengine Seed-ASR 2.0 direct binary WebSocket (~121ms reference tail latency, 60ms fast-start first 3 packets)",
+        "1,000-entry local lexicon recall < 1.5ms P95 and 200-entry compiled matcher < 0.50ms P95 in Release Swift SLA tests",
+        "0ms Pass-2 LLM bypass for clean short phrases (<=14 chars deep polish / <=26 chars light mode)",
+        "11ms-42ms adaptive live inline typing or clipboard-preserving atomic paste (35ms standard / 55ms rich editors)"
+      ],
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "What exactly does the 121ms number measure?",
+          "acceptedAnswer": { "@type": "Answer", "text": "~121ms is the reference streaming tail latency when DictaZero streams directly over binary WebSocket to Volcengine Seed-ASR 2.0 (measured from release to final ASR transcript). Clean short phrases skip Pass-2 LLM in 0ms; long passages that invoke cloud LLM deep cleanup add your chosen provider's streaming latency." }
+        },
+        {
+          "@type": "Question",
+          "name": "How can I reproduce DictaZero's local benchmarks on my own Mac?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Clone https://github.com/nasadunadu/DictaZero on an Apple Silicon Mac (macOS 14.0+) and run: swift test -c release --scratch-path .build-test --filter hotPathMicrobenchmarkSLAs. It prints live P95 timings for 1,000-entry lexicon recall (<1.5ms budget), 200-entry compiled matching (<0.50ms), and 10s 48kHz-to-16kHz resampling (<25ms)." }
+        },
+        {
+          "@type": "Question",
+          "name": "Why are Typeless, Wispr Flow, and Apple Dictation marked 'Not benchmarked' in the latency column?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Our repository does not store automated head-to-head timing traces against closed-source competitors or Apple Dictation. Rather than fabricating competitor millisecond numbers, we report only verifiable public architecture and pricing facts and mark unmeasured latencies honestly." }
+        },
+        {
+          "@type": "Question",
+          "name": "Does DictaZero bypass my VPN for OpenAI, Claude, or Gemini?",
+          "acceptedAnswer": { "@type": "Answer", "text": "No. PolishEngine.shouldUseDirectConnection only uses direct proxy-free connections for mainland China and localhost endpoints (deepseek.com, volces.com, aliyuncs.com, 127.0.0.1). OpenAI, Anthropic, and Google endpoints always respect your system network and proxy settings." }
+        }
+      ]
+    }
+  ]
+}
+</script>
+  <script defer src="https://stats.mykkai.com/script.js" data-website-id="fb13430e-b28d-41c5-af1d-0b5773b1ccbe" data-domains="dictazero.mykkai.com"></script>
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="/en/">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 64 64" fill="none"><path d="M14 47 L18 16 L29 26 L35 26 L46 16 L50 47 Q32 53 14 47 Z" fill="#17181A" stroke="#FFFFFF" stroke-width="3" stroke-linejoin="round"/><ellipse cx="24.5" cy="35.5" rx="4.5" ry="5" fill="#E5F672"/><ellipse cx="39.5" cy="35.5" rx="4.5" ry="5" fill="#E5F672"/></svg>
+      </span>
+      <span>DictaZero <small>言说</small></span>
+    </a>
+    <nav class="nav-links" aria-label="Main navigation">
+      <a href="/en/private-lexicon/">Private Lexicon</a>
+      <a href="/en/deep-cleanup/">Deep Cleanup</a>
+      <a href="/en/latency-benchmark/" aria-current="page" style="color:var(--accent);font-weight:600;">Latency</a>
+      <a href="/en/best-mac-voice-dictation/">Best Mac 2026</a>
+      <a href="/en/vs-typeless/">vs Typeless</a>
+      <a href="/en/vs-wispr-flow/">vs Wispr Flow</a>
+    </nav>
+    <a class="btn btn-dark" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">Download v0.7.8</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <nav class="breadcrumb" aria-label="Breadcrumb">
+    <a href="/en/">DictaZero Home</a> <span>/</span> <span>Latency Benchmark</span>
+  </nav>
+
+  <section class="hero">
+    <div class="kicker">Native Swift + C++ · Source-Verified · Reproducible Locally</div>
+    <h1>Millisecond-Level Dictation: 121ms Streaming Architecture &amp; Reproducible Benchmarks</h1>
+    <p class="lead">DictaZero delivers millisecond-level text insertion: Volcengine Seed-ASR 2.0 direct streaming achieves ~121ms reference tail latency, clean short phrases bypass cloud LLM in 0ms, and local 1,000-term lexicon recall stays under 1.5ms P95 in reproducible Swift tests.</p>
+    <div class="cta-row">
+      <a class="btn btn-accent" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">Download macOS DMG (v0.7.8)</a>
+      <a class="btn btn-outline" href="/latency-benchmark/" hreflang="zh-Hans">中文毫秒级上屏基准</a>
+      <a class="btn btn-outline" href="https://github.com/nasadunadu/DictaZero" target="_blank" rel="noopener">Inspect Benchmark Source</a>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-val">~121 ms</div>
+        <div class="kpi-lbl">Volcengine Seed-ASR 2.0 direct streaming reference tail latency</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val">0 ms Bypass</div>
+        <div class="kpi-lbl">Clean short phrases skip Pass-2 LLM (&le;14 chars deep / &le;26 chars light)</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val">&lt; 1.5 ms</div>
+        <div class="kpi-lbl">1,000-entry local lexicon recall P95 SLA (Release <code>-O</code>)</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val">10.6 ms</div>
+        <div class="kpi-lbl">CoreAudio AUHAL 512-frame hardware capture slice (@48kHz)</div>
+      </div>
+    </div>
+
+    <div class="answer-capsule">
+      <div class="cap-label">Measurement Transparency</div>
+      <p>Every parameter and SLA gate on this page is verified directly against <strong>DictaZero v0.7.8 (macOS Apple Silicon)</strong> source code and automated tests. <code>~121ms</code> is a direct-connection Seed-ASR 2.0 streaming tail reference (real-world end-to-end time varies with network RTT, utterance length, and LLM selection); local hot-path SLAs are enforced in <code>StressAndPerformanceTests.swift</code> and reproducible on any Apple Silicon Mac.</p>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Stage-by-Stage Millisecond Pipeline Breakdown</h2>
+    <div class="pipeline-list">
+      <div class="pipeline-step">
+        <div class="step-idx">01</div>
+        <div>
+          <h3>CoreAudio AUHAL Hardware Capture &amp; Zero-Clip Pre-Roll</h3>
+          <p><code>DirectAUHALMicCapture</code> binds directly to the physical mic with <code>auhalDesiredBufferFrames = 512</code> (~<strong>10.6ms</strong> @ 48kHz vs macOS default 42–85ms). Rolling warm standby (4s default / 180s instant warm standby) and a <strong>260ms pre-roll ring</strong> (with &lt;0.02ms 160ms silence padding on cold starts) prevent opening-syllable clipping.</p>
+        </div>
+        <span class="mono-pill">10.6ms slice</span>
+      </div>
+
+      <div class="pipeline-step">
+        <div class="step-idx">02</div>
+        <div>
+          <h3>Polyphase Resampling &amp; Fast-Start Binary WebSocket Streaming</h3>
+          <p>10 seconds of 48kHz Float32 → 16kHz Int16 resampling completes in <strong>&lt; 25ms</strong> under Release SLA tests. <code>VolcSeedASRClient</code> connects directly without proxy detours (<code>connectionProxyDictionary = [:]</code>), sends 3× <strong>60ms (1,920B)</strong> fast-start packets before transitioning to <strong>100ms (3,200B)</strong> steady packets, and pre-warms DNS/TCP/TLS 1.3.</p>
+        </div>
+        <span class="mono-pill is-emerald">~121ms ref tail</span>
+      </div>
+
+      <div class="pipeline-step">
+        <div class="step-idx">03</div>
+        <div>
+          <h3>Adaptive Tail-Capture Grace &amp; Dual-Slot Speculative Polish</h3>
+          <p><code>DictationCoreContract</code> shrinks post-stop waiting dynamically: <strong>15ms</strong> after a &ge;0.24s pause, <strong>55ms</strong> after a brief gap (&ge;0.13s), and <strong>110ms</strong> if stopping mid-syllable. When Seed-ASR confirms <code>definite: true</code> after &ge;0.28s silence, finalization timeout drops from 1,050ms to <strong>240ms</strong>. Meanwhile, LLM HTTP/2 Keep-Alive warms up at KeyDown alongside non-destructive dual-slot speculative polishing.</p>
+        </div>
+        <span class="mono-pill">15 / 55 / 110ms</span>
+      </div>
+
+      <div class="pipeline-step">
+        <div class="step-idx">04</div>
+        <div>
+          <h3>Sub-Millisecond Local Lexicon &amp; 0ms Short-Phrase Bypass</h3>
+          <p>Under Release <code>-O</code> SLA gates: <strong>1,000-entry lexicon recall P95 &lt; 1.5ms</strong>, <strong>200-entry compiled matcher P95 &lt; 0.50ms</strong> (1 compile across 1,000 frames), and O(1) cached screen-term lookup <strong>&lt; 0.05ms</strong>. Clean punctuated phrases with no fillers, retractions, or unresolved homophones bypass Pass-2 cloud LLM in <strong>0ms</strong> (<strong>&le;14 chars</strong> deep polish, <strong>&le;26 chars</strong> light mode, <strong>&le;18 chars</strong> local SenseVoice light mode).</p>
+        </div>
+        <span class="mono-pill is-dark">0ms LLM bypass</span>
+      </div>
+
+      <div class="pipeline-step">
+        <div class="step-idx">05</div>
+        <div>
+          <h3>Dual Cursor Injection: Adaptive Typewriter or Snapshot Paste</h3>
+          <p>Choose between: (1) <strong>Live Inline Typing</strong> with phase-locked adaptive pacing (<strong>11ms–42ms/char</strong>, accelerating to 2 chars/7ms when backlog &ge;7); or (2) <strong>Clipboard-Preserving Atomic Paste</strong> (<strong>35ms</strong> pre-paste settle for standard apps, <strong>55ms</strong> for slow rich editors, restoring your original clipboard after 1.0s–1.5s once <code>changeCount</code> is verified unchanged).</p>
+        </div>
+        <span class="mono-pill">11–42ms/char · 35ms</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>How to Reproduce These Benchmarks Locally</h2>
+    <p>Local hot-path SLA tests live in <code>Tests/TypeZeroTests/StressAndPerformanceTests.swift</code>, and live dictation sessions emit monotonic-clock telemetry in <code>AppState+DictationCoordinator.swift</code>.</p>
+
+    <h3>Step 1: Run the Release Hot-Path Microbenchmark Suite</h3>
+    <pre><code># Requirements: Apple Silicon Mac (M1/M2/M3/M4), macOS 14.0+, Xcode Command Line Tools
+git clone https://github.com/nasadunadu/DictaZero.git
+cd DictaZero
+
+# Run Release (-O) hot-path SLA benchmarks in isolated test scratch cache
+swift test -c release --scratch-path .build-test --filter hotPathMicrobenchmarkSLAs
+
+# Prints live measurements on your machine:
+# [PerfSLA] 1,000-entry recall P95 = ...ms (budget &lt;1.5ms)
+# [PerfSLA] 200-entry CompiledMatcher P95 = ...ms (budget &lt;0.50ms)
+# Plus 10s 48kHz-&gt;16kHz polyphase resample latency (budget &lt;25.0ms)</code></pre>
+
+    <h3>Step 2: Inspect Per-Utterance End-to-End Trace Fields</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Trace Metric</th>
+            <th>Definition (Monotonic <code>DispatchTime</code>)</th>
+            <th>Source File</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>asrMs</code></td>
+            <td>Milliseconds from hotkey release to final ASR transcript return</td>
+            <td><code>AppState+DictationCoordinator.swift</code></td>
+          </tr>
+          <tr>
+            <td><code>ttftMs</code> / <code>llmTotalMs</code></td>
+            <td>Pass-2 LLM time-to-first-token and total polish duration (0ms when <code>fastPath=true</code>)</td>
+            <td><code>PolishEngine.swift</code></td>
+          </tr>
+          <tr>
+            <td><code>e2ePrePasteMs</code> / <code>e2eMs</code></td>
+            <td>End-to-end milliseconds from <code>stopTriggeredAt</code> to pre-paste / completed cursor injection</td>
+            <td><code>AppState+DictationCoordinator.swift</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout-note">
+      <strong>Scope Disclosure:</strong> Parameters and automated microbenchmarks above apply to <strong>macOS Apple Silicon (v0.7.8)</strong>. The Windows build (Rust + Tauri v2, v0.5.7) does not yet have an equivalent automated latency benchmark suite in this repository.
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Honest Architecture Comparison: DictaZero vs Typeless vs Wispr Flow vs Apple Dictation</h2>
+    <p>Only publicly verifiable architecture and pricing facts are listed below. Competitor latencies that were not measured head-to-head in our repository are explicitly marked <strong>Not benchmarked</strong>:</p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Dimension</th>
+            <th>DictaZero (v0.7.8)</th>
+            <th>Typeless</th>
+            <th>Wispr Flow</th>
+            <th>macOS Apple Dictation</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Measured Latency</strong></td>
+            <td class="win">~121ms Seed-ASR 2.0 ref tail; 0ms clean short-phrase bypass; &lt;1.5ms P95 local lexicon (reproducible)</td>
+            <td class="muted">Not benchmarked (closed cloud processing)</td>
+            <td class="muted">Not benchmarked (closed cloud processing)</td>
+            <td class="muted">Not benchmarked (native literal dictation, no AI rewrite stage)</td>
+          </tr>
+          <tr>
+            <td><strong>Streaming &amp; Short-Phrase Bypass</strong></td>
+            <td class="win">Direct proxy-free domestic/local routing, 60ms fast-start packets, 0ms short-phrase bypass</td>
+            <td class="muted">Closed pipeline; no model/endpoint selection</td>
+            <td class="muted">Closed pipeline; no model/endpoint selection</td>
+            <td>No Pass-2 LLM stage</td>
+          </tr>
+          <tr>
+            <td><strong>Offline Resilience</strong></td>
+            <td class="win">Embedded 886MB SenseVoice FP32 auto-failover + local Ollama</td>
+            <td class="muted">Requires cloud connectivity</td>
+            <td class="muted">Requires cloud connectivity</td>
+            <td>Basic on-device dictation (no AI cleanup)</td>
+          </tr>
+          <tr>
+            <td><strong>License &amp; Public Pricing</strong></td>
+            <td class="win">MIT Open Source · $0/mo (Offline free / BYOK at provider rates)</td>
+            <td class="muted">Closed subscription (~$10–$15/mo public tiers)</td>
+            <td class="muted">Closed subscription (~$12–$15/mo public tiers)</td>
+            <td>Free (built into macOS)</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Frequently Asked Questions</h2>
+    <div class="faq-list">
+      <details open>
+        <summary>What exactly does the 121ms number measure?</summary>
+        <p><code>~121ms</code> is the reference streaming tail latency over a direct binary WebSocket connection to Volcengine Seed-ASR 2.0. Clean short phrases (&le;14 chars in deep polish / &le;26 chars in light mode) skip Pass-2 LLM in <code>0ms</code> and paste after a 35ms clipboard settle; longer sentences that trigger cloud LLM cleanup add your chosen model's streaming latency.</p>
+      </details>
+      <details>
+        <summary>How can I verify these millisecond figures on my own Mac?</summary>
+        <p>Run <code>swift test -c release --scratch-path .build-test --filter hotPathMicrobenchmarkSLAs</code> from the open-source repository to measure 1,000-entry lexicon recall P95, 200-entry compiled matcher P95, and 10s resampling locally, and inspect live <code>asrMs</code>/<code>ttftMs</code>/<code>e2eMs</code> traces during real dictations.</p>
+      </details>
+      <details>
+        <summary>Why are Typeless, Wispr Flow, and Apple Dictation marked "Not benchmarked"?</summary>
+        <p>We only publish latency figures backed by verifiable code or reproducible test suites in our repository. Since we do not keep automated head-to-head timing captures against closed-source competitors, we show only publicly verifiable architecture and pricing facts and mark their latency honestly.</p>
+      </details>
+      <details>
+        <summary>Which injection mode is better: Live Inline Typing or Clipboard Snapshot Paste?</summary>
+        <p>Live Inline Typing (11ms–42ms/char adaptive pacing) shows text as you speak for minimum perceived wait; Clipboard Snapshot Paste (35ms standard / 55ms rich editors, with automatic clipboard restoration) is ideal for complex rich-text editors like WeChat or Feishu. Switch anytime in settings.</p>
+      </details>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Explore All 3 Core Pillars &amp; Comparisons</h2>
+    <div class="pillar-grid">
+      <a class="pillar-link" href="/en/private-lexicon/">
+        <h3>Local Private Lexicon →</h3>
+        <p>100% local storage, fix-once auto-learning, fuzzy recall, and hardcoded sensitive-app shielding.</p>
+      </a>
+      <a class="pillar-link" href="/en/deep-cleanup/">
+        <h3>Deep Semantic Cleanup →</h3>
+        <p>4 real raw-to-final examples showing filler removal, edit folding, and structured lists.</p>
+      </a>
+      <a class="pillar-link" href="/en/vs-typeless/">
+        <h3>DictaZero vs Typeless →</h3>
+        <p>Compare architecture, BYOK freedom, offline failover, and annual cost.</p>
+      </a>
+      <a class="pillar-link" href="/en/vs-wispr-flow/">
+        <h3>DictaZero vs Wispr Flow →</h3>
+        <p>Compare open-source transparency, offline resilience, and zero subscription lock-in.</p>
+      </a>
+    </div>
+  </section>
+
+  <section class="cta-banner">
+    <h2>Test Millisecond-Level Dictation on Your Own Mac</h2>
+    <p>DictaZero v0.7.8 · Native Swift + C++ · Apple Notarized · MIT Open Source</p>
+    <div class="cta-row" style="justify-content:center;">
+      <a class="btn btn-light" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">Download macOS DMG (v0.7.8)</a>
+      <a class="btn btn-ghost" href="/en/">Back to Home</a>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap foot-bar">
+    <div>DictaZero (formerly TypeZero · 言说输入法) v0.7.8 · MIT License</div>
+    <div class="foot-links">
+      <a href="/en/">Home</a>
+      <a href="/en/private-lexicon/">Private Lexicon</a>
+      <a href="/en/deep-cleanup/">Deep Cleanup</a>
+      <a href="/en/latency-benchmark/">Latency</a>
+      <a href="/en/best-mac-voice-dictation/">Best Mac 2026</a>
+      <a href="/en/vs-typeless/">vs Typeless</a>
+      <a href="/en/vs-wispr-flow/">vs Wispr Flow</a>
+      <a href="/en/offline-dictation-mac/">Offline Mode</a>
+      <a href="/latency-benchmark/" hreflang="zh-Hans">中文</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

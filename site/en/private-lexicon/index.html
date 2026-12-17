@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local Private Lexicon: Fix a Word Once, Kept 100% On-Device | DictaZero</title>
+<meta name="description" content="DictaZero (formerly TypeZero) keeps your personal lexicon, dictation history, and 886MB SenseVoice offline model 100% on-device. Fix a word once to auto-learn with fuzzy phonetic recall, 30-day half-life decay, and hardcoded exclusions for WeChat and password managers.">
+<meta name="keywords" content="private voice lexicon, local custom dictionary dictation, auto learning voice input, fuzzy phonetic recall, 30-day half-life lexicon, offline privacy dictation, DictaZero, TypeZero">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://dictazero.mykkai.com/en/private-lexicon/">
+<link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/private-lexicon/">
+<link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/private-lexicon/">
+<link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/private-lexicon/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="DictaZero">
+<meta property="og:title" content="Local Private Lexicon: Fix a Word Once, Kept 100% On-Device — DictaZero">
+<meta property="og:description" content="Personal lexicon, history, and offline speech model stay 100% local. Passive auto-learning, sub-1.5ms P95 fuzzy recall, 30-day half-life decay, and sensitive-app shielding.">
+<meta property="og:url" content="https://dictazero.mykkai.com/en/private-lexicon/">
+<meta property="og:image" content="https://dictazero.mykkai.com/hero-typezero.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%2317181A'/%3E%3Cpath d='M16 45 L19 18 L30 27 L34 27 L45 18 L48 45 Q32 51 16 45 Z' fill='%2317181A' stroke='%23FFFFFF' stroke-width='2.5' stroke-linejoin='round'/%3E%3Cellipse cx='25.5' cy='34.5' rx='4.2' ry='4.6' fill='%23E5F672'/%3E%3Cellipse cx='38.5' cy='34.5' rx='4.2' ry='4.6' fill='%23E5F672'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/assets/seo-page.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "DictaZero Home", "item": "https://dictazero.mykkai.com/en/" },
+        { "@type": "ListItem", "position": 2, "name": "Local Private Lexicon", "item": "https://dictazero.mykkai.com/en/private-lexicon/" }
+      ]
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://dictazero.mykkai.com/#app",
+      "name": "DictaZero",
+      "alternateName": ["TypeZero", "言说输入法", "Yanshuo"],
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "macOS 14.0+ (Apple Silicon arm64), Windows 10/11 (x64)",
+      "softwareVersion": "0.7.8",
+      "license": "https://opensource.org/licenses/MIT",
+      "isAccessibleForFree": true,
+      "url": "https://dictazero.mykkai.com/en/private-lexicon/",
+      "downloadUrl": "https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg",
+      "codeRepository": "https://github.com/nasadunadu/DictaZero",
+      "featureList": [
+        "100% on-device storage for lexicon.json, history.json, and 886MB SenseVoice FP32 offline model",
+        "Passive edit auto-learning via Apple NLTokenizer word-boundary alignment plus select-to-rewrite teaching",
+        "Fuzzy phonetic & accent skeleton recall (1,000-entry P95 < 1.5ms in Release SLA tests)",
+        "30-day half-life exponential decay with pinned core protection and 4-tier 65-term ASR hotword budget",
+        "Hardcoded exclusions for WeChat, QQ, WeCom, 1Password, Bitwarden, KeePass, LastPass, Dashlane, and Keychain"
+      ],
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Are my personal lexicon and dictation history uploaded to any DictaZero cloud server?",
+          "acceptedAnswer": { "@type": "Answer", "text": "No. Your personal dictionary (lexicon.json), dictation history (history.json), and 886MB SenseVoice FP32 offline model reside exclusively in ~/Library/Application Support/TypeZero/ on your Mac. API keys live encrypted in macOS Keychain. DictaZero retains zero audio or transcripts and never uses your data for training." }
+        },
+        {
+          "@type": "Question",
+          "name": "How does DictaZero learn custom vocabulary without a manual word list?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Correct a misheard name, project term, or acronym once in any text field and DictaZero captures the edit via Apple NLTokenizer word alignment, saving the misheard alias and canonical term locally. It also supports select-text voice rewrite and local incremental mining every 20 records or 1,500 characters." }
+        },
+        {
+          "@type": "Question",
+          "name": "How does 30-day half-life decay keep the lexicon fast and uncluttered?",
+          "acceptedAnswer": { "@type": "Answer", "text": "PersonalLexiconStore applies exponential decay exp(-0.0231049 * deltaDays) so stale terms fade to half weight after 30 idle days (flooring at 0.15) while pinned core entries (weight >= 9) are protected at >= 0.80. Scene budgets also isolate coding-only terms from casual chat." }
+        },
+        {
+          "@type": "Question",
+          "name": "Does screen context pre-warming inspect chat apps or password managers?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Never. SceneContextClassifier.builtInPrivacyExcludedHints hardcodes exclusions for WeChat, QQ, WeCom, 1Password, Bitwarden, KeePass, LastPass, Dashlane, Keychain Access, macOS Passwords, and secure password fields—and you can add custom bundle exclusions anytime." }
+        }
+      ]
+    }
+  ]
+}
+</script>
+  <script defer src="https://stats.mykkai.com/script.js" data-website-id="fb13430e-b28d-41c5-af1d-0b5773b1ccbe" data-domains="dictazero.mykkai.com"></script>
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="/en/">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 64 64" fill="none"><path d="M14 47 L18 16 L29 26 L35 26 L46 16 L50 47 Q32 53 14 47 Z" fill="#17181A" stroke="#FFFFFF" stroke-width="3" stroke-linejoin="round"/><ellipse cx="24.5" cy="35.5" rx="4.5" ry="5" fill="#E5F672"/><ellipse cx="39.5" cy="35.5" rx="4.5" ry="5" fill="#E5F672"/></svg>
+      </span>
+      <span>DictaZero <small>言说</small></span>
+    </a>
+    <nav class="nav-links" aria-label="Main navigation">
+      <a href="/en/private-lexicon/" aria-current="page" style="color:var(--accent);font-weight:600;">Private Lexicon</a>
+      <a href="/en/deep-cleanup/">Deep Cleanup</a>
+      <a href="/en/latency-benchmark/">Latency</a>
+      <a href="/en/best-mac-voice-dictation/">Best Mac 2026</a>
+      <a href="/en/vs-typeless/">vs Typeless</a>
+      <a href="/en/offline-dictation-mac/">Offline</a>
+    </nav>
+    <a class="btn btn-dark" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">Download v0.7.8</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <nav class="breadcrumb" aria-label="Breadcrumb">
+    <a href="/en/">DictaZero Home</a> <span>/</span> <span>Local Private Lexicon</span>
+  </nav>
+
+  <section class="hero">
+    <div class="kicker">100% On-Device · Zero Cloud Retention · Auditable MIT Source</div>
+    <h1>Local Private Lexicon: Fix a Word Once, Kept 100% On-Device</h1>
+    <p class="lead">DictaZero stores your personal lexicon, dictation history, and offline speech model 100% on-device. Fix a misheard term once in any text field to learn it automatically, with fuzzy phonetic recall, 30-day half-life decay, and hardcoded exclusions for sensitive apps.</p>
+    <div class="cta-row">
+      <a class="btn btn-accent" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">Download macOS DMG (v0.7.8)</a>
+      <a class="btn btn-outline" href="/private-lexicon/" hreflang="zh-Hans">中文隐私词库说明</a>
+      <a class="btn btn-outline" href="https://github.com/nasadunadu/DictaZero" target="_blank" rel="noopener">Audit MIT Source</a>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-val">100% Local</div>
+        <div class="kpi-lbl"><code>lexicon.json</code>, <code>history.json</code> &amp; 886MB FP32 model stay strictly on disk</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val">&lt; 1.5 ms</div>
+        <div class="kpi-lbl">1,000-entry fuzzy recall Release P95 SLA (200-entry matcher &lt; 0.50ms)</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val">30-Day Half-Life</div>
+        <div class="kpi-lbl">Exponential decay <code>exp(-0.0231049·d)</code>; pinned terms stay &ge; 0.80</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val">Top 65 Slots</div>
+        <div class="kpi-lbl">4-tier scene-aware hotword budget isolating coding terms from casual chat</div>
+      </div>
+    </div>
+
+    <div class="answer-capsule">
+      <div class="cap-label">Architecture Summary</div>
+      <p>Instead of forcing you to manually curate cloud-hosted hotword lists, <strong>DictaZero (formerly TypeZero)</strong> runs a closed on-device learning loop: manual text-box corrections are aligned via Apple <code>NLTokenizer</code>, local habit mining runs every 20 records or 1,500 characters, zero audio or vocabulary is retained on developer servers or used for training, and full offline mode runs with zero network traffic.</p>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>How It Works: 4-Stage Self-Evolving Local Lexicon</h2>
+    <div class="pipeline-list">
+      <div class="pipeline-step">
+        <div class="step-idx">01</div>
+        <div>
+          <h3>Fix Once in Any Input Box — Zero Manual Forms</h3>
+          <p>After text lands at your cursor, <code>AppState+AutoLearn</code> observes manual edits and uses Apple <code>NLTokenizer(unit: .word)</code> to align word boundaries, automatically recording the misheard alias and canonical term into local <code>lexicon.json</code>. It also supports select-text voice rewrites and tracks ASR-miss-LLM-rescue urgency.</p>
+        </div>
+        <span class="mono-pill">NLTokenizer</span>
+      </div>
+      <div class="pipeline-step">
+        <div class="step-idx">02</div>
+        <div>
+          <h3>Tone-Free Fuzzy Phonetic &amp; Boundary-Safe Acronym Recall</h3>
+          <p><code>PhoneticIndexer</code> uses CoreFoundation <code>CFStringTransform</code> with per-scalar memoization (~<code>0.01ms</code> per sentence) to normalize accent pairs (<code>zh/z</code>, <code>ch/c</code>, <code>sh/s</code>, <code>ing/in</code>, <code>eng/en</code>, <code>ang/an</code>, <code>ong/un</code>, <code>n/l</code>). Word-boundary matching repairs technical acronyms (e.g. <code>Su → SEO</code>) without corrupting <code>Summary</code> or <code>Supabase</code>.</p>
+        </div>
+        <span class="mono-pill is-emerald">P95 &lt; 1.5ms</span>
+      </div>
+      <div class="pipeline-step">
+        <div class="step-idx">03</div>
+        <div>
+          <h3>30-Day Half-Life Decay &amp; 4-Tier Scene Budgets</h3>
+          <p><code>PersonalLexiconStore+SceneBudget</code> applies <code>exp(-0.0231049 * deltaDays)</code> so unused project terms fade to half weight after 30 days (floor <code>0.15</code>), while pinned entries (<code>weight &gt;= 9</code>) remain protected at <code>&ge; 0.80</code>. Up to <strong>65 high-signal ASR hotwords</strong> are allocated across 4 tiers: L0 live workspace identifiers (&le;10), L1 active-scene personal terms (&le;28), L2 global core terms (&le;17), and L3 domain packs (&le;10).</p>
+        </div>
+        <span class="mono-pill">30-Day Decay</span>
+      </div>
+      <div class="pipeline-step">
+        <div class="step-idx">04</div>
+        <div>
+          <h3>Local Habit Mining &amp; Micro-Budget Screen Pre-Warming</h3>
+          <p>Every <strong>20 dictations or 1,500 characters</strong>, <code>PersonalHabitProfiler</code> mines recurring personal vocabulary locally (auto-promoting high-confidence terms, queueing uncertain candidates for review). In non-excluded IDEs or docs, <code>LiveContextHarvester</code> extracts visible filenames and CamelCase symbols off the hot path (&le;40ms AX budget, &le;120 nodes, &lt;2MB RAM, &lt;0.05ms O(1) lookup).</p>
+        </div>
+        <span class="mono-pill is-dark">&lt; 2MB RAM</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Hardcoded Sensitive-App Exclusions &amp; Zero-Training Guarantee</h2>
+    <p>Context pre-warming never compromises personal or security-sensitive apps. <code>SceneContextClassifier.builtInPrivacyExcludedHints</code> hardcodes exclusions so DictaZero never traverses accessibility trees or reads screen symbols inside:</p>
+    <div class="shield-chips" aria-label="Hardcoded privacy-excluded applications">
+      <span class="shield-chip">🔒 WeChat</span>
+      <span class="shield-chip">🔒 QQ</span>
+      <span class="shield-chip">🔒 WeCom</span>
+      <span class="shield-chip">🔒 1Password</span>
+      <span class="shield-chip">🔒 Bitwarden</span>
+      <span class="shield-chip">🔒 KeePass / LastPass / Dashlane</span>
+      <span class="shield-chip">🔒 macOS Keychain Access</span>
+      <span class="shield-chip">🔒 macOS Passwords &amp; Secure Fields</span>
+    </div>
+    <div class="callout-note">
+      <strong>Local Storage &amp; Zero Training:</strong> <code>lexicon.json</code>, <code>history.json</code>, and the 886MB SenseVoice FP32 model reside solely in <code>~/Library/Application Support/TypeZero/</code>. API keys are encrypted in macOS Keychain (<code>SecItem</code>). Zero audio or transcripts are retained on developer servers or used for model training; switch to <a href="/en/offline-dictation-mac/" style="color:var(--accent);text-decoration:underline;">100% Offline Mode</a> for air-gapped environments.
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>DictaZero vs Manual Hotword-List Competitors</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Dimension</th>
+            <th>DictaZero (MIT Open Source)</th>
+            <th>Manual Word-List Apps (Typeless / Wispr Flow, etc.)</th>
+            <th>Apple Dictation</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Adding Custom Terms</strong></td>
+            <td class="win">Fix once in any text field + voice rewrite + local mining every 20 records / 1,500 chars</td>
+            <td class="muted">Primarily manual settings forms or closed vendor-managed dictionaries</td>
+            <td class="muted">No self-learning custom voice lexicon</td>
+          </tr>
+          <tr>
+            <td><strong>Phonetic / Accent Tolerance</strong></td>
+            <td class="win">Fuzzy phonetic skeleton + word-boundary acronym protection (&lt;1.5ms P95 for 1,000 terms)</td>
+            <td>Mostly exact string matching or opaque cloud rules</td>
+            <td class="muted">System model only</td>
+          </tr>
+          <tr>
+            <td><strong>Preventing Lexicon Bloat</strong></td>
+            <td class="win">30-day half-life exponential decay + pinned protection + coding/chat isolation</td>
+            <td class="muted">Requires manual pruning of outdated project terms</td>
+            <td class="muted">Not supported</td>
+          </tr>
+          <tr>
+            <td><strong>Storage &amp; Auditability</strong></td>
+            <td class="win">100% local disk + macOS Keychain + auditable MIT source</td>
+            <td class="muted">Closed-source clients; typically account-bound cloud sync</td>
+            <td>Closed system-managed</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Frequently Asked Questions</h2>
+    <div class="faq-list">
+      <details open>
+        <summary>Are my personal lexicon and dictation history uploaded to any DictaZero cloud server?</summary>
+        <p>No. <code>lexicon.json</code>, <code>history.json</code>, and the local SenseVoice FP32 model remain 100% on your Mac. When using cloud ASR via BYOK, only the top context-relevant hotwords (capped at 65) are sent in the live recognition request with zero retention and zero model training.</p>
+      </details>
+      <details>
+        <summary>Could passive edit learning pollute my lexicon with typos or IME preedit text?</summary>
+        <p>No. <code>PersonalLexiconStore</code> enforces phonetic similarity checks, word-boundary validation, and startup hygiene filters (<code>isPoisonedAutoLearnedEntry</code>) to reject unrelated rewrites and IME preedit artifacts.</p>
+      </details>
+      <details>
+        <summary>Will 30-day half-life decay remove my pinned core vocabulary?</summary>
+        <p>No. Pinned entries (<code>weight &gt;= 9</code>) have a protected decay floor of <code>0.80</code> and stay prioritized in the global L2 core hotword budget; only regular unpinned terms decay down to <code>0.15</code> when unused.</p>
+      </details>
+      <details>
+        <summary>Can I add my own apps to the privacy exclusion list?</summary>
+        <p>Yes. Beyond the hardcoded exclusions (WeChat, QQ, WeCom, 1Password, Bitwarden, KeePass, LastPass, Dashlane, Keychain Access, macOS Passwords), you can add any bundle ID via <code>privacyExcludedBundleIDs</code> or disable screen context pre-warming completely.</p>
+      </details>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Explore All 3 Core Pillars &amp; Comparisons</h2>
+    <div class="pillar-grid">
+      <a class="pillar-link" href="/en/deep-cleanup/">
+        <h3>Deep Semantic Cleanup →</h3>
+        <p>Filler removal, mid-sentence correction folding, structured lists, and scene-aware polish.</p>
+      </a>
+      <a class="pillar-link" href="/en/latency-benchmark/">
+        <h3>Latency Benchmark →</h3>
+        <p>121ms reference streaming latency, 0ms short-phrase bypass, and reproducible Swift benchmarks.</p>
+      </a>
+      <a class="pillar-link" href="/en/vs-typeless/">
+        <h3>DictaZero vs Typeless →</h3>
+        <p>Compare local self-learning lexicon, MIT open-source privacy, and $0/mo cost.</p>
+      </a>
+      <a class="pillar-link" href="/en/vs-wispr-flow/">
+        <h3>DictaZero vs Wispr Flow →</h3>
+        <p>Compare BYOK model freedom, offline failover, and local dictionary ownership.</p>
+      </a>
+    </div>
+  </section>
+
+  <section class="cta-banner">
+    <h2>Own Your Vocabulary. Keep Every Word Local.</h2>
+    <p>DictaZero v0.7.8 · MIT Open Source · Apple Developer ID Notarized · $0 Forever</p>
+    <div class="cta-row" style="justify-content:center;">
+      <a class="btn btn-light" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">Download macOS DMG (v0.7.8)</a>
+      <a class="btn btn-ghost" href="/en/">Back to Home</a>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap foot-bar">
+    <div>DictaZero (formerly TypeZero · 言说输入法) v0.7.8 · MIT License</div>
+    <div class="foot-links">
+      <a href="/en/">Home</a>
+      <a href="/en/private-lexicon/">Private Lexicon</a>
+      <a href="/en/deep-cleanup/">Deep Cleanup</a>
+      <a href="/en/latency-benchmark/">Latency</a>
+      <a href="/en/best-mac-voice-dictation/">Best Mac 2026</a>
+      <a href="/en/vs-typeless/">vs Typeless</a>
+      <a href="/en/vs-wispr-flow/">vs Wispr Flow</a>
+      <a href="/en/offline-dictation-mac/">Offline Mode</a>
+      <a href="/private-lexicon/" hreflang="zh-Hans">中文</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

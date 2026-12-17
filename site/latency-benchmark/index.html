@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>毫秒级上屏：121ms 流式架构拆解与可复现性能基准 | 言说输入法 DictaZero</title>
+<meta name="description" content="言说输入法（DictaZero，原 TypeZero）毫秒级上屏技术拆解与可复现基准：豆包 Seed-ASR 2.0 直连流式收尾参考延迟 121ms，干净短句 0ms 旁路直通，1,000 条本地词库 P95 < 1.5ms，附完整开源复现命令与竞品客观架构对比。">
+<meta name="keywords" content="毫秒级上屏, 121ms 语音输入法, AI 语音输入延迟测试, Seed-ASR 2.0 延迟, macOS 语音输入性能基准, 言说输入法, DictaZero">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://dictazero.mykkai.com/latency-benchmark/">
+<link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/latency-benchmark/">
+<link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/latency-benchmark/">
+<link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/latency-benchmark/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="言说输入法 DictaZero">
+<meta property="og:title" content="毫秒级上屏：121ms 流式架构拆解与可复现性能基准 | 言说输入法 DictaZero">
+<meta property="og:description" content="不编造跑分：透明公开言说输入法音频采集、流式传输、词库匹配、短句 0ms 旁路与上屏注入各环节源码参数与可复现测试方法。">
+<meta property="og:url" content="https://dictazero.mykkai.com/latency-benchmark/">
+<meta property="og:image" content="https://dictazero.mykkai.com/hero-typezero.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%2317181A'/%3E%3Cpath d='M16 45 L19 18 L30 27 L34 27 L45 18 L48 45 Q32 51 16 45 Z' fill='%2317181A' stroke='%23FFFFFF' stroke-width='2.5' stroke-linejoin='round'/%3E%3Cellipse cx='25.5' cy='34.5' rx='4.2' ry='4.6' fill='%23E5F672'/%3E%3Cellipse cx='38.5' cy='34.5' rx='4.2' ry='4.6' fill='%23E5F672'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/assets/seo-page.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "言说输入法（DictaZero）首页", "item": "https://dictazero.mykkai.com/" },
+        { "@type": "ListItem", "position": 2, "name": "毫秒级上屏基准", "item": "https://dictazero.mykkai.com/latency-benchmark/" }
+      ]
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://dictazero.mykkai.com/#app",
+      "name": "言说输入法 DictaZero",
+      "alternateName": ["DictaZero", "TypeZero", "言说输入法", "言出法随"],
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "macOS 14.0+ (Apple Silicon), Windows 10/11 (x64)",
+      "softwareVersion": "0.7.8",
+      "license": "https://opensource.org/licenses/MIT",
+      "isAccessibleForFree": true,
+      "url": "https://dictazero.mykkai.com/latency-benchmark/",
+      "downloadUrl": "https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg",
+      "codeRepository": "https://github.com/nasadunadu/DictaZero",
+      "featureList": [
+        "CoreAudio AUHAL 512 帧硬件缓冲（48kHz 约 10.6ms）+ 180 秒热待机与 260ms 预卷防吞字",
+        "火山引擎豆包 Seed-ASR 2.0 国内直连二进制 WebSocket（60ms 首 3 帧快启，收尾参考延迟 ~121ms）",
+        "1,000 词条本地词库召回 Release SLA 门禁 P95 < 1.5ms，200 词预编译匹配 P95 < 0.50ms",
+        "干净短句 0ms 跳过第二道云端大模型（深度整理 <=14 字 / 轻量模式 <=26 字）",
+        "支持 11ms–42ms 逐字流式生长上屏，或剪贴板快照保护粘贴（标准应用 35ms / 富文本 55ms）"
+      ],
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "CNY" }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "121ms 延迟指的是哪个环节的耗时？实际端到端上屏需要多久？",
+          "acceptedAnswer": { "@type": "Answer", "text": "121ms 是言说输入法在国内直连火山引擎豆包 Seed-ASR 2.0 二进制 WebSocket 时的流式收尾参考延迟（松手后等待语音引擎返回最终文本）。若命中干净短句 0ms 旁路（轻量模式 <=26 字、深度整理 <=14 字），加上剪贴板粘贴前 35ms 安全缓冲即可直接上屏；若触发长句深度整理，则需叠加所选云端或本地大模型的流式生成耗时。" }
+        },
+        {
+          "@type": "Question",
+          "name": "如何在自己的 Mac 上复现和验证这些毫秒级性能数据？",
+          "acceptedAnswer": { "@type": "Answer", "text": "克隆 GitHub 开源仓库 nasadunadu/DictaZero 后，运行 just qa-t2 即可执行 StressAndPerformanceTests 中的本地热路径微基准（1,000 条词库召回、200 词正则单帧匹配与 10 秒 48kHz->16kHz 重采样）；日常使用时，应用也在 AppState+DictationCoordinator 中为每次听写实时记录 asrMs、ttftMs、llmTotalMs 与 e2eMs，可在本地追踪日志直接核对。" }
+        },
+        {
+          "@type": "Question",
+          "name": "为什么对比表里对 Typeless、Wispr Flow 和 macOS 自带听写标注了「未实测」？",
+          "acceptedAnswer": { "@type": "Answer", "text": "言说输入法坚持只发布源码可查或可复现的数据。仓库内没有针对闭源竞品（Typeless、Wispr Flow）或系统听写的自动化端到端采样日志，因此我们只列出各方公开可查的架构与定价特征，不编造竞品延迟数字。" }
+        },
+        {
+          "@type": "Question",
+          "name": "开启国内直连绕过 VPN 会影响使用 OpenAI、Claude 或 Gemini 吗？",
+          "acceptedAnswer": { "@type": "Answer", "text": "不会。PolishEngine.shouldUseDirectConnection 仅对国内直连与本地端点（deepseek.com、volces.com、aliyuncs.com、localhost 等）启用零代理直连以减少跨国绕路 RTT；OpenAI、Anthropic Claude、Google Gemini 等海外接口自动沿用系统网络与代理设置。" }
+        }
+      ]
+    }
+  ]
+}
+</script>
+  <script defer src="https://stats.mykkai.com/script.js" data-website-id="fb13430e-b28d-41c5-af1d-0b5773b1ccbe" data-domains="dictazero.mykkai.com"></script>
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 64 64" fill="none"><path d="M14 47 L18 16 L29 26 L35 26 L46 16 L50 47 Q32 53 14 47 Z" fill="#17181A" stroke="#FFFFFF" stroke-width="3" stroke-linejoin="round"/><ellipse cx="24.5" cy="35.5" rx="4.5" ry="5" fill="#E5F672"/><ellipse cx="39.5" cy="35.5" rx="4.5" ry="5" fill="#E5F672"/></svg>
+      </span>
+      <span>言说输入法 <small>DictaZero</small></span>
+    </a>
+    <nav class="nav-links" aria-label="主导航">
+      <a href="/private-lexicon/">隐私词库</a>
+      <a href="/deep-cleanup/">深度整理</a>
+      <a href="/latency-benchmark/" aria-current="page" style="color:var(--accent);font-weight:600;">毫秒级上屏</a>
+      <a href="/best-ai-voice-input-mac/">2026 横评</a>
+      <a href="/vs-typeless/">vs Typeless</a>
+      <a href="/vs-wispr-flow/">vs Wispr Flow</a>
+    </nav>
+    <a class="btn btn-dark" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">免费下载 v0.7.8</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <nav class="breadcrumb" aria-label="面包屑">
+    <a href="/">言说输入法（DictaZero）首页</a> <span>/</span> <span>毫秒级上屏基准</span>
+  </nav>
+
+  <section class="hero">
+    <div class="kicker">原生 Swift + C++ · 源码可查 · 本地可复现</div>
+    <h1>毫秒级上屏：121ms 流式收尾架构拆解与可复现性能基准</h1>
+    <p class="lead">言说输入法（DictaZero）实现毫秒级上屏：豆包 Seed-ASR 2.0 直连流式收尾参考延迟 121ms，干净短句 0ms 跳过云端润色，本地词库 P95 低于 1.5ms 且全程可复现。</p>
+    <div class="cta-row">
+      <a class="btn btn-accent" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">免费下载 macOS 版 (v0.7.8)</a>
+      <a class="btn btn-outline" href="/en/latency-benchmark/" hreflang="en">English Benchmark</a>
+      <a class="btn btn-outline" href="https://github.com/nasadunadu/DictaZero" target="_blank" rel="noopener">查看开源基准代码</a>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-val">~121 ms</div>
+        <div class="kpi-lbl">火山 Seed-ASR 2.0 国内直连流式收尾参考延迟</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val">0 ms 旁路</div>
+        <div class="kpi-lbl">干净短句直通（深度整理 ≤14 字 / 轻量 ≤26 字）</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val">&lt; 1.5 ms</div>
+        <div class="kpi-lbl">1,000 词条本地召回 Release P95 SLA 门禁</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val">10.6 ms</div>
+        <div class="kpi-lbl">CoreAudio AUHAL 512 帧硬件采集分片 (@48kHz)</div>
+      </div>
+    </div>
+
+    <div class="answer-capsule">
+      <div class="cap-label">口径透明声明</div>
+      <p>本页所有架构参数与 SLA 阈值均直接核自 <strong>DictaZero v0.7.8（macOS Apple Silicon）</strong>开源源码与自动化测试套件：<code>~121ms</code> 为国内直连火山 Seed-ASR 2.0 流式收尾实测参考值（实际耗时随网络 RTT、语段长度与是否触发二阶段深度整理而变化）；本地微基准均由 <code>StressAndPerformanceTests.swift</code> 自动锁死门禁，可在任意 Apple Silicon Mac 上一行命令复现。</p>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>从按下快捷键到文字落入光标：全链路毫秒级拆解</h2>
+    <div class="pipeline-list">
+      <div class="pipeline-step">
+        <div class="step-idx">01</div>
+        <div>
+          <h3>CoreAudio AUHAL 硬件直采与零吞字预卷</h3>
+          <p><code>DirectAUHALMicCapture</code> 直接绑定物理麦克风并设定 <code>auhalDesiredBufferFrames = 512</code>（48kHz 下约 <strong>10.6ms</strong> 硬件缓冲分片，避免系统默认 42–85ms 缓冲堆积）；开启热待机（默认 4s / 即时热待机 180s 滚动保活）与 <strong>260ms 预卷环形缓冲</strong>，冷启动时以 <code>&lt;0.02ms</code> 内存补齐 160ms 底噪，杜绝首个音节被硬件唤醒吞掉。</p>
+        </div>
+        <span class="mono-pill">10.6ms 分片</span>
+      </div>
+
+      <div class="pipeline-step">
+        <div class="step-idx">02</div>
+        <div>
+          <h3>多相重采样 + 国内直连二进制 WebSocket 快启</h3>
+          <p>10 秒 48kHz Float32 到 16kHz Int16 重采样在本地 Release 门禁下 <strong>&lt; 25ms</strong>；<code>VolcSeedASRClient</code> 强制绕过系统 VPN/代理直连国内骨干网（<code>connectionProxyDictionary = [:]</code>），前 3 帧以 <strong>60ms（1,920B）</strong> 快启分包抢先触发首字返回，随后切入 <strong>100ms（3,200B）</strong> 稳态流式传输，并支持 DNS/TCP/TLS 1.3 预热。</p>
+        </div>
+        <span class="mono-pill is-emerald">~121ms 收尾参考</span>
+      </div>
+
+      <div class="pipeline-step">
+        <div class="step-idx">03</div>
+        <div>
+          <h3>松手自适应尾音保护 + 双槽非破坏性推测润色</h3>
+          <p><code>DictationCoreContract</code> 根据句尾静音长度动态收缩等待：停顿 ≥0.24s 时仅保留 <strong>15ms</strong> 尾音窗口，短暂间隙（≥0.13s）保留 <strong>55ms</strong>，说话中急停保留 <strong>110ms</strong> 防截尾；松手前若已确认终句（<code>definite: true</code> 且停顿 ≥0.28s），ASR 终审超时上限由 1,050ms 收缩至 <strong>240ms</strong>。同时，录音开始即预热 LLM HTTP/2 Keep-Alive 连接，并启用非破坏性双槽推测式润色。</p>
+        </div>
+        <span class="mono-pill">15ms / 55ms / 110ms</span>
+      </div>
+
+      <div class="pipeline-step">
+        <div class="step-idx">04</div>
+        <div>
+          <h3>本地词库亚毫秒纠错 + 干净短句 0ms 旁路直通</h3>
+          <p>本地词库在 Release <code>-O</code> 门禁下：<strong>1,000 词条召回 P95 &lt; 1.5ms</strong>，<strong>200 词条预编译正则单帧匹配 P95 &lt; 0.50ms</strong>（1,000 帧仅编译 1 次），屏幕热词缓存 O(1) 读取 <strong>&lt; 0.05ms</strong>。若 <code>PolishEngine.canBypassCloudPolish</code> 判定为已标点且无口癖、改口或未解同音词的干净短句（深度整理 <strong>≤14 字</strong> / 轻量模式 <strong>≤26 字</strong> / 本地 SenseVoice 轻量 <strong>≤18 字</strong>），直接 <strong>0ms 跳过第二道云端大模型</strong>。</p>
+        </div>
+        <span class="mono-pill is-dark">0ms 短句直通</span>
+      </div>
+
+      <div class="pipeline-step">
+        <div class="step-idx">05</div>
+        <div>
+          <h3>双模式上屏：流式逐字生长 或 剪贴板快照保护粘贴</h3>
+          <p>支持两种可切换上屏模式：① <strong>前端逐字流式生长</strong>（<code>ContextInjector</code> 自适应巡航节奏 <strong>11ms–42ms/字</strong>，积压 ≥7 字自动提速至 2 字/7ms）；② <strong>剪贴板快照无损粘贴</strong>（标准应用粘贴前缓冲 <strong>35ms</strong>，微信等慢富文本编辑器 <strong>55ms</strong>，1.0s–1.5s 后校验剪贴板未变动即自动还原原有内容，绝不冲掉已复制的代码）。</p>
+        </div>
+        <span class="mono-pill">11–42ms/字 · 35ms 粘贴</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>可复现的测试方法与环境说明</h2>
+    <p>所有本地性能门禁均写在开源仓库的 <code>Tests/TypeZeroTests/StressAndPerformanceTests.swift</code> 中，同时客户端会在 <code>AppState+DictationCoordinator.swift</code> 里为每次真实听写打点记录全链路毫秒数。你可以在自己的机器上按以下两步直接复现验证：</p>
+
+    <h3>方法一：一行命令复现本地热路径微基准（macOS Apple Silicon）</h3>
+    <pre><code># 环境要求：Apple Silicon Mac (M1/M2/M3/M4), macOS 14.0+, Xcode Command Line Tools
+git clone https://github.com/nasadunadu/DictaZero.git
+cd DictaZero
+
+# 运行 Release (-O) 本地热路径 SLA 基准（独立 .build-test 缓存）
+swift test -c release --scratch-path .build-test --filter hotPathMicrobenchmarkSLAs
+
+# 终端会直接打印实测数值：
+# [PerfSLA] 1,000-entry recall P95 = ...ms (budget &lt;1.5ms)
+# [PerfSLA] 200-entry CompiledMatcher P95 = ...ms (budget &lt;0.50ms)
+# 以及 10 秒 48kHz-&gt;16kHz 多相重采样耗时（budget &lt;25.0ms）</code></pre>
+
+    <h3>方法二：实测自己网络环境下的端到端听写打点</h3>
+    <p>在真实网络下（开启火山 Seed-ASR 2.0 + 任意 BYOK LLM 或本地 SenseVoice），<code>AppState+DictationCoordinator</code> 会基于单调时钟 <code>DispatchTime.now().uptimeNanoseconds</code> 精确记录每次松手到上屏的每一段耗时，字段含义如下：</p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>追踪字段</th>
+            <th>精确定义</th>
+            <th>源码位置</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>asrMs</code></td>
+            <td>从松手触发收尾到 ASR 引擎返回最终转写文本的毫秒耗时</td>
+            <td><code>AppState+DictationCoordinator.swift</code></td>
+          </tr>
+          <tr>
+            <td><code>ttftMs</code> / <code>llmTotalMs</code></td>
+            <td>二阶段深度整理首字响应延迟（TTFT）与完整流式整理总耗时（命中 <code>fastPath=true</code> 时为 0ms）</td>
+            <td><code>PolishEngine.swift</code></td>
+          </tr>
+          <tr>
+            <td><code>e2ePrePasteMs</code> / <code>e2eMs</code></td>
+            <td>从松手 <code>stopTriggeredAt</code> 到触发上屏注入前 / 注入完成的端到端总毫秒数</td>
+            <td><code>AppState+DictationCoordinator.swift</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout-note">
+      <strong>测试边界说明：</strong>上述热路径微基准与代码参数对应 <strong>macOS Apple Silicon（v0.7.8）</strong>；Windows 端（Rust + Tauri v2, v0.5.7）尚未建立同口径自动化延迟基准。端到端云端延迟受用户本地网络 RTT、所选大模型提供商负载以及是否开启长句深度整理影响，建议以自己机器上的实际追踪打点为准。
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>客观架构对比：DictaZero vs Typeless vs Wispr Flow vs macOS 自带听写</h2>
+    <p>以下仅列出公开可查的架构、离线能力与收费模式；对于仓库内未执行同环境端到端实测的竞品延迟，均如实标注「未实测」：</p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>对比维度</th>
+            <th>言说输入法 DictaZero（v0.7.8）</th>
+            <th>Typeless</th>
+            <th>Wispr Flow</th>
+            <th>macOS 系统自带听写</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>端到端延迟数据</strong></td>
+            <td class="win">Seed-ASR 2.0 直连收尾参考 ~121ms；短句 0ms 跳过 LLM；本地词库 P95 &lt; 1.5ms（开源可复现）</td>
+            <td class="muted">未实测（公开架构为闭源云端处理）</td>
+            <td class="muted">未实测（公开架构为闭源云端处理）</td>
+            <td class="muted">未实测（系统原生逐字听写，无 AI 排版阶段）</td>
+          </tr>
+          <tr>
+            <td><strong>流式直连与短句旁路</strong></td>
+            <td class="win">支持国内直连绕过 VPN、60ms 首 3 帧快启与干净短句 0ms 旁路</td>
+            <td class="muted">闭源黑盒，不可自选节点或模型</td>
+            <td class="muted">闭源黑盒，不可自选节点或模型</td>
+            <td>无 AI 二阶段整理</td>
+          </tr>
+          <tr>
+            <td><strong>断网离线能力</strong></td>
+            <td class="win">内嵌 886MB SenseVoice FP32 断网热备，可接本地 Ollama</td>
+            <td class="muted">依赖联网云服务</td>
+            <td class="muted">依赖联网云服务</td>
+            <td>支持基础本地听写（无去口癖整理）</td>
+          </tr>
+          <tr>
+            <td><strong>开源与定价（公开信息）</strong></td>
+            <td class="win">MIT 永久开源免费（离线 ¥0 / BYOK 按官方底价直付）</td>
+            <td class="muted">闭源订阅制（公开定价约 $10–$15/月）</td>
+            <td class="muted">闭源订阅制（公开定价约 $12–$15/月）</td>
+            <td>macOS 系统免费内置</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>常见问题（FAQ）</h2>
+    <div class="faq-list">
+      <details open>
+        <summary>121ms 延迟指的是哪个环节的耗时？实际端到端上屏需要多久？</summary>
+        <p><code>~121ms</code> 指的是国内直连火山引擎豆包 Seed-ASR 2.0 流式接口时的语音收尾参考延迟。对于未含口癖与改口的干净短句（轻量模式 ≤26 字、深度整理 ≤14 字），系统 <code>0ms</code> 跳过云端 LLM 并在 35ms 安全粘贴缓冲后直接落入光标；若为复杂长段并启用深度整理，端到端耗时还包含所选大模型的流式整理耗时。</p>
+      </details>
+      <details>
+        <summary>如何在自己的 Mac 上复现和验证这些毫秒级性能数据？</summary>
+        <p>克隆开源仓库 <code>nasadunadu/DictaZero</code>，执行 <code>swift test -c release --scratch-path .build-test --filter hotPathMicrobenchmarkSLAs</code> 即可直接看到本机 1,000 词条召回 P95、200 词正则匹配 P95 与 10 秒重采样的实测毫秒数；配合个人 API 还可直接读取本地追踪日志中的 <code>asrMs</code>、<code>ttftMs</code> 与 <code>e2eMs</code>。</p>
+      </details>
+      <details>
+        <summary>为什么对比表里对 Typeless、Wispr Flow 和 macOS 自带听写标注了「未实测」？</summary>
+        <p>我们坚持只呈现仓内源码或自动化基准能够证实的数据，不凭主观体感替闭源竞品编造毫秒数字。表格中仅保留公开可查的架构特性、离线能力与官方定价区间，延迟列明确标为「未实测」。</p>
+      </details>
+      <details>
+        <summary>逐字流式上屏和剪贴板快照粘贴，哪种更快更稳？</summary>
+        <p>逐字流式生长模式（11ms–42ms/字）在说话过程中就让文字实时出现，体感等待最短；剪贴板快照粘贴模式在松手整理完成后整段一次性落入光标（标准应用 35ms / 富文本 55ms 缓冲，随后自动还原剪贴板），在微信、飞书等复杂富文本编辑器中更稳妥。两种模式可在应用设置中随时一键切换。</p>
+      </details>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>继续了解三大核心卖点与横评</h2>
+    <div class="pillar-grid">
+      <a class="pillar-link" href="/private-lexicon/">
+        <h3>个人隐私词库 →</h3>
+        <p>100% 本地落盘、改一次自动记住、模糊拼音亚毫秒召回与敏感应用屏蔽。</p>
+      </a>
+      <a class="pillar-link" href="/deep-cleanup/">
+        <h3>深度整理 →</h3>
+        <p>4 组实测「口述原话 → 终稿」对照，拆解去口癖、改口折叠与场景增强。</p>
+      </a>
+      <a class="pillar-link" href="/vs-typeless/">
+        <h3>对比 Typeless →</h3>
+        <p>从成本、中文体验、离线热备与隐私透明度全面对比。</p>
+      </a>
+      <a class="pillar-link" href="/vs-wispr-flow/">
+        <h3>对比 Wispr Flow →</h3>
+        <p>摆脱海外订阅税与网络抖动，体验开源 BYOK 自由切换。</p>
+      </a>
+    </div>
+  </section>
+
+  <section class="cta-banner">
+    <h2>亲自在你的 Mac 上实测毫秒级上屏体验</h2>
+    <p>言说输入法 DictaZero v0.7.8 · 纯原生 Swift + C++ · Apple 公证 · MIT 开源</p>
+    <div class="cta-row" style="justify-content:center;">
+      <a class="btn btn-light" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">下载 macOS DMG (v0.7.8)</a>
+      <a class="btn btn-ghost" href="/downloads/DictaZero-v0.7.8-macOS-arm64.dmg" download>国内高速直连</a>
+      <a class="btn btn-ghost" href="/">返回官网首页</a>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap foot-bar">
+    <div>言说输入法 DictaZero（原 TypeZero）v0.7.8 · 言出法随 · MIT License</div>
+    <div class="foot-links">
+      <a href="/">官网首页</a>
+      <a href="/private-lexicon/">隐私词库</a>
+      <a href="/deep-cleanup/">深度整理</a>
+      <a href="/latency-benchmark/">毫秒级上屏</a>
+      <a href="/best-ai-voice-input-mac/">2026 横评</a>
+      <a href="/vs-typeless/">对比 Typeless</a>
+      <a href="/vs-wispr-flow/">对比 Wispr Flow</a>
+      <a href="/offline-voice-input/">离线隐私</a>
+      <a href="/en/latency-benchmark/" hreflang="en">English</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

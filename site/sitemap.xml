@@ -4,7 +4,7 @@
   <!-- Core Trilingual Homepages -->
   <url>
     <loc>https://dictazero.mykkai.com/</loc>
-    <lastmod>2026-12-06</lastmod>
+    <lastmod>2026-12-17</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
     <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/"/>
@@ -14,7 +14,7 @@
   </url>
   <url>
     <loc>https://dictazero.mykkai.com/en/</loc>
-    <lastmod>2026-12-06</lastmod>
+    <lastmod>2026-12-17</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.95</priority>
     <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/"/>
@@ -31,6 +31,62 @@
     <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/"/>
     <xhtml:link rel="alternate" hreflang="ja" href="https://dictazero.mykkai.com/ja/"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/"/>
+  </url>
+
+  <!-- Core Feature Deep-Dive Pillars (ZH & EN) -->
+  <url>
+    <loc>https://dictazero.mykkai.com/private-lexicon/</loc>
+    <lastmod>2026-12-17</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.95</priority>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/private-lexicon/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/private-lexicon/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/private-lexicon/"/>
+  </url>
+  <url>
+    <loc>https://dictazero.mykkai.com/en/private-lexicon/</loc>
+    <lastmod>2026-12-17</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.95</priority>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/private-lexicon/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/private-lexicon/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/private-lexicon/"/>
+  </url>
+  <url>
+    <loc>https://dictazero.mykkai.com/deep-cleanup/</loc>
+    <lastmod>2026-12-17</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.95</priority>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/deep-cleanup/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/deep-cleanup/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/deep-cleanup/"/>
+  </url>
+  <url>
+    <loc>https://dictazero.mykkai.com/en/deep-cleanup/</loc>
+    <lastmod>2026-12-17</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.95</priority>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/deep-cleanup/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/deep-cleanup/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/deep-cleanup/"/>
+  </url>
+  <url>
+    <loc>https://dictazero.mykkai.com/latency-benchmark/</loc>
+    <lastmod>2026-12-17</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.95</priority>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/latency-benchmark/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/latency-benchmark/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/latency-benchmark/"/>
+  </url>
+  <url>
+    <loc>https://dictazero.mykkai.com/en/latency-benchmark/</loc>
+    <lastmod>2026-12-17</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.95</priority>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/latency-benchmark/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/latency-benchmark/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/latency-benchmark/"/>
   </url>
 
   <!-- 2026 Category Benchmark Hub (Trilingual) -->

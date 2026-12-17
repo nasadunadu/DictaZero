@@ -200,3 +200,90 @@ footer.site-footer {
   .nav-links { display: none; }
   .wrap { width: calc(100% - 28px); }
 }
+
+/* Feature Landing Page Components (Private Lexicon / Deep Cleanup / Latency Benchmark) */
+.mono-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-family: var(--mono); font-size: 12px; font-weight: 700;
+  padding: 3px 10px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent);
+}
+.mono-pill.is-emerald { background: var(--emerald-soft); color: var(--emerald); }
+.mono-pill.is-dark { background: var(--obsidian); color: var(--cat-lime); }
+
+.diff-stack { display: grid; gap: 18px; }
+.diff-card {
+  border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: #FFFFFF;
+}
+.diff-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 20px; background: var(--bg-alt); border-bottom: 1px solid var(--line);
+  font-size: 13.5px; font-weight: 600; color: var(--ink);
+}
+.diff-body {
+  display: grid; grid-template-columns: 1fr 1fr;
+}
+.diff-pane { padding: 20px 22px; }
+.diff-pane.is-raw { background: #FFFFFF; border-right: 1px solid var(--line); }
+.diff-pane.is-clean { background: var(--obsidian); color: #F5F7FA; }
+.diff-pane-label {
+  font-family: var(--mono); font-size: 11.5px; font-weight: 700; letter-spacing: 0.05em;
+  text-transform: uppercase; margin-bottom: 10px; display: flex; justify-content: space-between; gap: 8px;
+}
+.diff-pane.is-raw .diff-pane-label { color: var(--ink-muted); }
+.diff-pane.is-clean .diff-pane-label { color: var(--cat-lime); }
+.diff-pane.is-raw p { color: var(--ink-2); font-size: 15px; }
+.diff-pane.is-clean p, .diff-pane.is-clean ul, .diff-pane.is-clean ol {
+  color: #EEF2F8; font-size: 15px; margin: 0;
+}
+.diff-pane.is-clean ol, .diff-pane.is-clean ul { padding-left: 20px; margin-top: 6px; }
+.diff-pane.is-clean li { margin: 4px 0; }
+.diff-pane del { color: #B42318; background: rgba(240, 68, 56, 0.10); padding: 0 4px; border-radius: 4px; }
+
+.pipeline-list { display: grid; gap: 14px; }
+.pipeline-step {
+  display: grid; grid-template-columns: auto 1fr auto; align-items: start; gap: 16px;
+  padding: 18px 20px; border-radius: 14px; border: 1px solid var(--line); background: #FFFFFF;
+}
+.step-idx {
+  width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
+  background: var(--obsidian); color: var(--cat-lime); font-family: var(--mono); font-size: 13px; font-weight: 700;
+  flex-shrink: 0;
+}
+.pipeline-step h3 { margin: 0 0 6px; font-size: 16.5px; }
+.pipeline-step p { margin: 0; font-size: 14.5px; color: var(--ink-2); }
+
+.shield-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.shield-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 600;
+  background: #FFFFFF; border: 1px solid var(--line); color: var(--ink);
+}
+.callout-note {
+  margin-top: 18px; padding: 16px 20px; border-radius: 12px;
+  background: #F8F9FC; border: 1px solid var(--line); font-size: 14px; color: var(--ink-2);
+}
+.callout-note strong { color: var(--ink); }
+
+.pillar-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px;
+}
+.pillar-link {
+  display: block; padding: 18px 20px; border-radius: 14px;
+  border: 1px solid var(--line); background: var(--bg-alt);
+  transition: border-color 0.16s ease, transform 0.16s ease;
+}
+.pillar-link:hover { border-color: var(--accent); transform: translateY(-1px); }
+.pillar-link h3 { font-size: 16px; margin: 0 0 6px; color: var(--ink); }
+.pillar-link p { font-size: 13.5px; color: var(--ink-2); margin: 0; }
+.card-grid-2 {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px;
+}
+
+@media (max-width: 760px) {
+  .diff-body { grid-template-columns: 1fr; }
+  .diff-pane.is-raw { border-right: 0; border-bottom: 1px solid var(--line); }
+  .pipeline-step { grid-template-columns: auto 1fr; }
+  .pipeline-step .mono-pill { grid-column: 2; justify-self: start; }
+  .card-grid-2 { grid-template-columns: 1fr; }
+}

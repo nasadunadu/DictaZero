@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deep Semantic Cleanup: Remove Fillers, Fold Self-Corrections &amp; Format Lists | DictaZero</title>
+<meta name="description" content="DictaZero (formerly TypeZero) deep semantic cleanup removes spoken fillers, folds mid-sentence self-corrections, structures lists and paragraphs, and adapts to coding, docs, and chat—without ever answering your prompt or translating your language.">
+<meta name="keywords" content="AI voice dictation cleanup, filler word removal voice to text, mid-sentence self-correction dictation, structured bullet lists speech to text, scene-aware dictation, DictaZero, TypeZero">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://dictazero.mykkai.com/en/deep-cleanup/">
+<link rel="alternate" hreflang="en" href="https://dictazero.mykkai.com/en/deep-cleanup/">
+<link rel="alternate" hreflang="zh-Hans" href="https://dictazero.mykkai.com/deep-cleanup/">
+<link rel="alternate" hreflang="x-default" href="https://dictazero.mykkai.com/en/deep-cleanup/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="DictaZero">
+<meta property="og:title" content="Deep Semantic Cleanup: Turn Raw Speech Into Ship-Ready Text — DictaZero">
+<meta property="og:description" content="Automatic filler removal, mid-sentence edit folding, structured lists, and coding/docs/chat scene adaptation with BYOK or local Ollama.">
+<meta property="og:url" content="https://dictazero.mykkai.com/en/deep-cleanup/">
+<meta property="og:image" content="https://dictazero.mykkai.com/hero-typezero.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%2317181A'/%3E%3Cpath d='M16 45 L19 18 L30 27 L34 27 L45 18 L48 45 Q32 51 16 45 Z' fill='%2317181A' stroke='%23FFFFFF' stroke-width='2.5' stroke-linejoin='round'/%3E%3Cellipse cx='25.5' cy='34.5' rx='4.2' ry='4.6' fill='%23E5F672'/%3E%3Cellipse cx='38.5' cy='34.5' rx='4.2' ry='4.6' fill='%23E5F672'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/assets/seo-page.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "DictaZero Home", "item": "https://dictazero.mykkai.com/en/" },
+        { "@type": "ListItem", "position": 2, "name": "Deep Semantic Cleanup", "item": "https://dictazero.mykkai.com/en/deep-cleanup/" }
+      ]
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://dictazero.mykkai.com/#app",
+      "name": "DictaZero",
+      "alternateName": ["TypeZero", "言说输入法", "Yanshuo"],
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "macOS 14.0+ (Apple Silicon arm64), Windows 10/11 (x64)",
+      "softwareVersion": "0.7.8",
+      "license": "https://opensource.org/licenses/MIT",
+      "isAccessibleForFree": true,
+      "url": "https://dictazero.mykkai.com/en/deep-cleanup/",
+      "downloadUrl": "https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg",
+      "codeRepository": "https://github.com/nasadunadu/DictaZero",
+      "featureList": [
+        "Removes spoken fillers (um, uh, like, you know, Mandarin fillers) and stutter repetitions",
+        "Folds mid-sentence self-corrections while preserving valid contrasts and intent",
+        "Structures parallel points into plain-text numbered or bulleted lists without double-numbering in Cursor/Notion",
+        "3-level scene adaptation across coding IDEs, product docs, instant messaging, and search bars",
+        "Strict anti-answering and anti-translation circuit breakers; works with BYOK LLMs or local Ollama"
+      ],
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Will DictaZero answer my dictated questions like a chatbot or alter my intent?",
+          "acceptedAnswer": { "@type": "Answer", "text": "No. PolishEngine enforces a strict transcription-only guardrail that forbids answering questions, executing instructions, or fabricating content, paired with an anti-translation circuit breaker (guardAgainstUnexpectedTranslation) that keeps English in English and Chinese in Chinese." }
+        },
+        {
+          "@type": "Question",
+          "name": "How does scene-aware cleanup adapt between Cursor, Notion, and Slack?",
+          "acceptedAnswer": { "@type": "Answer", "text": "SceneContextClassifier inspects browser site hints and foreground app bundle IDs to switch between coding, docs/product, chat, and search-box profiles: protecting filenames and CamelCase identifiers in IDEs, structuring multi-point blocks in docs, keeping chat natural, and trimming trailing periods in search bars." }
+        },
+        {
+          "@type": "Question",
+          "name": "Which LLMs can power deep semantic cleanup, and can it run offline?",
+          "acceptedAnswer": { "@type": "Answer", "text": "DictaZero is 100% BYOK—plug in OpenAI GPT, Anthropic Claude, Google Gemini, DeepSeek, Doubao-Seed, Qwen-Flash, or a local Ollama / LM Studio endpoint at http://127.0.0.1:11434/v1 for completely offline formatting." }
+        },
+        {
+          "@type": "Question",
+          "name": "Does deep cleanup add unwanted Markdown symbols like **bold** into chat apps?",
+          "acceptedAnswer": { "@type": "Answer", "text": "No. PolishEngine explicitly prohibits Markdown decorators (**, ###, code fences) so every output is clean plain text ready to send immediately in Slack, WeChat, email, or issue trackers." }
+        }
+      ]
+    }
+  ]
+}
+</script>
+  <script defer src="https://stats.mykkai.com/script.js" data-website-id="fb13430e-b28d-41c5-af1d-0b5773b1ccbe" data-domains="dictazero.mykkai.com"></script>
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="/en/">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 64 64" fill="none"><path d="M14 47 L18 16 L29 26 L35 26 L46 16 L50 47 Q32 53 14 47 Z" fill="#17181A" stroke="#FFFFFF" stroke-width="3" stroke-linejoin="round"/><ellipse cx="24.5" cy="35.5" rx="4.5" ry="5" fill="#E5F672"/><ellipse cx="39.5" cy="35.5" rx="4.5" ry="5" fill="#E5F672"/></svg>
+      </span>
+      <span>DictaZero <small>言说</small></span>
+    </a>
+    <nav class="nav-links" aria-label="Main navigation">
+      <a href="/en/private-lexicon/">Private Lexicon</a>
+      <a href="/en/deep-cleanup/" aria-current="page" style="color:var(--accent);font-weight:600;">Deep Cleanup</a>
+      <a href="/en/latency-benchmark/">Latency</a>
+      <a href="/en/best-mac-voice-dictation/">Best Mac 2026</a>
+      <a href="/en/vs-typeless/">vs Typeless</a>
+      <a href="/en/vibe-coding-voice/">Vibe Coding</a>
+    </nav>
+    <a class="btn btn-dark" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">Download v0.7.8</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <nav class="breadcrumb" aria-label="Breadcrumb">
+    <a href="/en/">DictaZero Home</a> <span>/</span> <span>Deep Semantic Cleanup</span>
+  </nav>
+
+  <section class="hero">
+    <div class="kicker">5-Pillar Structuring · Scene-Aware · Zero-Edit Ready</div>
+    <h1>Deep Semantic Cleanup: Turn Raw Speech Into Ship-Ready Text</h1>
+    <p class="lead">DictaZero's deep cleanup engine strips spoken fillers and mid-sentence self-corrections, structures long dictations into clean lists and paragraphs, and adapts to coding, docs, and chat apps—without ever answering your prompt or translating your original language.</p>
+    <div class="cta-row">
+      <a class="btn btn-accent" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">Download macOS DMG (v0.7.8)</a>
+      <a class="btn btn-outline" href="/deep-cleanup/" hreflang="zh-Hans">中文深度整理说明</a>
+      <a class="btn btn-outline" href="/en/vs-typeless/">Compare vs Typeless</a>
+    </div>
+
+    <div class="answer-capsule">
+      <div class="cap-label">Why Raw Transcription Isn't Enough</div>
+      <p>Built-in OS dictation types every "um", false start, and run-on sentence verbatim. <strong>DictaZero's <code>PolishEngine</code></strong> applies Gestalt proximity grouping, self-correction folding, plain-text numbered/bulleted lists, numeric ITN, and CJK-Latin Pangu spacing—backed by static KV-cached system prompts and your choice of BYOK cloud LLMs or local Ollama.</p>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>4 Real "Raw Speech → Ship-Ready Output" Examples</h2>
+    <p>Drawn directly from DictaZero's production <code>PolishEngine.swift</code> prompt rules and live demos across chat, docs, coding, and bilingual workflows:</p>
+    <div class="diff-stack">
+      <article class="diff-card">
+        <div class="diff-head">
+          <span>Example 1 · Chat / Team DM: Filler Removal + Mid-Sentence Self-Correction</span>
+          <span class="mono-pill">Scene: Slack / Feishu / Email</span>
+        </div>
+        <div class="diff-body">
+          <div class="diff-pane is-raw">
+            <div class="diff-pane-label"><span>Raw Speech</span><span>Fillers &amp; schedule change</span></div>
+            <p>"<del>um</del> hey <del>like</del> can we move the design review to <del>Wednesday afternoon oh wait actually</del> Thursday at 3 pm works much better <del>you know</del> and please invite the frontend team as well"</p>
+          </div>
+          <div class="diff-pane is-clean">
+            <div class="diff-pane-label"><span>Direct to Cursor</span><span>✓ Intent &amp; question preserved</span></div>
+            <p>Hey, can we move the design review to Thursday at 3 pm? It works much better, and please invite the frontend team as well.</p>
+          </div>
+        </div>
+      </article>
+
+      <article class="diff-card">
+        <div class="diff-head">
+          <span>Example 2 · Product &amp; Docs: Automatic Two-Level Structured Lists</span>
+          <span class="mono-pill">Scene: Notion / Linear / Docs</span>
+        </div>
+        <div class="diff-body">
+          <div class="diff-pane is-raw">
+            <div class="diff-pane-label"><span>Raw Speech</span><span>Unpunctuated spoken checklist</span></div>
+            <p>"Let's sync the release checklist <del>uh</del> first verify Apple notarization passed second check both macOS and Windows download speeds third update the changelog"</p>
+          </div>
+          <div class="diff-pane is-clean">
+            <div class="diff-pane-label"><span>Direct to Cursor</span><span>✓ Clean plain-text list</span></div>
+            <p>Release checklist:</p>
+            <ol>
+              <li>Verify Apple notarization passed;</li>
+              <li>Check both macOS and Windows download speeds;</li>
+              <li>Update the changelog.</li>
+            </ol>
+          </div>
+        </div>
+      </article>
+
+      <article class="diff-card">
+        <div class="diff-head">
+          <span>Example 3 · Vibe Coding: Preserving Exact Code Symbols &amp; Filenames</span>
+          <span class="mono-pill">Scene: Cursor / VS Code / Terminal</span>
+        </div>
+        <div class="diff-body">
+          <div class="diff-pane is-raw">
+            <div class="diff-pane-label"><span>Raw Speech</span><span>Spoken identifiers &amp; CLI command</span></div>
+            <p>"<del>uh</del> sync the 30-day half-life logic from <del>habit profile store</del> into <del>app state plus personalization</del> and then run just qa"</p>
+          </div>
+          <div class="diff-pane is-clean">
+            <div class="diff-pane-label"><span>Direct to Cursor</span><span>✓ Identifiers restored</span></div>
+            <p>Sync the 30-day half-life logic from HabitProfileStore into AppState+Personalization, then run just qa.</p>
+          </div>
+        </div>
+      </article>
+
+      <article class="diff-card">
+        <div class="diff-head">
+          <span>Example 4 · Bilingual Tech Workflow: Proper Casing &amp; Pangu Spacing</span>
+          <span class="mono-pill">Scene: GitHub / Cross-Team Chat</span>
+        </div>
+        <div class="diff-body">
+          <div class="diff-pane is-raw">
+            <div class="diff-pane-label"><span>Raw Speech</span><span>Mixed Mandarin + English terms</span></div>
+            <p>"请帮我把最新那版 figma 交互稿导出成 pdf，<del>然后那个</del>顺便在 github 上提一个 issue 跟进响应式适配"</p>
+          </div>
+          <div class="diff-pane is-clean">
+            <div class="diff-pane-label"><span>Direct to Cursor</span><span>✓ Casing + CJK-Latin spacing</span></div>
+            <p>请帮我把最新那版 Figma 交互稿导出成 PDF，顺便在 GitHub 上提一个 Issue 跟进响应式适配。</p>
+          </div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Under the Hood: Engineered for Accuracy &amp; Predictability</h2>
+    <div class="card-grid-2">
+      <div class="card is-soft">
+        <span class="badge">Gestalt Proximity Grouping</span>
+        <h3>Semantic Blocks &amp; Continuation-Aware Lists</h3>
+        <p><code>PolishEngine</code> groups related ideas into tight paragraphs, formats parallel items into plain-text <code>1. / - </code> lists, reads <code>&lt;preceding_text&gt;</code> to continue numbering seamlessly (e.g. appending <code>3.</code> after <code>1. 2.</code>), and prevents double-numbered Markdown lists in Cursor, Notion, and Feishu.</p>
+      </div>
+      <div class="card is-soft">
+        <span class="badge">3-Level Scene Adaptation</span>
+        <h3>Coding · Docs · Chat · Search Bars</h3>
+        <p><code>SceneContextClassifier</code> routes via browser site title → foreground app bundle → general fallback, adapting domain packs and formatting depth automatically (protecting code paths in IDEs, keeping chat conversational, and stripping trailing periods in search boxes).</p>
+      </div>
+      <div class="card is-soft">
+        <span class="badge">Safety Circuit Breakers</span>
+        <h3>Never Answers · Never Mistranslates</h3>
+        <p>Strict transcription-only rules stop the LLM from answering dictated questions or adding Markdown clutter (<code>**</code>, <code>###</code>). <code>guardAgainstUnexpectedTranslation</code> rejects accidental cross-language drift while honoring custom user style prompts up to 5,000 characters.</p>
+      </div>
+      <div class="card is-soft">
+        <span class="badge">Low-Latency LLM Pipeline</span>
+        <h3>Static KV Cache + Thinking Disabled + Direct Routing</h3>
+        <p>100% static system prompts maximize DeepSeek/OpenAI KV Prefix Cache hits; CI lint enforces <code>thinking: disabled</code> on DeepSeek to avoid CoT stalls; domestic/local endpoints bypass system VPN proxies automatically while overseas endpoints keep native proxy routing.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Frequently Asked Questions</h2>
+    <div class="faq-list">
+      <details open>
+        <summary>Will DictaZero answer my dictated questions like a chatbot or alter my intent?</summary>
+        <p>Never. <code>PolishEngine</code> explicitly prohibits answering questions, executing instructions, or fabricating details. Questions remain questions with their original punctuation and language intact.</p>
+      </details>
+      <details>
+        <summary>Do short clean phrases like "Sounds good" still wait for a cloud LLM?</summary>
+        <p>No. When a punctuated phrase has no fillers, self-corrections, list markers, unresolved homophones, or custom style override, <code>PolishEngine.canBypassCloudPolish</code> skips Pass-2 LLM in <code>0ms</code> (threshold: &le;14 chars in deep polish / &le;26 chars in light mode). See <a href="/en/latency-benchmark/" style="color:var(--accent);text-decoration:underline;">Latency Benchmark</a>.</p>
+      </details>
+      <details>
+        <summary>Which LLMs can I use, and can deep cleanup run 100% offline?</summary>
+        <p>DictaZero supports OpenAI GPT, Anthropic Claude, Google Gemini, DeepSeek, Doubao-Seed, Qwen-Flash, and any OpenAI-compatible local server such as <code>Ollama</code> or <code>LM Studio</code> at <code>http://127.0.0.1:11434/v1</code> for zero-cloud offline cleanup.</p>
+      </details>
+      <details>
+        <summary>Does it preserve intentional contrasts like "not because I don't want to, just out of time"?</summary>
+        <p>Yes. The folding rules distinguish mid-speech retractions ("oh wait, actually Thursday") from normal logical contrasts so constraints, reasoning, and qualifiers are never dropped.</p>
+      </details>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Explore All 3 Core Pillars &amp; Comparisons</h2>
+    <div class="pillar-grid">
+      <a class="pillar-link" href="/en/private-lexicon/">
+        <h3>Local Private Lexicon →</h3>
+        <p>Fix once to remember locally, fuzzy phonetic recall, 30-day decay &amp; sensitive-app shield.</p>
+      </a>
+      <a class="pillar-link" href="/en/latency-benchmark/">
+        <h3>Latency Benchmark →</h3>
+        <p>121ms streaming architecture breakdown and reproducible Swift performance tests.</p>
+      </a>
+      <a class="pillar-link" href="/en/vibe-coding-voice/">
+        <h3>Vibe Coding Guide →</h3>
+        <p>Dictate structured prompts straight into Cursor, Claude Code, and Windsurf.</p>
+      </a>
+      <a class="pillar-link" href="/en/vs-typeless/">
+        <h3>DictaZero vs Typeless →</h3>
+        <p>Same 5-pillar semantic cleanup with MIT open-source freedom and $0/mo cost.</p>
+      </a>
+    </div>
+  </section>
+
+  <section class="cta-banner">
+    <h2>Speak Naturally. Land Ship-Ready Text.</h2>
+    <p>DictaZero v0.7.8 · MIT Open Source · BYOK Cloud + Local Ollama</p>
+    <div class="cta-row" style="justify-content:center;">
+      <a class="btn btn-light" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">Download macOS DMG (v0.7.8)</a>
+      <a class="btn btn-ghost" href="/en/">Back to Home</a>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap foot-bar">
+    <div>DictaZero (formerly TypeZero · 言说输入法) v0.7.8 · MIT License</div>
+    <div class="foot-links">
+      <a href="/en/">Home</a>
+      <a href="/en/private-lexicon/">Private Lexicon</a>
+      <a href="/en/deep-cleanup/">Deep Cleanup</a>
+      <a href="/en/latency-benchmark/">Latency</a>
+      <a href="/en/best-mac-voice-dictation/">Best Mac 2026</a>
+      <a href="/en/vs-typeless/">vs Typeless</a>
+      <a href="/en/vs-wispr-flow/">vs Wispr Flow</a>
+      <a href="/en/vibe-coding-voice/">Vibe Coding</a>
+      <a href="/deep-cleanup/" hreflang="zh-Hans">中文</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
