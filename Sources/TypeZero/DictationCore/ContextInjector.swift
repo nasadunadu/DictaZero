@@ -221,6 +221,43 @@ public final class LiveInputSession: @unchecked Sendable {
         stopPacer(drainQueue: false)
     }
 
+    public struct BackspaceReplacePlan: Equatable {
+        public let backspaceCount: Int
+        public let settleUs: useconds_t
+        public let restoreDelaySeconds: TimeInterval
+        public let slowRichEditor: Bool
+    }
+
+    /// Computes deterministic backspace, settle, and clipboard-restore timings when AX range selection is unavailable,
+    /// avoiding `Shift+Left` modifier swallowing in Electron/Chromium hosts.
+    public static func computeBackspaceReplacePlan(
+        replaceCount: Int,
+        isRichSlowEditor: Bool
+    ) -> BackspaceReplacePlan {
+        let clampedReplace = max(0, replaceCount)
+        let perCharUs = isRichSlowEditor ? 3_500 : 1_200
+        let minSettleUs = isRichSlowEditor ? 50_000 : 40_000
+        let maxSettleUs = isRichSlowEditor ? 650_000 : 200_000
+        let settleUs = useconds_t(min(maxSettleUs, max(minSettleUs, clampedReplace * perCharUs)))
+        let restoreSec = isRichSlowEditor
+            ? min(2.80, max(1.60, Double(clampedReplace) * 0.008 + 1.10))
+            : min(2.20, max(1.05, Double(clampedReplace) * 0.003 + 0.85))
+        return BackspaceReplacePlan(
+            backspaceCount: clampedReplace,
+            settleUs: settleUs,
+            restoreDelaySeconds: restoreSec,
+            slowRichEditor: isRichSlowEditor
+        )
+    }
+
+    func seedEmittedTextForTesting(_ text: String) {
+        stopPacer(drainQueue: true)
+        stateLock.lock()
+        emittedText = text
+        targetConfirmedText = text
+        stateLock.unlock()
+    }
+
     /// Detects when an AX-readable input box (e.g. Antigravity, Cursor, Chrome, Slack) is explicitly empty (`""`)
     /// after we already typed 4+ chars live into it — proving the user already sent/cleared the draft!
     public static func isBoxClearedAfterLiveEmit(
@@ -478,7 +515,7 @@ public final class LiveInputSession: @unchecked Sendable {
         stateLock.unlock()
 
         guard ContextInjector.isAllowedTarget(bundleID: ctx.bundleID, appName: ctx.appName),
-              AXIsProcessTrusted(),
+              ContextInjector.isAXTrustedEffective(),
               ContextInjector.isTargetAppStillFrontmost(for: ctx) else {
             return false
         }
@@ -680,7 +717,7 @@ public final class LiveInputSession: @unchecked Sendable {
     }
 
     private func tickAdaptiveCruiseStep() {
-        guard AXIsProcessTrusted() else { return }
+        guard ContextInjector.isAXTrustedEffective() else { return }
 
         stateLock.lock()
         if isPacerStopped {
@@ -775,7 +812,7 @@ public final class LiveInputSession: @unchecked Sendable {
         stateLock.unlock()
 
         guard ContextInjector.isAllowedTarget(bundleID: ctx.bundleID, appName: ctx.appName),
-              AXIsProcessTrusted() else {
+              ContextInjector.isAXTrustedEffective() else {
             return false
         }
 
@@ -910,7 +947,7 @@ public final class LiveInputSession: @unchecked Sendable {
         let baseRestoreSec: TimeInterval = isRichSlowEditor ? 1.50 : 1.00
 
         guard ContextInjector.isAllowedTarget(bundleID: ctx.bundleID, appName: ctx.appName),
-              AXIsProcessTrusted() else {
+              ContextInjector.isAXTrustedEffective() else {
             ContextInjector.saveToSafetyClipboard(finalText)
             recordFinalizeSummary(branch: "untrusted", emittedChars: alreadyEmitted.count, boxLen: -1)
             ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=untrusted emitted=\(alreadyEmitted.count) final=\(finalText.count)")
@@ -983,7 +1020,7 @@ public final class LiveInputSession: @unchecked Sendable {
                 finalText: finalText
             ) {
                 ContextInjector.sendSelectAllEvent()
-                usleep(isRichSlowEditor ? 55_000 : 20_000)
+                ContextInjector.sleepMicrosecondsEffective(isRichSlowEditor ? 55_000 : 20_000)
                 ContextInjector.pasteViaClipboardPreservingSnapshot(
                     exactPunctMerged,
                     prePasteDelayUs: prePasteUs,
@@ -997,7 +1034,7 @@ public final class LiveInputSession: @unchecked Sendable {
                 finalText: finalText
             ) {
                 ContextInjector.sendSelectAllEvent()
-                usleep(isRichSlowEditor ? 55_000 : 20_000)
+                ContextInjector.sleepMicrosecondsEffective(isRichSlowEditor ? 55_000 : 20_000)
                 ContextInjector.pasteViaClipboardPreservingSnapshot(
                     fuzzyMerged,
                     prePasteDelayUs: prePasteUs,
@@ -1007,7 +1044,7 @@ public final class LiveInputSession: @unchecked Sendable {
                 ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=axFuzzyMergeCmdA emitted=\(alreadyEmitted.count) boxLen=\(boxLen) final=\(finalText.count)")
             } else if Self.isApproximateDraftInBox(boxText: actualValue, alreadyEmitted: alreadyEmitted) {
                 ContextInjector.sendSelectAllEvent()
-                usleep(isRichSlowEditor ? 55_000 : 20_000)
+                ContextInjector.sleepMicrosecondsEffective(isRichSlowEditor ? 55_000 : 20_000)
                 ContextInjector.pasteViaClipboardPreservingSnapshot(
                     finalText,
                     prePasteDelayUs: prePasteUs,
@@ -1052,7 +1089,7 @@ public final class LiveInputSession: @unchecked Sendable {
            !box.isEmpty,
            box.trimmingCharacters(in: .whitespacesAndNewlines) == alreadyEmitted.trimmingCharacters(in: .whitespacesAndNewlines) {
             ContextInjector.sendSelectAllEvent()
-            usleep(isRichSlowEditor ? 55_000 : 20_000)
+            ContextInjector.sleepMicrosecondsEffective(isRichSlowEditor ? 55_000 : 20_000)
             ContextInjector.pasteViaClipboardPreservingSnapshot(
                 finalText,
                 prePasteDelayUs: prePasteUs,
@@ -1074,11 +1111,11 @@ public final class LiveInputSession: @unchecked Sendable {
                 recordFinalizeSummary(branch: "diffAppend", emittedChars: alreadyEmitted.count, boxLen: boxLen)
                 ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=diffAppend emitted=\(alreadyEmitted.count) boxLen=\(boxLen) suffix=\(diff.replacementSuffix.count)")
             } else if diff.replacementSuffix.isEmpty {
-                ContextInjector.sendCleanBackspaces(count: diff.replaceCount)
+                ContextInjector.sendCleanBackspaces(count: diff.replaceCount, slowRichEditor: isRichSlowEditor)
                 recordFinalizeSummary(branch: "diffTrimBackspace", emittedChars: alreadyEmitted.count, boxLen: boxLen)
                 ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=diffTrimBackspace emitted=\(alreadyEmitted.count) boxLen=\(boxLen) replace=\(diff.replaceCount)")
             } else if ContextInjector.trySelectTrailingCharactersViaAX(count: diff.replaceCount) {
-                usleep(20_000)
+                ContextInjector.sleepMicrosecondsEffective(20_000)
                 ContextInjector.pasteViaClipboardPreservingSnapshot(
                     diff.replacementSuffix,
                     prePasteDelayUs: prePasteUs,
@@ -1105,40 +1142,26 @@ public final class LiveInputSession: @unchecked Sendable {
                     ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=abortedCopyTimeoutEmptyBox emitted=\(alreadyEmitted.count) boxLen=\(boxLen) final=\(finalText.count)")
                     return true
                 } else {
-                    ContextInjector.selectLeftCharacters(count: diff.replaceCount, slowRichEditor: isRichSlowEditor)
-                    let perCharUs = isRichSlowEditor ? 3_500 : 700
-                    let maxSettleUs = isRichSlowEditor ? 650_000 : 160_000
-                    let settleUs = min(maxSettleUs, max(35_000, diff.replaceCount * perCharUs))
-                    usleep(useconds_t(settleUs))
-                    let restoreSec = isRichSlowEditor
-                        ? min(2.80, max(1.60, Double(diff.replaceCount) * 0.008 + 1.10))
-                        : max(1.05, Double(diff.replaceCount) * 0.003 + 0.85)
-                    ContextInjector.pasteViaClipboardPreservingSnapshot(
-                        diff.replacementSuffix,
-                        prePasteDelayUs: prePasteUs,
-                        restoreDelaySeconds: restoreSec
+                    performBackspaceReplace(
+                        diff: diff,
+                        ctx: ctx,
+                        alreadyEmitted: alreadyEmitted,
+                        boxLen: boxLen,
+                        isRichSlowEditor: isRichSlowEditor,
+                        prePasteUs: prePasteUs,
+                        fallbackReason: probe.reason
                     )
-                    recordFinalizeSummary(branch: "shiftLeftFallback_\(probe.reason)", emittedChars: alreadyEmitted.count, boxLen: boxLen)
-                    ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=shiftLeftFallback(\(probe.reason)) emitted=\(alreadyEmitted.count) boxLen=\(boxLen) common=\(diff.commonPrefixCount) replace=\(diff.replaceCount) suffix=\(diff.replacementSuffix.count) settleMs=\(settleUs / 1000) restoreMs=\(Int(restoreSec * 1000))")
                 }
             } else {
-                ContextInjector.selectLeftCharacters(count: diff.replaceCount, slowRichEditor: isRichSlowEditor)
-                // Give rich-text editors (e.g. WeChat Qt compose box) ample time to drain queued Shift+Left events before Cmd+V,
-                // AND keep the clipboard populated long enough so restore NEVER races ahead of delayed Cmd+V execution!
-                let perCharUs = isRichSlowEditor ? 3_500 : 700
-                let maxSettleUs = isRichSlowEditor ? 650_000 : 160_000
-                let settleUs = min(maxSettleUs, max(35_000, diff.replaceCount * perCharUs))
-                usleep(useconds_t(settleUs))
-                let restoreSec = isRichSlowEditor
-                    ? min(2.80, max(1.60, Double(diff.replaceCount) * 0.008 + 1.10))
-                    : max(1.05, Double(diff.replaceCount) * 0.003 + 0.85)
-                ContextInjector.pasteViaClipboardPreservingSnapshot(
-                    diff.replacementSuffix,
-                    prePasteDelayUs: prePasteUs,
-                    restoreDelaySeconds: restoreSec
+                performBackspaceReplace(
+                    diff: diff,
+                    ctx: ctx,
+                    alreadyEmitted: alreadyEmitted,
+                    boxLen: boxLen,
+                    isRichSlowEditor: isRichSlowEditor,
+                    prePasteUs: prePasteUs,
+                    fallbackReason: nil
                 )
-                recordFinalizeSummary(branch: "shiftLeft", emittedChars: alreadyEmitted.count, boxLen: boxLen)
-                ContextInjector.appendInjectionTrace("finalize app=\(ctx.bundleID) branch=shiftLeft emitted=\(alreadyEmitted.count) boxLen=\(boxLen) common=\(diff.commonPrefixCount) replace=\(diff.replaceCount) suffix=\(diff.replacementSuffix.count) settleMs=\(settleUs / 1000) restoreMs=\(Int(restoreSec * 1000))")
             }
         }
         stateLock.lock()
@@ -1146,6 +1169,37 @@ public final class LiveInputSession: @unchecked Sendable {
         targetConfirmedText = finalText
         stateLock.unlock()
         return true
+    }
+
+    private func performBackspaceReplace(
+        diff: (commonPrefixCount: Int, replaceCount: Int, replacementSuffix: String),
+        ctx: ActiveScreenContext,
+        alreadyEmitted: String,
+        boxLen: Int,
+        isRichSlowEditor: Bool,
+        prePasteUs: useconds_t,
+        fallbackReason: String?
+    ) {
+        let plan = Self.computeBackspaceReplacePlan(
+            replaceCount: diff.replaceCount,
+            isRichSlowEditor: isRichSlowEditor
+        )
+        // Electron/Chromium editors frequently swallow `.maskShift` on synthetic `Shift+Left` CGEvents,
+        // leaving old draft characters stranded to the right of the cursor after `Cmd+V`.
+        // Deterministic `Backspace x replaceCount` + settle + paste guarantees trailing replacement.
+        ContextInjector.sendCleanBackspaces(count: plan.backspaceCount, slowRichEditor: plan.slowRichEditor)
+        ContextInjector.sleepMicrosecondsEffective(plan.settleUs)
+        ContextInjector.pasteViaClipboardPreservingSnapshot(
+            diff.replacementSuffix,
+            prePasteDelayUs: prePasteUs,
+            restoreDelaySeconds: plan.restoreDelaySeconds
+        )
+        let summaryBranch = fallbackReason.map { "backspaceReplaceFallback_\($0)" } ?? "backspaceReplace"
+        let traceBranch = fallbackReason.map { "backspaceReplaceFallback(\($0))" } ?? "backspaceReplace"
+        recordFinalizeSummary(branch: summaryBranch, emittedChars: alreadyEmitted.count, boxLen: boxLen)
+        ContextInjector.appendInjectionTrace(
+            "finalize app=\(ctx.bundleID) branch=\(traceBranch) emitted=\(alreadyEmitted.count) boxLen=\(boxLen) common=\(diff.commonPrefixCount) replace=\(diff.replaceCount) suffix=\(diff.replacementSuffix.count) settleMs=\(plan.settleUs / 1000) restoreMs=\(Int(plan.restoreDelaySeconds * 1000))"
+        )
     }
 
     private static func stripTrailingPunctuation(_ s: String) -> String {
@@ -1282,6 +1336,38 @@ public final class LiveInputSession: @unchecked Sendable {
 }
 
 public enum ContextInjector {
+    struct ContextInjectionTestHooks {
+        var isAccessibilityTrusted: (() -> Bool)? = nil
+        var isTargetAppFrontmost: ((_ context: ActiveScreenContext) -> Bool)? = nil
+        var hasExplicitNonEditableFocus: (() -> Bool)? = nil
+        var isLikelyEditableFocus: (() -> Bool)? = nil
+        var readFocusedValue: (() -> String?)? = nil
+        var trySelectTrailingViaAX: ((_ count: Int) -> Bool)? = nil
+        var tryAtomicSelectAllCopyReplace: ((_ alreadyEmitted: String, _ finalText: String) -> (succeeded: Bool, reason: String))? = nil
+        var onSendCleanBackspaces: ((_ count: Int, _ slowRichEditor: Bool) -> Void)? = nil
+        var onSelectLeftCharacters: ((_ count: Int, _ slowRichEditor: Bool) -> Void)? = nil
+        var onPasteText: ((_ text: String, _ prePasteDelayUs: useconds_t, _ restoreDelaySeconds: TimeInterval) -> Void)? = nil
+        var onSendSelectAll: (() -> Void)? = nil
+        var onTypeCleanUnicode: ((_ text: String) -> Void)? = nil
+        var onSaveSafetyClipboard: ((_ text: String) -> Void)? = nil
+        var sleepMicroseconds: ((_ us: useconds_t) -> Void)? = nil
+    }
+
+    nonisolated(unsafe) static var injectionTestHooks: ContextInjectionTestHooks? = nil
+
+    static func isAXTrustedEffective() -> Bool {
+        injectionTestHooks?.isAccessibilityTrusted?() ?? AXIsProcessTrusted()
+    }
+
+    static func sleepMicrosecondsEffective(_ us: useconds_t) {
+        guard us > 0 else { return }
+        if let hook = injectionTestHooks?.sleepMicroseconds {
+            hook(us)
+        } else {
+            usleep(us)
+        }
+    }
+
     public static func isAccessibilityTrusted(promptIfNeeded: Bool = false) -> Bool {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: promptIfNeeded] as CFDictionary
         return AXIsProcessTrustedWithOptions(options)
@@ -1298,6 +1384,9 @@ public enum ContextInjector {
         for context: ActiveScreenContext,
         currentFrontApp: (pid: pid_t, bundleID: String)? = nil
     ) -> Bool {
+        if currentFrontApp == nil, let hook = injectionTestHooks?.isTargetAppFrontmost {
+            return hook(context)
+        }
         if context.targetPID == 0 && context.bundleID.isEmpty {
             return true
         }
@@ -1321,6 +1410,9 @@ public enum ContextInjector {
     /// Returns `true` ONLY when macOS Accessibility positively identifies the current focus as Finder or an explicit
     /// non-editable UI control (`AXDesktop`, `AXButton`, `AXImage`, `AXToolbar`), without penalizing Qt/Electron/Canvas windows.
     public static func hasExplicitNonEditableFocusNow() -> Bool {
+        if let hook = injectionTestHooks?.hasExplicitNonEditableFocus {
+            return hook()
+        }
         guard let frontApp = NSWorkspace.shared.frontmostApplication else { return false }
         if frontApp.bundleIdentifier == "com.apple.finder" {
             return true
@@ -1354,6 +1446,9 @@ public enum ContextInjector {
 
     /// Reads the live string value of the currently focused input box (works across Cocoa & Chromium/Electron)
     public static func readCurrentFocusedValue() -> String? {
+        if let hook = injectionTestHooks?.readFocusedValue {
+            return hook()
+        }
         guard AXIsProcessTrusted(),
               let frontApp = NSWorkspace.shared.frontmostApplication,
               isAllowedTarget(bundleID: frontApp.bundleIdentifier ?? "", appName: frontApp.localizedName ?? "") else {
@@ -1658,20 +1753,38 @@ public enum ContextInjector {
     }
 
     public static func isLikelyEditableFocusNow() -> Bool {
+        if let hook = injectionTestHooks?.isLikelyEditableFocus {
+            return hook()
+        }
         return captureCurrentContext().hasFocusedTextInput
     }
 
     public static func saveToSafetyClipboard(_ text: String) {
         guard !text.isEmpty else { return }
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(text, forType: .string)
+        if let hook = injectionTestHooks?.onSaveSafetyClipboard {
+            hook(text)
+            return
+        }
+        saveToSafetyClipboard(text, on: .general)
+    }
+
+    static func saveToSafetyClipboard(_ text: String, on pasteboard: NSPasteboard) {
+        guard !text.isEmpty else { return }
+        let pbKey = pasteboard.name.rawValue
+        clipboardRestoreLock.lock()
+        nextClipboardRestoreGeneration &+= 1
+        if let existing = pendingClipboardRestores.removeValue(forKey: pbKey) {
+            existing.workItem?.cancel()
+        }
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        clipboardRestoreLock.unlock()
     }
 
     // MARK: - Zero-Modifier Unicode Streaming Delta (Works in Electron/Antigravity/Chrome/Cocoa)
 
     public static func applyCleanUnicodeDelta(from oldText: String, to newText: String) {
-        guard AXIsProcessTrusted(), oldText != newText else { return }
+        guard isAXTrustedEffective(), oldText != newText else { return }
 
         let oldChars = Array(oldText)
         let newChars = Array(newText)
@@ -1704,26 +1817,39 @@ public enum ContextInjector {
 
     /// Explicitly sets `CGEventFlags(rawValue: 0)` to wipe `.maskSecondaryFn`, `.maskAlternate`, and `.maskCommand`
     /// so held Fn/Option keys NEVER turn Backspace into Forward-Delete or Word-Delete!
-    public static func sendCleanBackspaces(count: Int) {
-        guard count > 0, AXIsProcessTrusted() else { return }
+    public static func sendCleanBackspaces(count: Int, slowRichEditor: Bool = false) {
+        guard count > 0, isAXTrustedEffective() else { return }
+        if let hook = injectionTestHooks?.onSendCleanBackspaces {
+            hook(count, slowRichEditor)
+            return
+        }
         PetVoiceBridge.shared.enqueueBackspaces(count)
         let source = CGEventSource(stateID: .privateState)
         let deleteKey = CGKeyCode(kVK_Delete)
+        let batchSize = slowRichEditor ? 6 : 10
+        let batchPauseUs: useconds_t = slowRichEditor ? 2_500 : 1_500
         for i in 0..<count {
             if let down = CGEvent(keyboardEventSource: source, virtualKey: deleteKey, keyDown: true),
                let up = CGEvent(keyboardEventSource: source, virtualKey: deleteKey, keyDown: false) {
                 stampAndPost(down, up, flags: CGEventFlags(rawValue: 0))
             }
-            // Prevent macOS CGEventTap ring-buffer overflow when backspacing long >20 char clauses
-            if i > 0 && i % 14 == 0 {
-                usleep(1_200)
+            if slowRichEditor && count > 1 && i < count - 1 {
+                usleep(600)
+            }
+            // Prevent macOS CGEventTap ring-buffer overflow & Qt/Electron key-queue drops on multi-char backspaces.
+            if i > 0 && i % batchSize == 0 {
+                usleep(batchPauseUs)
             }
         }
     }
 
     /// Instant Cmd+A selection for zero-flicker atomic morph when input box contains only the streamed draft.
     public static func sendSelectAllEvent() {
-        guard AXIsProcessTrusted() else { return }
+        guard isAXTrustedEffective() else { return }
+        if let hook = injectionTestHooks?.onSendSelectAll {
+            hook()
+            return
+        }
         let source = CGEventSource(stateID: .privateState)
         let aKey = CGKeyCode(kVK_ANSI_A)
         if let down = CGEvent(keyboardEventSource: source, virtualKey: aKey, keyDown: true),
@@ -1779,9 +1905,13 @@ public enum ContextInjector {
     /// Attempts zero-keystroke, sub-millisecond selection of the trailing `count` characters via macOS Accessibility API.
     /// Reads back `kAXSelectedTextRangeAttribute` to confirm the target editor actually honored the range update.
     public static func trySelectTrailingCharactersViaAX(count: Int) -> Bool {
-        guard count > 0,
-              AXIsProcessTrusted(),
-              let frontApp = NSWorkspace.shared.frontmostApplication,
+        guard count > 0, isAXTrustedEffective() else {
+            return false
+        }
+        if let hook = injectionTestHooks?.trySelectTrailingViaAX {
+            return hook(count)
+        }
+        guard let frontApp = NSWorkspace.shared.frontmostApplication,
               isAllowedTarget(bundleID: frontApp.bundleIdentifier ?? "", appName: frontApp.localizedName ?? "") else {
             return false
         }
@@ -1839,9 +1969,14 @@ public enum ContextInjector {
         return false
     }
 
-    /// Highlights the streamed draft via Shift+Left Arrow so Cmd+V replaces it in one atomic frame without backspace flicker.
+    /// Legacy helper retained only for API stability; `finalizeAfterKeyRelease` now uses deterministic `sendCleanBackspaces`
+    /// because Electron/Chromium editors swallow `.maskShift` on synthetic `Shift+Left` CGEvents.
     public static func selectLeftCharacters(count: Int, slowRichEditor: Bool = false) {
-        guard count > 0, AXIsProcessTrusted() else { return }
+        guard count > 0, isAXTrustedEffective() else { return }
+        if let hook = injectionTestHooks?.onSelectLeftCharacters {
+            hook(count, slowRichEditor)
+            return
+        }
         let source = CGEventSource(stateID: .privateState)
         let leftArrow = CGKeyCode(kVK_LeftArrow)
         let batchSize = slowRichEditor ? 10 : 14
@@ -1904,7 +2039,11 @@ public enum ContextInjector {
     }
 
     public static func typeCleanUnicode(_ text: String) {
-        guard !text.isEmpty, AXIsProcessTrusted() else { return }
+        guard !text.isEmpty, isAXTrustedEffective() else { return }
+        if let hook = injectionTestHooks?.onTypeCleanUnicode {
+            hook(text)
+            return
+        }
         PetVoiceBridge.shared.enqueueTypedText(text)
         let lines = text.components(separatedBy: "\n")
         for (lineIdx, line) in lines.enumerated() {
@@ -2072,20 +2211,225 @@ public enum ContextInjector {
         pasteboard.writeObjects(restored)
     }
 
+    private struct PendingClipboardRestore {
+        var generation: UInt64
+        var pasteboardRawName: String
+        var originalSnapshot: PasteboardSnapshot
+        var lastWrittenChangeCount: Int
+        var restoreDelaySeconds: TimeInterval
+        var workItem: DispatchWorkItem?
+    }
+
+    private static let clipboardRestoreLock = NSLock()
+    nonisolated(unsafe) private static var pendingClipboardRestores: [String: PendingClipboardRestore] = [:]
+    nonisolated(unsafe) private static var nextClipboardRestoreGeneration: UInt64 = 0
+    nonisolated(unsafe) private static var cancelPendingRestoreCount: Int = 0
+    nonisolated(unsafe) private static var reschedulePendingRestoreCount: Int = 0
+
+    static var cancelPendingClipboardRestoreCallCountForTesting: Int {
+        clipboardRestoreLock.lock()
+        defer { clipboardRestoreLock.unlock() }
+        return cancelPendingRestoreCount
+    }
+
+    static var reschedulePendingClipboardRestoreCallCountForTesting: Int {
+        clipboardRestoreLock.lock()
+        defer { clipboardRestoreLock.unlock() }
+        return reschedulePendingRestoreCount
+    }
+
+    static func hasPendingClipboardRestore(on pasteboard: NSPasteboard = .general) -> Bool {
+        clipboardRestoreLock.lock()
+        defer { clipboardRestoreLock.unlock() }
+        return pendingClipboardRestores[pasteboard.name.rawValue]?.workItem != nil
+    }
+
+    static func hasPreservedClipboardSnapshot(on pasteboard: NSPasteboard = .general) -> Bool {
+        clipboardRestoreLock.lock()
+        defer { clipboardRestoreLock.unlock() }
+        return pendingClipboardRestores[pasteboard.name.rawValue] != nil
+    }
+
+    /// Cancels any scheduled clipboard-restore work item before a new dictation session or a new clipboard paste
+    /// overwrites the pasteboard, preventing a prior utterance's timer from firing mid-sentence during rapid speech.
+    /// When `clearPreservedSnapshot` is `false` and the pasteboard still holds our prior dictated payload,
+    /// the earliest pre-dictation user clipboard snapshot stays preserved until the final utterance settles.
+    public static func cancelPendingClipboardRestore(
+        on pasteboard: NSPasteboard = .general,
+        clearPreservedSnapshot: Bool = false
+    ) {
+        let key = pasteboard.name.rawValue
+        clipboardRestoreLock.lock()
+        cancelPendingRestoreCount += 1
+        nextClipboardRestoreGeneration &+= 1
+        if var entry = pendingClipboardRestores[key] {
+            entry.workItem?.cancel()
+            entry.workItem = nil
+            if clearPreservedSnapshot || pasteboard.changeCount != entry.lastWrittenChangeCount {
+                pendingClipboardRestores.removeValue(forKey: key)
+            } else {
+                entry.generation = nextClipboardRestoreGeneration
+                pendingClipboardRestores[key] = entry
+            }
+        }
+        clipboardRestoreLock.unlock()
+    }
+
+    /// Reschedules restoration of a preserved pre-dictation clipboard snapshot if a new dictation session
+    /// cancelled the prior timer and then ended or cancelled without pasting via the clipboard.
+    public static func reschedulePendingClipboardRestoreIfNeeded(
+        on pasteboard: NSPasteboard = .general,
+        delaySeconds: TimeInterval? = nil,
+        enforceMinimumRestoreDelay: Bool = true
+    ) {
+        let key = pasteboard.name.rawValue
+        clipboardRestoreLock.lock()
+        reschedulePendingRestoreCount += 1
+        guard var entry = pendingClipboardRestores[key], entry.workItem == nil else {
+            clipboardRestoreLock.unlock()
+            return
+        }
+        guard pasteboard.changeCount == entry.lastWrittenChangeCount else {
+            pendingClipboardRestores.removeValue(forKey: key)
+            clipboardRestoreLock.unlock()
+            return
+        }
+        nextClipboardRestoreGeneration &+= 1
+        let gen = nextClipboardRestoreGeneration
+        entry.generation = gen
+        let requestedDelay = delaySeconds ?? entry.restoreDelaySeconds
+        let effectiveDelay = enforceMinimumRestoreDelay ? max(0.85, requestedDelay) : max(0.01, requestedDelay)
+        entry.restoreDelaySeconds = effectiveDelay
+        pendingClipboardRestores[key] = entry
+        let scheduled = stagePendingClipboardRestoreLocked(
+            pbKey: key,
+            generation: gen,
+            pasteboard: pasteboard,
+            writtenChangeCount: entry.lastWrittenChangeCount,
+            delaySeconds: effectiveDelay
+        )
+        clipboardRestoreLock.unlock()
+        if let scheduled {
+            DispatchQueue.main.asyncAfter(deadline: .now() + scheduled.delay, execute: scheduled.workItem)
+        }
+    }
+
+    private static func executePendingClipboardRestore(pasteboardRawName: String, generation: UInt64) {
+        clipboardRestoreLock.lock()
+        guard let pending = pendingClipboardRestores[pasteboardRawName],
+              pending.generation == generation else {
+            clipboardRestoreLock.unlock()
+            return
+        }
+        pendingClipboardRestores.removeValue(forKey: pasteboardRawName)
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name(pasteboardRawName))
+        let currentCC = pasteboard.changeCount
+        guard currentCC == pending.lastWrittenChangeCount else {
+            clipboardRestoreLock.unlock()
+            appendInjectionTrace("pasteRestore skipped=changeCountMoved expected=\(pending.lastWrittenChangeCount) actual=\(currentCC)")
+            return
+        }
+        if pending.originalSnapshot.wasOriginallyEmpty || !pending.originalSnapshot.items.isEmpty {
+            restorePasteboardSnapshot(pasteboard, snapshot: pending.originalSnapshot)
+        }
+        let shouldNotifyIncomplete = !pending.originalSnapshot.isComplete
+        clipboardRestoreLock.unlock()
+
+        if shouldNotifyIncomplete {
+            NotificationCenter.default.post(name: incompleteClipboardRestoreNotification, object: nil)
+        }
+    }
+
+    private static func stagePendingClipboardRestoreLocked(
+        pbKey: String,
+        generation: UInt64,
+        pasteboard: NSPasteboard,
+        writtenChangeCount: Int,
+        delaySeconds: TimeInterval
+    ) -> (workItem: DispatchWorkItem, delay: TimeInterval)? {
+        guard var currentEntry = pendingClipboardRestores[pbKey],
+              currentEntry.generation == generation,
+              pasteboard.changeCount == writtenChangeCount else {
+            return nil
+        }
+        let workItem = DispatchWorkItem {
+            executePendingClipboardRestore(pasteboardRawName: pbKey, generation: generation)
+        }
+        currentEntry.workItem = workItem
+        pendingClipboardRestores[pbKey] = currentEntry
+        return (workItem, delaySeconds)
+    }
+
+    private static func captureOrPreserveOriginalSnapshotLocked(
+        pasteboard: NSPasteboard,
+        pbKey: String
+    ) -> (snapshot: PasteboardSnapshot, reusedExisting: Bool, previousEntry: PendingClipboardRestore?) {
+        let existing = pendingClipboardRestores[pbKey]
+        existing?.workItem?.cancel()
+        if let existing, pasteboard.changeCount == existing.lastWrittenChangeCount {
+            return (existing.originalSnapshot, true, existing)
+        }
+        pendingClipboardRestores.removeValue(forKey: pbKey)
+        return (capturePasteboardSnapshot(pasteboard), false, nil)
+    }
+
+    private static func writePasteboardAndStagePendingRestoreLocked(
+        _ text: String,
+        pasteboard: NSPasteboard,
+        pbKey: String,
+        savedSnapshot: PasteboardSnapshot,
+        restoreDelaySeconds: TimeInterval
+    ) -> (generation: UInt64, writtenChangeCount: Int) {
+        nextClipboardRestoreGeneration &+= 1
+        let writeGen = nextClipboardRestoreGeneration
+        pendingClipboardRestores[pbKey]?.workItem?.cancel()
+        pasteboard.clearContents()
+        if !pasteboard.setString(text, forType: .string) {
+            _ = pasteboard.writeObjects([text as NSString])
+        }
+        let writtenChangeCount = pasteboard.changeCount
+        pendingClipboardRestores[pbKey] = PendingClipboardRestore(
+            generation: writeGen,
+            pasteboardRawName: pbKey,
+            originalSnapshot: savedSnapshot,
+            lastWrittenChangeCount: writtenChangeCount,
+            restoreDelaySeconds: restoreDelaySeconds,
+            workItem: nil
+        )
+        return (writeGen, writtenChangeCount)
+    }
+
+    private static func abortAtomicProbeAndRestoreClipboard(
+        pasteboard: NSPasteboard,
+        pbKey: String,
+        savedSnapshot: PasteboardSnapshot
+    ) {
+        sendRightArrowEvent()
+        clipboardRestoreLock.lock()
+        nextClipboardRestoreGeneration &+= 1
+        pendingClipboardRestores.removeValue(forKey: pbKey)
+        restorePasteboardSnapshot(pasteboard, snapshot: savedSnapshot)
+        clipboardRestoreLock.unlock()
+        usleep(18_000)
+    }
+
     /// Zero-rewind atomic replacement for rich editors (like WeChat 4.0 Qt) that hide `kAXValueAttribute`:
-    /// 1. Snapshots user's original clipboard.
+    /// 1. Snapshots user's original clipboard (or preserves earliest snapshot across rapid consecutive utterances).
     /// 2. Sends `Cmd+A` (1 instant key, zero backwards selection animation) + `Cmd+C` and polls `changeCount` up to 220ms.
     /// 3. Verifies no images/files/attachments exist and merges `finalText` safely (preserving any earlier user-typed prefix).
     /// 4. Writes merged text, waits `prePasteDelayUs`, sends `Cmd+V` while the full box is already selected (1-frame swap!).
-    /// 5. Restores the original clipboard after `restoreDelaySeconds` only if `changeCount` hasn't moved.
+    /// 5. Restores the original clipboard after `restoreDelaySeconds` only if generation & `changeCount` haven't moved.
     public static func tryAtomicSelectAllCopyReplace(
         alreadyEmitted: String,
         finalText: String,
         prePasteDelayUs: useconds_t = 55_000,
         restoreDelaySeconds: TimeInterval = 1.50
     ) -> (succeeded: Bool, reason: String) {
-        guard !finalText.isEmpty, AXIsProcessTrusted() else {
+        guard !finalText.isEmpty, isAXTrustedEffective() else {
             return (false, "untrusted")
+        }
+        if let hook = injectionTestHooks?.tryAtomicSelectAllCopyReplace {
+            return hook(alreadyEmitted, finalText)
         }
         if let front = NSWorkspace.shared.frontmostApplication,
            !isAllowedTarget(bundleID: front.bundleIdentifier ?? "", appName: front.localizedName ?? "") {
@@ -2093,7 +2437,19 @@ public enum ContextInjector {
         }
 
         let pasteboard = NSPasteboard.general
-        let savedSnapshot = capturePasteboardSnapshot(pasteboard)
+        let pbKey = pasteboard.name.rawValue
+        clipboardRestoreLock.lock()
+        nextClipboardRestoreGeneration &+= 1
+        let prepGen = nextClipboardRestoreGeneration
+        let prep = captureOrPreserveOriginalSnapshotLocked(pasteboard: pasteboard, pbKey: pbKey)
+        let savedSnapshot = prep.snapshot
+        if prep.reusedExisting, var preserved = prep.previousEntry {
+            preserved.workItem = nil
+            preserved.generation = prepGen
+            pendingClipboardRestores[pbKey] = preserved
+        }
+        clipboardRestoreLock.unlock()
+
         if !savedSnapshot.isComplete {
             return (false, "largeOrPromiseClipboardGuard")
         }
@@ -2121,9 +2477,7 @@ public enum ContextInjector {
 
         let copiedTypes: [String] = (pasteboard.pasteboardItems ?? []).flatMap { $0.types.map(\.rawValue) }
         if pasteboardContainsNonTextRichObject(typeNames: copiedTypes) {
-            sendRightArrowEvent()
-            restorePasteboardSnapshot(pasteboard, snapshot: savedSnapshot)
-            usleep(18_000)
+            abortAtomicProbeAndRestoreClipboard(pasteboard: pasteboard, pbKey: pbKey, savedSnapshot: savedSnapshot)
             return (false, "richMediaGuard")
         }
 
@@ -2133,20 +2487,23 @@ public enum ContextInjector {
                 alreadyEmitted: alreadyEmitted,
                 finalText: finalText
               ) else {
-            sendRightArrowEvent()
-            restorePasteboardSnapshot(pasteboard, snapshot: savedSnapshot)
-            usleep(18_000)
+            abortAtomicProbeAndRestoreClipboard(pasteboard: pasteboard, pbKey: pbKey, savedSnapshot: savedSnapshot)
             return (false, "noMatch")
         }
 
-        pasteboard.clearContents()
-        if !pasteboard.setString(merged, forType: .string) {
-            _ = pasteboard.writeObjects([merged as NSString])
-        }
-        let writtenChangeCount = pasteboard.changeCount
+        let safeRestoreDelay = max(1.35, restoreDelaySeconds)
+        clipboardRestoreLock.lock()
+        let writeState = writePasteboardAndStagePendingRestoreLocked(
+            merged,
+            pasteboard: pasteboard,
+            pbKey: pbKey,
+            savedSnapshot: savedSnapshot,
+            restoreDelaySeconds: safeRestoreDelay
+        )
+        clipboardRestoreLock.unlock()
 
         if prePasteDelayUs > 0 {
-            usleep(prePasteDelayUs)
+            sleepMicrosecondsEffective(prePasteDelayUs)
         }
 
         let source = CGEventSource(stateID: .privateState)
@@ -2156,13 +2513,17 @@ public enum ContextInjector {
             stampAndPost(keyDown, keyUp, flags: .maskCommand)
         }
 
-        let safeRestoreDelay = max(1.35, restoreDelaySeconds)
-        DispatchQueue.main.asyncAfter(deadline: .now() + safeRestoreDelay) {
-            guard pasteboard.changeCount == writtenChangeCount else {
-                appendInjectionTrace("cmdACopyRestore skipped=changeCountMoved expected=\(writtenChangeCount) actual=\(pasteboard.changeCount)")
-                return
-            }
-            restorePasteboardSnapshot(pasteboard, snapshot: savedSnapshot)
+        clipboardRestoreLock.lock()
+        let scheduled = stagePendingClipboardRestoreLocked(
+            pbKey: pbKey,
+            generation: writeState.generation,
+            pasteboard: pasteboard,
+            writtenChangeCount: writeState.writtenChangeCount,
+            delaySeconds: safeRestoreDelay
+        )
+        clipboardRestoreLock.unlock()
+        if let scheduled {
+            DispatchQueue.main.asyncAfter(deadline: .now() + scheduled.delay, execute: scheduled.workItem)
         }
 
         return (true, merged == finalText ? "exactFull" : "mergedPrefix")
@@ -2185,60 +2546,116 @@ public enum ContextInjector {
 
     /// Universal 100% reliable clipboard paste with snapshot restoration (works in WeChat Qt, Electron, Web, and native editors).
     /// - Waits `prePasteDelayUs` after setting `NSPasteboard` so macOS `pboard` and Qt `QCocoaClipboard` see the new `changeCount` before `Cmd+V`.
-    /// - Waits `restoreDelaySeconds` (default >= 1.0s) and verifies `changeCount` hasn't moved before restoring the user's previous clipboard,
-    ///   eliminating the race where slow rich-text editors (WeChat) paste the restored old clipboard instead of the dictated text!
+    /// - Uses a cancellable generation-tagged `DispatchWorkItem` and preserves the earliest user clipboard snapshot across rapid consecutive utterances.
     public static func pasteViaClipboardPreservingSnapshot(
         _ text: String,
         prePasteDelayUs: useconds_t = 35_000,
         restoreDelaySeconds: TimeInterval = 1.00
     ) {
-        guard !text.isEmpty, AXIsProcessTrusted() else { return }
-        if let front = NSWorkspace.shared.frontmostApplication,
+        pasteViaClipboardPreservingSnapshot(
+            text,
+            prePasteDelayUs: prePasteDelayUs,
+            restoreDelaySeconds: restoreDelaySeconds,
+            pasteboard: .general,
+            postSyntheticKeyEvent: true,
+            enforceMinimumRestoreDelay: true
+        )
+    }
+
+    static func pasteViaClipboardPreservingSnapshot(
+        _ text: String,
+        prePasteDelayUs: useconds_t = 35_000,
+        restoreDelaySeconds: TimeInterval = 1.00,
+        pasteboard: NSPasteboard,
+        postSyntheticKeyEvent: Bool,
+        enforceMinimumRestoreDelay: Bool
+    ) {
+        guard !text.isEmpty, isAXTrustedEffective() else { return }
+        if let hook = injectionTestHooks?.onPasteText {
+            hook(text, prePasteDelayUs, restoreDelaySeconds)
+            return
+        }
+        if postSyntheticKeyEvent,
+           let front = NSWorkspace.shared.frontmostApplication,
            !isAllowedTarget(bundleID: front.bundleIdentifier ?? "", appName: front.localizedName ?? "") {
             return
         }
 
-        let pasteboard = NSPasteboard.general
-        let savedSnapshot = capturePasteboardSnapshot(pasteboard)
+        let pbKey = pasteboard.name.rawValue
+        clipboardRestoreLock.lock()
+        let prep = captureOrPreserveOriginalSnapshotLocked(pasteboard: pasteboard, pbKey: pbKey)
+        let savedSnapshot = prep.snapshot
 
-        if !savedSnapshot.isComplete {
-            if shouldUseDirectUnicodeForIncompleteClipboard(text) {
-                appendInjectionTrace("pasteFallback reason=incompleteClipboardDirectShort chars=\(text.count)")
-                typeRawUnicodeLine(text)
-                return
+        if !savedSnapshot.isComplete && shouldUseDirectUnicodeForIncompleteClipboard(text) {
+            var scheduledResume: (workItem: DispatchWorkItem, delay: TimeInterval)? = nil
+            if prep.reusedExisting, var preserved = prep.previousEntry {
+                nextClipboardRestoreGeneration &+= 1
+                let resumeGen = nextClipboardRestoreGeneration
+                preserved.generation = resumeGen
+                let resumeDelay = enforceMinimumRestoreDelay
+                    ? max(0.85, preserved.restoreDelaySeconds)
+                    : max(0.01, preserved.restoreDelaySeconds)
+                preserved.restoreDelaySeconds = resumeDelay
+                pendingClipboardRestores[pbKey] = preserved
+                scheduledResume = stagePendingClipboardRestoreLocked(
+                    pbKey: pbKey,
+                    generation: resumeGen,
+                    pasteboard: pasteboard,
+                    writtenChangeCount: preserved.lastWrittenChangeCount,
+                    delaySeconds: resumeDelay
+                )
             }
-            appendInjectionTrace("pasteFallback reason=incompleteClipboardLongCmdV chars=\(text.count) partialItems=\(savedSnapshot.items.count)")
+            clipboardRestoreLock.unlock()
+            if let scheduledResume {
+                DispatchQueue.main.asyncAfter(deadline: .now() + scheduledResume.delay, execute: scheduledResume.workItem)
+            }
+            appendInjectionTrace("pasteFallback reason=incompleteClipboardDirectShort chars=\(text.count)")
+            typeRawUnicodeLine(text)
+            return
         }
 
-        pasteboard.clearContents()
-        if !pasteboard.setString(text, forType: .string) {
-            _ = pasteboard.writeObjects([text as NSString])
+        let shouldLogIncompleteLong = !savedSnapshot.isComplete
+        let partialItemCount = savedSnapshot.items.count
+        let effectiveRestoreDelay = enforceMinimumRestoreDelay
+            ? max(0.85, restoreDelaySeconds)
+            : max(0.01, restoreDelaySeconds)
+        let writeState = writePasteboardAndStagePendingRestoreLocked(
+            text,
+            pasteboard: pasteboard,
+            pbKey: pbKey,
+            savedSnapshot: savedSnapshot,
+            restoreDelaySeconds: effectiveRestoreDelay
+        )
+        clipboardRestoreLock.unlock()
+
+        if shouldLogIncompleteLong {
+            appendInjectionTrace("pasteFallback reason=incompleteClipboardLongCmdV chars=\(text.count) partialItems=\(partialItemCount)")
         }
-        let writtenChangeCount = pasteboard.changeCount
 
         if prePasteDelayUs > 0 {
-            usleep(prePasteDelayUs)
+            sleepMicrosecondsEffective(prePasteDelayUs)
         }
 
-        let source = CGEventSource(stateID: .privateState)
-        let vKeyCode = CGKeyCode(kVK_ANSI_V)
-        if let keyDown = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: true),
-           let keyUp = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: false) {
-            stampAndPost(keyDown, keyUp, flags: .maskCommand)
+        if postSyntheticKeyEvent {
+            let source = CGEventSource(stateID: .privateState)
+            let vKeyCode = CGKeyCode(kVK_ANSI_V)
+            if let keyDown = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: true),
+               let keyUp = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: false) {
+                stampAndPost(keyDown, keyUp, flags: .maskCommand)
+            }
         }
 
-        let safeRestoreDelay = max(0.85, restoreDelaySeconds)
-        DispatchQueue.main.asyncAfter(deadline: .now() + safeRestoreDelay) {
-            guard pasteboard.changeCount == writtenChangeCount else {
-                appendInjectionTrace("pasteRestore skipped=changeCountMoved expected=\(writtenChangeCount) actual=\(pasteboard.changeCount)")
-                return
-            }
-            if savedSnapshot.wasOriginallyEmpty || !savedSnapshot.items.isEmpty {
-                restorePasteboardSnapshot(pasteboard, snapshot: savedSnapshot)
-            }
-            if !savedSnapshot.isComplete {
-                NotificationCenter.default.post(name: incompleteClipboardRestoreNotification, object: nil)
-            }
+        clipboardRestoreLock.lock()
+        let scheduled = stagePendingClipboardRestoreLocked(
+            pbKey: pbKey,
+            generation: writeState.generation,
+            pasteboard: pasteboard,
+            writtenChangeCount: writeState.writtenChangeCount,
+            delaySeconds: effectiveRestoreDelay
+        )
+        clipboardRestoreLock.unlock()
+        if let scheduled {
+            DispatchQueue.main.asyncAfter(deadline: .now() + scheduled.delay, execute: scheduled.workItem)
         }
     }
 

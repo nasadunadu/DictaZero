@@ -70,6 +70,7 @@ extension AppState {
         AudioLevelBus.shared.reset()
         liveInputSession?.abortBecauseUserSubmitted()
         liveInputSession = nil
+        ContextInjector.reschedulePendingClipboardRestoreIfNeeded()
         petControllerIfLoaded?.notifyDictationFinished()
         phase = .idle
         ContextInjector.appendInjectionTrace("submitEnter app=\(activeContext.bundleID) stoppedLiveSession emitted=\(emitted.count)")
@@ -112,6 +113,7 @@ extension AppState {
         liveTranslationSourceDraft = ""
         liveTranslationSourceCorrected = false
         liveInputSession = nil
+        ContextInjector.reschedulePendingClipboardRestoreIfNeeded()
         petControllerIfLoaded?.notifyDictationFinished()
         phase = .idle
         playSubtleCue("Funk", volume: 0.22)
@@ -229,6 +231,7 @@ extension AppState {
         // 1. 0.0ms INSTANT visual + audio feedback & immediate mic stream launch (ZERO synchronous IPC or CoreAudio stall on MainActor!)
         userSubmittedViaEnter = false
         isSessionActive = true
+        ContextInjector.cancelPendingClipboardRestore()
         hotkeyMonitor.syncRecordingState(true)
         lastOwnAppPetTypedText = ""
         liveTranslationSourceDraft = ""
@@ -412,6 +415,7 @@ extension AppState {
         var didRestoreDuckerInBody = false
         defer {
             isFinalizingSession = false
+            ContextInjector.reschedulePendingClipboardRestoreIfNeeded()
             if !didRestoreDuckerInBody {
                 if let restoreHook = testHooks?.onDuckerRestore {
                     restoreHook()

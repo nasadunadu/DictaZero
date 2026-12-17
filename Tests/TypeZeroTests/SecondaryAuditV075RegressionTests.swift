@@ -1144,3 +1144,315 @@ struct SecondaryAuditV075RegressionTests {
         )
     }
 }
+
+extension SecondaryAuditV075RegressionTests {
+    @Suite("Cursor Microjump & Rapid Clipboard Restore Regression", .serialized, .tags(.t1, .t2, .flow, .boundary))
+    struct CursorMicrojumpAndClipboardTests {
+        @MainActor
+        private final class SimulatedTextBox {
+            var text: String
+            var cursorOffset: Int
+            var selectLeftCalls = 0
+            var backspaceEvents: [(count: Int, slowRich: Bool)] = []
+            var pastedTexts: [String] = []
+            var prePasteDelaysUs: [useconds_t] = []
+            var restoreDelaysSec: [TimeInterval] = []
+            var sleepsUs: [useconds_t] = []
+
+            init(initialText: String) {
+                self.text = initialText
+                self.cursorOffset = initialText.count
+            }
+
+            func applyBackspaces(_ count: Int, slowRich: Bool) {
+                backspaceEvents.append((count, slowRich))
+                let chars = Array(text)
+                let clampedCursor = max(0, min(cursorOffset, chars.count))
+                let deleteCount = min(count, clampedCursor)
+                let updated = Array(chars[0..<(clampedCursor - deleteCount)]) + Array(chars[clampedCursor...])
+                text = String(updated)
+                cursorOffset = clampedCursor - deleteCount
+            }
+
+            func applyPaste(_ payload: String, prePasteUs: useconds_t, restoreSec: TimeInterval) {
+                pastedTexts.append(payload)
+                prePasteDelaysUs.append(prePasteUs)
+                restoreDelaysSec.append(restoreSec)
+                let chars = Array(text)
+                let clampedCursor = max(0, min(cursorOffset, chars.count))
+                let inserted = Array(payload)
+                let updated = Array(chars[0..<clampedCursor]) + inserted + Array(chars[clampedCursor...])
+                text = String(updated)
+                cursorOffset = clampedCursor + inserted.count
+            }
+        }
+
+        @Test("Fix 1: Electron AXTextArea fallback uses deterministic Backspace+Paste instead of Shift+Left and leaves zero trailing draft remnants")
+        @MainActor
+        func electronBackspaceReplaceLeavesZeroTrailingRemnants() {
+            defer { ContextInjector.injectionTestHooks = nil }
+
+            let electronCtx = ActiveScreenContext(
+                appName: "Orca",
+                bundleID: "com.electron.orca",
+                windowTitle: "Chat",
+                selectedText: "",
+                precedingText: "上次发过的消息。",
+                hasFocusedTextInput: true,
+                inputKind: .compose
+            )
+
+            // 1. replaceCount <= 12 & trySelectTrailingCharactersViaAX == false -> backspaceReplace
+            let emitted1 = "今天来测试一下光标微调"
+            let final1 = "今天来测试一下，光标微跳。"
+            let box1 = SimulatedTextBox(initialText: "上次发过的消息。" + emitted1)
+            let preLen1 = box1.text.count
+
+            ContextInjector.injectionTestHooks = ContextInjector.ContextInjectionTestHooks(
+                isAccessibilityTrusted: { true },
+                isTargetAppFrontmost: { _ in true },
+                hasExplicitNonEditableFocus: { false },
+                isLikelyEditableFocus: { true },
+                readFocusedValue: { box1.text },
+                trySelectTrailingViaAX: { _ in false },
+                tryAtomicSelectAllCopyReplace: { _, _ in (false, "unexpectedProbe") },
+                onSendCleanBackspaces: { count, slowRich in box1.applyBackspaces(count, slowRich: slowRich) },
+                onSelectLeftCharacters: { _, _ in box1.selectLeftCalls += 1 },
+                onPasteText: { txt, preUs, restoreSec in box1.applyPaste(txt, prePasteUs: preUs, restoreSec: restoreSec) },
+                sleepMicroseconds: { us in box1.sleepsUs.append(us) }
+            )
+
+            let session1 = LiveInputSession(context: electronCtx)
+            session1.seedEmittedTextForTesting(emitted1)
+            let ok1 = session1.finalizeAfterKeyRelease(with: final1)
+
+            #expect(ok1 == true)
+            #expect(box1.selectLeftCalls == 0)
+            #expect(box1.backspaceEvents.count == 1)
+            #expect(box1.backspaceEvents.first?.count == 4)
+            #expect(box1.backspaceEvents.first?.slowRich == false)
+            #expect(box1.pastedTexts == ["，光标微跳。"])
+            #expect(box1.text == "上次发过的消息。今天来测试一下，光标微跳。")
+            #expect(box1.cursorOffset == box1.text.count)
+            #expect(box1.text.count - preLen1 == "，光标微跳。".count - 4)
+            #expect(session1.lastFinalizeSummary.branch == "backspaceReplace")
+            #expect(box1.sleepsUs.contains(40_000))
+            #expect(box1.restoreDelaysSec == [1.05])
+
+            // 2. Consecutive short utterance appended right after sentence 1 -> zero mid-insert or right-side residue
+            let emitted2 = "第二句再测是"
+            let final2 = "第二句再测试。"
+            let box2 = SimulatedTextBox(initialText: box1.text + emitted2)
+
+            ContextInjector.injectionTestHooks?.readFocusedValue = { box2.text }
+            ContextInjector.injectionTestHooks?.onSendCleanBackspaces = { count, slowRich in box2.applyBackspaces(count, slowRich: slowRich) }
+            ContextInjector.injectionTestHooks?.onSelectLeftCharacters = { _, _ in box2.selectLeftCalls += 1 }
+            ContextInjector.injectionTestHooks?.onPasteText = { txt, preUs, restoreSec in box2.applyPaste(txt, prePasteUs: preUs, restoreSec: restoreSec) }
+            ContextInjector.injectionTestHooks?.sleepMicroseconds = { us in box2.sleepsUs.append(us) }
+
+            let session2 = LiveInputSession(context: electronCtx)
+            session2.seedEmittedTextForTesting(emitted2)
+            let ok2 = session2.finalizeAfterKeyRelease(with: final2)
+
+            #expect(ok2 == true)
+            #expect(box2.selectLeftCalls == 0)
+            #expect(box2.backspaceEvents.count == 1 && box2.backspaceEvents.first?.count == 1)
+            #expect(box2.text == "上次发过的消息。今天来测试一下，光标微跳。第二句再测试。")
+            #expect(box2.cursorOffset == box2.text.count)
+            #expect(session2.lastFinalizeSummary.branch == "backspaceReplace")
+
+            // 3. replaceCount > 12 when atomic Cmd+A/Cmd+C probe returns richMediaGuard -> backspaceReplaceFallback
+            let emitted3 = "这是一段十五个字以上的实时草稿内容"
+            let final3 = "这是一段超过十五字的最终润色版本内容"
+            let box3 = SimulatedTextBox(initialText: "前缀图片：" + emitted3)
+
+            ContextInjector.injectionTestHooks?.readFocusedValue = { box3.text }
+            ContextInjector.injectionTestHooks?.tryAtomicSelectAllCopyReplace = { _, _ in (false, "richMediaGuard") }
+            ContextInjector.injectionTestHooks?.onSendCleanBackspaces = { count, slowRich in box3.applyBackspaces(count, slowRich: slowRich) }
+            ContextInjector.injectionTestHooks?.onSelectLeftCharacters = { _, _ in box3.selectLeftCalls += 1 }
+            ContextInjector.injectionTestHooks?.onPasteText = { txt, preUs, restoreSec in box3.applyPaste(txt, prePasteUs: preUs, restoreSec: restoreSec) }
+            ContextInjector.injectionTestHooks?.sleepMicroseconds = { us in box3.sleepsUs.append(us) }
+
+            let session3 = LiveInputSession(context: electronCtx)
+            session3.seedEmittedTextForTesting(emitted3)
+            let ok3 = session3.finalizeAfterKeyRelease(with: final3)
+
+            #expect(ok3 == true)
+            #expect(box3.selectLeftCalls == 0)
+            #expect(box3.backspaceEvents.count == 1 && box3.backspaceEvents.first?.count == 13)
+            #expect(box3.text == "前缀图片：这是一段超过十五字的最终润色版本内容")
+            #expect(box3.cursorOffset == box3.text.count)
+            #expect(session3.lastFinalizeSummary.branch == "backspaceReplaceFallback_richMediaGuard")
+
+            // 4. Slow rich editor (WeChat Qt) forwards slowRichEditor=true & keeps extended settle/restore buffers
+            let wechatCtx = ActiveScreenContext(
+                appName: "微信",
+                bundleID: "com.tencent.xinWeChat",
+                windowTitle: "",
+                selectedText: "",
+                precedingText: "",
+                hasFocusedTextInput: true
+            )
+            let box4 = SimulatedTextBox(initialText: "收到明天确认")
+            ContextInjector.injectionTestHooks?.readFocusedValue = { nil }
+            ContextInjector.injectionTestHooks?.onSendCleanBackspaces = { count, slowRich in box4.applyBackspaces(count, slowRich: slowRich) }
+            ContextInjector.injectionTestHooks?.onSelectLeftCharacters = { _, _ in box4.selectLeftCalls += 1 }
+            ContextInjector.injectionTestHooks?.onPasteText = { txt, preUs, restoreSec in box4.applyPaste(txt, prePasteUs: preUs, restoreSec: restoreSec) }
+            ContextInjector.injectionTestHooks?.sleepMicroseconds = { us in box4.sleepsUs.append(us) }
+
+            let session4 = LiveInputSession(context: wechatCtx)
+            session4.seedEmittedTextForTesting("明天确认")
+            let ok4 = session4.finalizeAfterKeyRelease(with: "明天请确认。")
+
+            #expect(ok4 == true)
+            #expect(box4.selectLeftCalls == 0)
+            #expect(box4.backspaceEvents.first?.count == 2)
+            #expect(box4.backspaceEvents.first?.slowRich == true)
+            #expect(box4.text == "收到明天请确认。")
+            #expect(session4.lastFinalizeSummary.branch == "backspaceReplace")
+            #expect(box4.sleepsUs.contains(50_000))
+            #expect((box4.restoreDelaysSec.first ?? 0) >= 1.60)
+
+            // 5. Timing plan boundary check
+            let normalPlan = LiveInputSession.computeBackspaceReplacePlan(replaceCount: 4, isRichSlowEditor: false)
+            let richPlan = LiveInputSession.computeBackspaceReplacePlan(replaceCount: 40, isRichSlowEditor: true)
+            #expect(normalPlan.settleUs == 40_000 && normalPlan.restoreDelaySeconds == 1.05 && !normalPlan.slowRichEditor)
+            #expect(richPlan.settleUs == 140_000 && richPlan.restoreDelaySeconds >= 1.60 && richPlan.slowRichEditor)
+        }
+
+        @Test("Fix 3: Rapid consecutive clipboard pastes cancel stale timers and restore earliest user snapshot rather than sentence 1 text")
+        @MainActor
+        func rapidConsecutivePastesCancelPriorTimerAndPreserveEarliestSnapshot() async {
+            defer { ContextInjector.injectionTestHooks = nil }
+            ContextInjector.injectionTestHooks = ContextInjector.ContextInjectionTestHooks(
+                isAccessibilityTrusted: { true }
+            )
+
+            // Case A: Two consecutive rapid pastes within restoreDelaySeconds -> timer 1 cancelled, earliest snapshot restored!
+            let pbA = NSPasteboard(name: NSPasteboard.Name("io.github.typezero.test.fix3.a.\(UUID().uuidString)"))
+            defer {
+                ContextInjector.cancelPendingClipboardRestore(on: pbA, clearPreservedSnapshot: true)
+                pbA.releaseGlobally()
+            }
+            pbA.clearContents()
+            pbA.setString("USER_ORIGINAL_CLIPBOARD", forType: .string)
+
+            ContextInjector.pasteViaClipboardPreservingSnapshot(
+                "第一句识别文本",
+                prePasteDelayUs: 0,
+                restoreDelaySeconds: 0.18,
+                pasteboard: pbA,
+                postSyntheticKeyEvent: false,
+                enforceMinimumRestoreDelay: false
+            )
+            #expect(pbA.string(forType: .string) == "第一句识别文本")
+            #expect(ContextInjector.hasPendingClipboardRestore(on: pbA) == true)
+
+            try? await Task.sleep(nanoseconds: 60_000_000)
+
+            ContextInjector.pasteViaClipboardPreservingSnapshot(
+                "第二句识别文本",
+                prePasteDelayUs: 0,
+                restoreDelaySeconds: 0.18,
+                pasteboard: pbA,
+                postSyntheticKeyEvent: false,
+                enforceMinimumRestoreDelay: false
+            )
+            #expect(pbA.string(forType: .string) == "第二句识别文本")
+
+            // At t = 210ms (past sentence 1's 180ms deadline, before sentence 2's 240ms deadline), sentence 2 MUST still hold!
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            #expect(pbA.string(forType: .string) == "第二句识别文本")
+
+            // Wait past sentence 2's deadline -> original user clipboard restored, NEVER "第一句识别文本"!
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            #expect(pbA.string(forType: .string) == "USER_ORIGINAL_CLIPBOARD")
+            #expect(ContextInjector.hasPreservedClipboardSnapshot(on: pbA) == false)
+
+            // Case B: New utterance cancels pending timer mid-session and reschedules if sentence 2 finishes without pasting
+            let pbB = NSPasteboard(name: NSPasteboard.Name("io.github.typezero.test.fix3.b.\(UUID().uuidString)"))
+            defer {
+                ContextInjector.cancelPendingClipboardRestore(on: pbB, clearPreservedSnapshot: true)
+                pbB.releaseGlobally()
+            }
+            pbB.clearContents()
+            pbB.setString("USER_REAL_DATA", forType: .string)
+
+            ContextInjector.pasteViaClipboardPreservingSnapshot(
+                "句一落地文本",
+                prePasteDelayUs: 0,
+                restoreDelaySeconds: 0.12,
+                pasteboard: pbB,
+                postSyntheticKeyEvent: false,
+                enforceMinimumRestoreDelay: false
+            )
+            try? await Task.sleep(nanoseconds: 40_000_000)
+
+            ContextInjector.cancelPendingClipboardRestore(on: pbB)
+            #expect(ContextInjector.hasPendingClipboardRestore(on: pbB) == false)
+            #expect(ContextInjector.hasPreservedClipboardSnapshot(on: pbB) == true)
+
+            // Wait past sentence 1's original 120ms deadline -> cancelled timer must NOT fire mid-sentence
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            #expect(pbB.string(forType: .string) == "句一落地文本")
+
+            ContextInjector.reschedulePendingClipboardRestoreIfNeeded(
+                on: pbB,
+                delaySeconds: 0.10,
+                enforceMinimumRestoreDelay: false
+            )
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            #expect(pbB.string(forType: .string) == "USER_REAL_DATA")
+
+            // Case C: User manually copies fresh data between sentences -> must restore fresh copy, not older snapshot
+            let pbC = NSPasteboard(name: NSPasteboard.Name("io.github.typezero.test.fix3.c.\(UUID().uuidString)"))
+            defer {
+                ContextInjector.cancelPendingClipboardRestore(on: pbC, clearPreservedSnapshot: true)
+                pbC.releaseGlobally()
+            }
+            pbC.clearContents()
+            pbC.setString("OLDER_CLIP", forType: .string)
+            ContextInjector.pasteViaClipboardPreservingSnapshot(
+                "句一文本",
+                prePasteDelayUs: 0,
+                restoreDelaySeconds: 0.18,
+                pasteboard: pbC,
+                postSyntheticKeyEvent: false,
+                enforceMinimumRestoreDelay: false
+            )
+            pbC.clearContents()
+            pbC.setString("USER_FRESH_COPY", forType: .string)
+
+            ContextInjector.pasteViaClipboardPreservingSnapshot(
+                "句二文本",
+                prePasteDelayUs: 0,
+                restoreDelaySeconds: 0.12,
+                pasteboard: pbC,
+                postSyntheticKeyEvent: false,
+                enforceMinimumRestoreDelay: false
+            )
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            #expect(pbC.string(forType: .string) == "USER_FRESH_COPY")
+
+            // Case D: Safety Clipboard write clears preserved snapshot so earlier timer never overwrites safety text
+            let pbD = NSPasteboard(name: NSPasteboard.Name("io.github.typezero.test.fix3.d.\(UUID().uuidString)"))
+            defer {
+                ContextInjector.cancelPendingClipboardRestore(on: pbD, clearPreservedSnapshot: true)
+                pbD.releaseGlobally()
+            }
+            pbD.clearContents()
+            pbD.setString("OLDER_CLIP", forType: .string)
+            ContextInjector.pasteViaClipboardPreservingSnapshot(
+                "句一文本",
+                prePasteDelayUs: 0,
+                restoreDelaySeconds: 0.12,
+                pasteboard: pbD,
+                postSyntheticKeyEvent: false,
+                enforceMinimumRestoreDelay: false
+            )
+            ContextInjector.saveToSafetyClipboard("安全剪切板兜底文本", on: pbD)
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            #expect(pbD.string(forType: .string) == "安全剪切板兜底文本")
+        }
+    }
+}
