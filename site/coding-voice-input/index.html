@@ -87,7 +87,7 @@
 
     <div class="answer-capsule">
       <div class="cap-label">为什么开发者偏爱言说输入法 DictaZero 做 Vibe Coding？</div>
-      <p><strong>4 项专为代码编辑器设计的底层工程优化</strong>：① 修复 Cursor / Notion / 飞书 Markdown 列表 <code>2. 2.</code> 序号重复；② 140ms 组合键防误触，按 <code>⌘+C</code> / <code>⌘+K</code> / <code>⇧+A</code> 零误触发；③ 上屏 <code>~8ms</code> 原子粘贴并完整保留原剪贴板代码片段；④ <code>&lt;0.5ms</code> 个人技术词库自学习 + 开源离线隐私零泄露。</p>
+      <p><strong>4 项专为代码编辑器设计的底层工程优化</strong>：① 修复 Cursor / Notion / 飞书 Markdown 列表 <code>2. 2.</code> 序号重复；② 180ms 左侧修饰键防误触，按 <code>⌘+C</code> / <code>⌘+K</code> / <code>⇧+A</code> 零误触发；③ 剪贴板快照保护粘贴 <code>35ms</code>（富文本 <code>55ms</code>）并自动还原原剪贴板代码片段（<a href="/latency-benchmark/" style="color:var(--accent);text-decoration:underline;">查看基准</a>）；④ 本地词库模糊拼音自学习（200 词匹配 P95 <code>&lt;0.50ms</code>，1,000 词召回 P95 <code>&lt;1.5ms</code>）+ 开源离线隐私零泄露。</p>
     </div>
   </section>
 
@@ -100,7 +100,7 @@
         <p>「嗯那个帮我重构一下 auth 模块，不对，先别动 OAuth 回调，主要把 token 刷新逻辑抽成独立 hook。第一要加指数退避重试，第二并发请求的时候要加锁防重复刷新，第三补充 vitest 单测，跑完给我看覆盖率。」</p>
       </div>
       <div class="card">
-        <span class="badge">言说输入法 DictaZero 121ms 净化上屏</span>
+        <span class="badge">言说输入法 DictaZero 深度整理上屏</span>
         <h3>结构化、可直接回车执行的 Prompt</h3>
         <p>请重构 auth 模块（暂不修改 OAuth 回调），将 Token 刷新逻辑抽离为独立 Hook：<br>1. 增加指数退避重试机制；<br>2. 并发请求时加锁，防止重复刷新；<br>3. 补充 Vitest 单元测试，运行后输出覆盖率报告。</p>
       </div>
@@ -112,9 +112,9 @@
     <pre><code>brew tap nasadunadu/dictazero https://github.com/nasadunadu/DictaZero
 brew install --cask dictazero</code></pre>
     <div class="kpi-grid">
-      <div class="kpi-card"><div class="kpi-val">~121ms</div><div class="kpi-lbl">流式识别尾延迟，说话不停顿</div></div>
-      <div class="kpi-card"><div class="kpi-val">8ms</div><div class="kpi-lbl">剪贴板无损原子上屏，不覆盖你刚复制的代码</div></div>
-      <div class="kpi-card"><div class="kpi-val">140ms</div><div class="kpi-lbl">硬件级防误触，绝不干扰 IDE 快捷键</div></div>
+      <div class="kpi-card"><div class="kpi-val">~121ms</div><div class="kpi-lbl">火山 Seed-ASR 2.0 国内直连流式收尾参考值</div></div>
+      <div class="kpi-card"><div class="kpi-val">35ms</div><div class="kpi-lbl">标准应用剪贴板快照保护粘贴（富文本 55ms），不覆盖复制的代码</div></div>
+      <div class="kpi-card"><div class="kpi-val">180ms</div><div class="kpi-lbl">左侧修饰键硬件级防误触，绝不干扰 IDE 快捷键</div></div>
       <div class="kpi-card"><div class="kpi-val">MIT</div><div class="kpi-lbl">全量开源可审计，公司代码零外泄风险</div></div>
     </div>
   </section>

@@ -83,7 +83,7 @@
 
     <div class="answer-capsule">
       <div class="cap-label">Bottom Line</div>
-      <p><strong>DictaZero</strong> reproduces Typeless's 5-pillar de-rambling and structuring while cutting latency to <code>121ms</code> (with <code>0ms</code> LLM bypass for short sentences), adding embedded <code>886MB SenseVoice FP32</code> offline failover, and releasing the entire codebase under the <strong>MIT License</strong>.</p>
+      <p><strong>DictaZero</strong> reproduces Typeless's 5-pillar de-rambling and structuring with <code>~121ms</code> Seed-ASR 2.0 direct streaming reference latency (<a href="/en/latency-benchmark/" style="color:var(--accent);text-decoration:underline;">see benchmark</a>) and <code>0ms</code> LLM bypass for clean short phrases, adding embedded <code>886MB SenseVoice FP32</code> offline failover, and releasing the entire codebase under the <strong>MIT License</strong>.</p>
     </div>
   </section>
 
@@ -94,7 +94,7 @@
         <thead><tr><th>Capability</th><th>Typeless</th><th>DictaZero (v0.7.8)</th></tr></thead>
         <tbody>
           <tr><td><strong>Cost</strong></td><td class="muted">$10–$15/month subscription</td><td class="win">$0/month MIT Open Source · Offline free · BYOK pennies/mo</td></tr>
-          <tr><td><strong>Latency</strong></td><td class="muted">700ms–1,500ms batch cloud</td><td class="win">~121ms streaming · 0ms bypass for &le;28-char clean sentences</td></tr>
+          <tr><td><strong>Latency</strong></td><td class="muted">Not benchmarked (closed cloud processing)</td><td class="win">~121ms Seed-ASR 2.0 ref tail · 0ms bypass (&le;14 chars deep / &le;26 chars light / &le;18 chars local light) · 35ms paste (55ms rich) · <a href="/en/latency-benchmark/" style="color:var(--accent);text-decoration:underline;">Benchmark</a></td></tr>
           <tr><td><strong>Offline Failover</strong></td><td class="muted">Requires internet</td><td class="win">Automatic 0-drop failover to local 886MB SenseVoice FP32</td></tr>
           <tr><td><strong>LLM Selection</strong></td><td class="muted">Closed vendor model</td><td class="win">OpenAI, Claude, Gemini, DeepSeek, Doubao, Qwen, local Ollama</td></tr>
           <tr><td><strong>Personal Lexicon</strong></td><td>Cloud-synced</td><td class="win">&lt;0.5ms local phonetic fuzzy recall + passive edit learning</td></tr>

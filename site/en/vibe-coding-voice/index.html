@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Best Voice Dictation for Vibe Coding (Cursor, Claude Code, Windsurf) — DictaZero</title>
-<meta name="description" content="Ship 4x faster in Cursor, Claude Code, Windsurf, and VS Code with DictaZero: MIT open-source AI voice dictation with 121ms latency, clipboard-preserving 8ms paste, Markdown list dedup, and 140ms hotkey guard.">
+<meta name="description" content="Ship 4x faster in Cursor, Claude Code, Windsurf, and VS Code with DictaZero: MIT open-source AI voice dictation with ~121ms Seed-ASR 2.0 streaming reference, clipboard-preserving 35ms paste, Markdown list dedup, and 180ms hotkey guard.">
 <meta name="keywords" content="vibe coding voice dictation, Cursor voice input, Claude Code voice dictation, Windsurf voice coding, developer voice to text macOS, TypeZero">
 <meta name="robots" content="index, follow, max-image-preview:large">
 <link rel="canonical" href="https://dictazero.mykkai.com/en/vibe-coding-voice/">
@@ -37,7 +37,7 @@
         {
           "@type": "Question",
           "name": "Why is DictaZero uniquely suited for Cursor and Claude Code?",
-          "acceptedAnswer": { "@type": "Answer", "text": "DictaZero preserves your clipboard during 8ms atomic paste (so copied stack traces stay intact), enforces a 140ms hold-to-talk guard so IDE combos like Cmd+C or Cmd+K never misfire, prevents duplicate Markdown list numbering in Cursor and Notion, and learns technical acronyms locally in under 0.5ms." }
+          "acceptedAnswer": { "@type": "Answer", "text": "DictaZero preserves your clipboard during atomic paste (35ms standard / 55ms rich editors, so copied stack traces stay intact), enforces a 180ms left-modifier hold-to-talk guard so IDE combos like Cmd+C or Cmd+K never misfire, prevents duplicate Markdown list numbering in Cursor and Notion, and learns technical acronyms locally (<1.5ms P95 for 1,000 entries; <0.50ms P95 for 200-entry compiled matching)." }
         }
       ]
     }
@@ -83,7 +83,7 @@
 
     <div class="answer-capsule">
       <div class="cap-label">Why Engineers Pick DictaZero for Vibe Coding</div>
-      <p><strong>4 IDE-grade engineering details</strong>: (1) Clipboard-preserving <code>~8ms</code> paste never wipes copied error logs; (2) <code>140ms</code> combo protection prevents false triggers on <code>⌘+C</code> / <code>⌘+K</code> / <code>⇧+A</code>; (3) Deduplicates auto-numbered Markdown lists in Cursor &amp; Notion; (4) MIT open-source with 100% offline SenseVoice + Ollama support for proprietary repos.</p>
+      <p><strong>4 IDE-grade engineering details</strong>: (1) Clipboard-preserving paste (<code>35ms</code> standard / <code>55ms</code> rich editors, <a href="/en/latency-benchmark/" style="color:var(--accent);text-decoration:underline;">see benchmark</a>) never wipes copied error logs; (2) <code>180ms</code> left-modifier hold guard prevents false triggers on <code>⌘+C</code> / <code>⌘+K</code> / <code>⇧+A</code>; (3) Deduplicates auto-numbered Markdown lists in Cursor &amp; Notion; (4) MIT open-source with 100% offline SenseVoice + Ollama support for proprietary repos.</p>
     </div>
   </section>
 
@@ -92,9 +92,9 @@
     <pre><code>brew tap nasadunadu/dictazero https://github.com/nasadunadu/DictaZero
 brew install --cask dictazero</code></pre>
     <div class="kpi-grid">
-      <div class="kpi-card"><div class="kpi-val">121ms</div><div class="kpi-lbl">Streaming tail latency</div></div>
-      <div class="kpi-card"><div class="kpi-val">&lt;0.5ms</div><div class="kpi-lbl">Local technical acronym recall</div></div>
-      <div class="kpi-card"><div class="kpi-val">8ms</div><div class="kpi-lbl">Clipboard-safe atomic injection</div></div>
+      <div class="kpi-card"><div class="kpi-val">~121ms</div><div class="kpi-lbl">Seed-ASR 2.0 direct streaming ref tail</div></div>
+      <div class="kpi-card"><div class="kpi-val">&lt;1.5ms</div><div class="kpi-lbl">1,000-entry recall P95 (&lt;0.50ms 200-entry match)</div></div>
+      <div class="kpi-card"><div class="kpi-val">35ms</div><div class="kpi-lbl">Clipboard-safe paste settle (55ms rich editors)</div></div>
       <div class="kpi-card"><div class="kpi-val">$0</div><div class="kpi-lbl">MIT open-source forever</div></div>
     </div>
   </section>
@@ -114,6 +114,7 @@ brew install --cask dictazero</code></pre>
     <div>DictaZero (formerly TypeZero · 言说输入法) v0.7.8 · MIT License</div>
     <div class="foot-links">
       <a href="/en/">Home</a>
+      <a href="/en/latency-benchmark/">Latency</a>
       <a href="/en/best-mac-voice-dictation/">Best Mac 2026</a>
       <a href="/en/vs-wispr-flow/">vs Wispr Flow</a>
       <a href="/en/offline-dictation-mac/">Offline Mode</a>

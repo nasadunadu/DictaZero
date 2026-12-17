@@ -32,12 +32,12 @@
     {
       "@type": "Question",
       "name": "DictaZero 的速度能跟上闪电说吗？",
-      "acceptedAnswer": { "@type": "Answer", "text": "实测同样处于第一梯队：主引擎直连火山引擎豆包 Seed-ASR 2.0 二进制 WebSocket（约 121ms 尾延迟），同时针对 28 字以内的干净短句提供 0ms 跳过 LLM 直出与 8ms 保留剪贴板原子上屏，并支持开启 11ms-18ms 实时打字机模式。" }
+      "acceptedAnswer": { "@type": "Answer", "text": "主引擎支持国内直连火山引擎豆包 Seed-ASR 2.0 二进制 WebSocket（流式收尾参考值 ~121ms），干净短句自动 0ms 跳过二阶段 LLM（深度整理 ≤14 字、轻量模式 ≤26 字、本地 SenseVoice 轻量 ≤18 字），支持 11ms–42ms/字自适应流式逐字上屏或 35ms（微信等富文本 55ms）剪贴板快照保护粘贴。" }
     },
     {
       "@type": "Question",
       "name": "习惯了闪电说的单键按住说话（如右 Option / Fn），DictaZero 支持吗？",
-      "acceptedAnswer": { "@type": "Answer", "text": "完全支持。DictaZero 基于底层硬件 keyCode 与 IOKit 精准区分左右修饰键，完整支持 Fn、左/右 Option、左/右 Command、左/右 Control、左/右 Shift、Option+Space 以及一键录制任意自定义组合键，并内置 140ms 防误触保护。" }
+      "acceptedAnswer": { "@type": "Answer", "text": "完全支持。DictaZero 基于底层硬件 keyCode 与 IOKit 精准区分左右修饰键，完整支持 Fn、左/右 Option、左/右 Command、左/右 Control、左/右 Shift、Option+Space 以及一键录制任意自定义组合键，并内置 180ms 左侧修饰键防误触保护。" }
     }
   ]
 }
@@ -178,8 +178,8 @@ footer {
       <div class="metric-lbl">豆包 Seed-ASR / OpenAI / Groq / DeepSeek / Gemini / Claude / Ollama 随心切</div>
     </div>
     <div class="card">
-      <div class="metric-val">121ms</div>
-      <div class="metric-lbl">流式极速直出 + 886MB SenseVoice FP32 断网自动零丢字热备</div>
+      <div class="metric-val">~121ms</div>
+      <div class="metric-lbl">火山 Seed-ASR 2.0 国内直连流式收尾参考值（<a href="/latency-benchmark/" style="color:var(--cyan);text-decoration:underline;">查看基准</a>）+ 886MB SenseVoice 断网热备</div>
     </div>
   </section>
 
@@ -208,7 +208,7 @@ footer {
           <tr>
             <td><strong>语音识别引擎</strong></td>
             <td class="dim">厂商封装本地/云端方案</td>
-            <td class="win">三引擎自由切：豆包 Seed-ASR 2.0（121ms）/ OpenAI &amp; Groq / 886MB SenseVoice FP32 断网热备</td>
+            <td class="win">三引擎自由切：豆包 Seed-ASR 2.0（国内直连流式收尾参考 ~121ms）/ OpenAI &amp; Groq / 886MB SenseVoice FP32 断网热备</td>
           </tr>
           <tr>
             <td><strong>AI 语义整理模型</strong></td>
@@ -217,13 +217,13 @@ footer {
           </tr>
           <tr>
             <td><strong>短句响应与上屏体验</strong></td>
-            <td class="dim">典型 300–600ms，性能优秀</td>
-            <td class="win">≤28 字干净短句 0ms 跳过二阶段 LLM，8ms 保留剪贴板原子上屏；可选实时打字机模式</td>
+            <td class="dim">未实测（闭源商业客户端，封装本地/云端方案）</td>
+            <td class="win">干净短句 0ms 跳过二阶段 LLM（深度整理 ≤14 字 / 轻量 ≤26 字 / 本地 SenseVoice 轻量 ≤18 字）；剪贴板保护粘贴 35ms（微信等富文本 55ms）或 11ms–42ms/字流式逐字上屏（<a href="/latency-benchmark/" style="color:var(--cyan);text-decoration:underline;">详见基准页</a>）</td>
           </tr>
           <tr>
             <td><strong>快捷键定制</strong></td>
             <td class="dim">支持左右修饰键与组合键</td>
-            <td class="win">完整硬件级左右独立隔离（Fn / 左右⌥⌘⌃⇧ / ⌥+Space）+ 一键录制自定义组合键 + 140ms 防误触</td>
+            <td class="win">完整硬件级左右独立隔离（Fn / 左右⌥⌘⌃⇧ / ⌥+Space）+ 一键录制自定义组合键 + 180ms 左侧修饰键防误触</td>
           </tr>
           <tr>
             <td><strong>个人词库与纠错</strong></td>
@@ -254,7 +254,7 @@ footer {
     <div class="faq">
       <details open>
         <summary>从闪电说迁移到 DictaZero，快捷键习惯能无缝保留吗？</summary>
-        <p>可以。无论你习惯按住右 Option、Fn、右 Command 还是自定义组合键，DictaZero 都能在引导向导中一键设置，并且自带 140ms 防误触机制，打字按 ⌘+C 或 ⇧+A 绝不误触发。</p>
+        <p>可以。无论你习惯按住右 Option、Fn、右 Command 还是自定义组合键，DictaZero 都能在引导向导中一键设置，并且自带 180ms 左侧修饰键防误触机制，打字按 ⌘+C 或 ⇧+A 绝不误触发。</p>
       </details>
       <details>
         <summary>不想花钱买 API，纯离线能用吗？</summary>

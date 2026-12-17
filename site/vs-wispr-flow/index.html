@@ -37,7 +37,7 @@
         {
           "@type": "Question",
           "name": "言说输入法 DictaZero 可以完全替代 Wispr Flow 吗？",
-          "acceptedAnswer": { "@type": "Answer", "text": "在 macOS 与 Windows 桌面端完全可以替代。言说输入法 DictaZero 提供同级别的去口水话、句中纠偏与自动列表排版，并在中文/中英混排准确率、121ms 响应速度、断网离线热备（886MB SenseVoice FP32）以及永久零月费（MIT 开源）上明显优于 Wispr Flow。" }
+          "acceptedAnswer": { "@type": "Answer", "text": "在 macOS 与 Windows 桌面端完全可以替代。言说输入法 DictaZero 提供同级别的去口水话、句中纠偏与自动列表排版，并在中文/中英混排准确率、火山 Seed-ASR 2.0 国内直连流式收尾参考 ~121ms、断网离线热备（886MB SenseVoice FP32）以及永久零月费（MIT 开源）上具备明显优势。" }
         },
         {
           "@type": "Question",
@@ -88,7 +88,7 @@
 
     <div class="answer-capsule">
       <div class="cap-label">核心差异速览</div>
-      <p><strong>言说输入法（DictaZero）</strong>保留了 Wispr Flow 最核心的「按住说话 → 自动去口水话并精准上屏」体验，但彻底取消了字数墙与月费订阅：MIT 全量开源、国内直连火山豆包 Seed-ASR 2.0 仅 <code>121ms</code> 尾延迟、内嵌 886MB SenseVoice FP32 断网可用，且支持自由切换 DeepSeek / OpenAI / Gemini / Claude / 本地 Ollama。</p>
+      <p><strong>言说输入法（DictaZero）</strong>保留了 Wispr Flow 最核心的「按住说话 → 自动去口水话并精准上屏」体验，但彻底取消了字数墙与月费订阅：MIT 全量开源、国内直连火山豆包 Seed-ASR 2.0 流式收尾参考值 <code>~121ms</code>（<a href="/latency-benchmark/" style="color:var(--accent);text-decoration:underline;">查看基准</a>）、内嵌 886MB SenseVoice FP32 断网可用，且支持自由切换 DeepSeek / OpenAI / Gemini / Claude / 本地 Ollama。</p>
     </div>
   </section>
 
@@ -116,8 +116,8 @@
           </tr>
           <tr>
             <td><strong>国内直连延迟</strong></td>
-            <td class="muted">需经海外服务器，典型 600ms–1,500ms</td>
-            <td class="win">豆包 Seed-ASR 2.0 直连 ~121ms，短句 0ms 跳过二阶段 LLM</td>
+            <td class="muted">未实测（公开架构需经海外闭源云端服务器）</td>
+            <td class="win">火山 Seed-ASR 2.0 国内直连流式收尾参考 ~121ms；干净短句 0ms 跳过二阶段 LLM（深度 ≤14 字 / 轻量 ≤26 字）；粘贴缓冲 35ms（富文本 55ms）· <a href="/latency-benchmark/" style="color:var(--accent);text-decoration:underline;">基准页</a></td>
           </tr>
           <tr>
             <td><strong>离线断网能力</strong></td>
@@ -132,7 +132,7 @@
           <tr>
             <td><strong>自定义快捷键</strong></td>
             <td>基础快捷键预设</td>
-            <td class="win">左右独立修饰键（Fn / 左右⌥⌘⌃⇧）+ 自定义组合键 + 140ms 防误触</td>
+            <td class="win">左右独立修饰键（Fn / 左右⌥⌘⌃⇧）+ 自定义组合键 + 180ms 左侧修饰键防误触</td>
           </tr>
         </tbody>
       </table>

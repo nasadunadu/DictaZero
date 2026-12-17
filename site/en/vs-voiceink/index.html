@@ -79,7 +79,7 @@
 
     <div class="answer-capsule">
       <div class="cap-label">TL;DR Verdict</div>
-      <p><strong>DictaZero (formerly TypeZero)</strong> delivers native Swift + C++ performance for <strong>$0 under the MIT License</strong>, adding Windows 10/11 support, <code>121ms</code> cloud streaming + embedded <code>886MB SenseVoice FP32</code> automatic offline failover, <code>&lt;0.5ms</code> self-learning personal lexicon, and clipboard-preserving <code>~8ms</code> IDE paste.</p>
+      <p><strong>DictaZero (formerly TypeZero)</strong> delivers native Swift + C++ performance for <strong>$0 under the MIT License</strong>, adding Windows 10/11 support, <code>~121ms</code> Seed-ASR 2.0 streaming reference (<a href="/en/latency-benchmark/" style="color:var(--accent);text-decoration:underline;">see benchmark</a>) + embedded <code>886MB SenseVoice FP32</code> automatic offline failover, local self-learning lexicon (<code>&lt;1.5ms</code> P95 for 1,000 entries), and clipboard-preserving paste (<code>35ms</code> standard / <code>55ms</code> rich editors).</p>
     </div>
   </section>
 
@@ -92,7 +92,7 @@
           <tr><td><strong>License &amp; Pricing</strong></td><td class="muted">Paid license (macOS app)</td><td class="win">100% Free Forever · Permissive MIT License</td></tr>
           <tr><td><strong>Operating Systems</strong></td><td class="muted">macOS only</td><td class="win">macOS (Apple Silicon) + Windows 10/11 (x64)</td></tr>
           <tr><td><strong>Offline + Cloud Failover</strong></td><td>Local Whisper models</td><td class="win">Tri-engine: Seed-ASR 2.0 / OpenAI / Groq + 886MB SenseVoice FP32 0-drop auto failover</td></tr>
-          <tr><td><strong>Short-Sentence Speed</strong></td><td>Standard local inference</td><td class="win">0ms Pass-2 bypass (&le;28 chars) + ~8ms clipboard-safe atomic paste</td></tr>
+          <tr><td><strong>Short-Sentence Speed</strong></td><td>Not benchmarked (local inference)</td><td class="win">0ms Pass-2 bypass (&le;14 chars deep / &le;26 chars light / &le;18 chars local light) + 35ms clipboard-safe paste (55ms rich) · <a href="/en/latency-benchmark/" style="color:var(--accent);text-decoration:underline;">Benchmark</a></td></tr>
           <tr><td><strong>Personal Lexicon</strong></td><td>Manual dictionary</td><td class="win">&lt;0.5ms phonetic fuzzy recall + passive edit auto-learning</td></tr>
         </tbody>
       </table>
@@ -114,6 +114,7 @@
     <div>DictaZero (formerly TypeZero · 言说输入法) v0.7.8 · MIT License</div>
     <div class="foot-links">
       <a href="/en/">Home</a>
+      <a href="/en/latency-benchmark/">Latency</a>
       <a href="/en/best-mac-voice-dictation/">Best Mac 2026</a>
       <a href="/en/vs-wispr-flow/">vs Wispr Flow</a>
       <a href="/en/vs-typeless/">vs Typeless</a>

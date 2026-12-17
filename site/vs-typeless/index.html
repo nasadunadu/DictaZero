@@ -182,12 +182,12 @@ footer {
       <div class="metric-lbl">MIT 永久免费开源，彻底告别 $10–$15/月 订阅与字数额度限制</div>
     </div>
     <div class="card">
-      <div class="metric-val">121ms</div>
-      <div class="metric-lbl">豆包 Seed-ASR 2.0 原生二进制 WebSocket 流式尾延迟，告别 1.5s 转圈等待</div>
+      <div class="metric-val">~121ms</div>
+      <div class="metric-lbl">火山 Seed-ASR 2.0 国内直连流式收尾参考值（<a href="/latency-benchmark/" style="color:var(--cyan);text-decoration:underline;">查看基准拆解</a>）</div>
     </div>
     <div class="card">
-      <div class="metric-val">0ms 直出</div>
-      <div class="metric-lbl">≤28 字干净短句自动跳过云端二阶段润色，8ms 原子上屏</div>
+      <div class="metric-val">0ms 直通</div>
+      <div class="metric-lbl">干净短句自动跳过云端二阶段润色（深度整理 ≤14 字 / 轻量 ≤26 字 / 本地 SenseVoice 轻量 ≤18 字），剪贴板保护粘贴 35ms（富文本 55ms）</div>
     </div>
     <div class="card">
       <div class="metric-val">100% 本地</div>
@@ -219,8 +219,8 @@ footer {
           </tr>
           <tr>
             <td><strong>响应速度与短句延迟</strong></td>
-            <td class="dim">云端整段上传批处理，典型延迟 700ms–1500ms</td>
-            <td class="win">流式识别 121ms；≤28 字短句 0ms 跳过 LLM，8ms 保留剪贴板原子上屏</td>
+            <td class="dim">未实测（公开架构为闭源云端处理，不可自选节点）</td>
+            <td class="win">火山 Seed-ASR 2.0 国内直连流式收尾参考 ~121ms；干净短句 0ms 跳过 LLM（深度 ≤14 字 / 轻量 ≤26 字 / 本地轻量 ≤18 字）；剪贴板保护粘贴 35ms（微信等富文本 55ms），<a href="/latency-benchmark/" style="color:var(--cyan);text-decoration:underline;">详见基准页</a></td>
           </tr>
           <tr>
             <td><strong>离线与断网可用性</strong></td>
@@ -288,7 +288,7 @@ footer {
   </section>
 
   <section class="final-box">
-    <h2 style="margin-top:0">10 秒换掉订阅制，体验 121ms 开口即终稿</h2>
+    <h2 style="margin-top:0">10 秒换掉订阅制，体验毫秒级上屏、开口即终稿</h2>
     <p style="color:var(--text-dim); margin:0 0 22px">DictaZero v0.7.8 · Apple 公证原生 DMG (16 MB) · MIT 永久免费</p>
     <div class="cta-row">
       <a class="btn btn-glow" href="/downloads/DictaZero-v0.7.8-macOS-arm64.dmg" download data-umami-event="download-dmg" data-umami-event-source="vs-typeless-footer">⬇ 国内高速直连下载 DMG</a>

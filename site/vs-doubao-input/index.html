@@ -34,7 +34,7 @@
         {
           "@type": "Question",
           "name": "言说输入法（DictaZero）和豆包输入法、千问输入法有什么区别？",
-          "acceptedAnswer": { "@type": "Answer", "text": "豆包输入法与千问输入法属于大厂闭源生态产品，模型与数据绑定在单一云端；言说输入法（英文名 DictaZero，原 TypeZero，寓意言出法随）是 MIT 开源的独立桌面客户端，不仅能直连火山引擎豆包 Seed-ASR 2.0 享受 121ms 极速，还能自由切换 DeepSeek、通义千问、OpenAI、Claude、Gemini 或本机 886MB SenseVoice + Ollama 实现 100% 离线隐私输入。" }
+          "acceptedAnswer": { "@type": "Answer", "text": "豆包输入法与千问输入法属于大厂闭源生态产品，模型与数据绑定在单一云端；言说输入法（英文名 DictaZero，原 TypeZero，寓意言出法随）是 MIT 开源的独立桌面客户端，不仅能国内直连火山引擎豆包 Seed-ASR 2.0（流式收尾参考值 ~121ms），还能自由切换 DeepSeek、通义千问、OpenAI、Claude、Gemini 或本机 886MB SenseVoice + Ollama 实现 100% 离线隐私输入。" }
         },
         {
           "@type": "Question",
@@ -84,7 +84,7 @@
 
     <div class="answer-capsule">
       <div class="cap-label">核心结论（一句话看懂差异）</div>
-      <p><strong>言说输入法（DictaZero，原 TypeZero，寓意言出法随）</strong>不是和大厂抢手机键盘，而是专为电脑深度工作者打造的 <strong>MIT 开源桌面语音输入法</strong>：你既可以直连豆包 Seed-ASR 2.0 拿到 <code>121ms</code> 顶级中文识别速度，也可以随时切到 DeepSeek、通义千问、OpenAI、Claude 或 <strong>100% 离线本地 SenseVoice + Ollama</strong>，隐私完全归你自己。</p>
+      <p><strong>言说输入法（DictaZero，原 TypeZero，寓意言出法随）</strong>不是和大厂抢手机键盘，而是专为电脑深度工作者打造的 <strong>MIT 开源桌面语音输入法</strong>：你既可以国内直连火山豆包 Seed-ASR 2.0（流式收尾参考值 <code>~121ms</code>，<a href="/latency-benchmark/" style="color:var(--accent);text-decoration:underline;">查看基准页</a>），也可以随时切到 DeepSeek、通义千问、OpenAI、Claude 或 <strong>100% 离线本地 SenseVoice + Ollama</strong>，隐私完全归你自己。</p>
     </div>
   </section>
 
@@ -99,7 +99,7 @@
           <tr><td><strong>代码开源与隐私审计</strong></td><td class="muted">闭源商业客户端，强绑定账号与大厂云端</td><td class="win">MIT 全量开源 · Apple 公证 · 零遥测、BYOK 零中转</td></tr>
           <tr><td><strong>声学与大模型自由度</strong></td><td class="muted">固定单一厂商模型，无法自由切换</td><td class="win">豆包 Seed-ASR 2.0 / OpenAI / Groq / DeepSeek / 通义千问 / Claude / 本地 Ollama 自由混搭</td></tr>
           <tr><td><strong>断网离线能力</strong></td><td class="muted">强依赖联网云端识别</td><td class="win">内嵌 886MB SenseVoice FP32 断网自动零丢字热备</td></tr>
-          <tr><td><strong>IDE 与 Vibe Coding 适配</strong></td><td class="muted">偏通用聊天，易与编辑器快捷键或 Markdown 列表冲突</td><td class="win">140ms 组合键防误触、8ms 剪贴板无损粘贴、修复 Cursor/Notion/飞书列表重复</td></tr>
+          <tr><td><strong>IDE 与 Vibe Coding 适配</strong></td><td class="muted">偏通用聊天，易与编辑器快捷键或 Markdown 列表冲突</td><td class="win">180ms 左侧修饰键防误触、35ms（微信等富文本 55ms）剪贴板保护粘贴、干净短句 0ms 直通（深度 ≤14 字 / 轻量 ≤26 字 / 本地 SenseVoice 轻量 ≤18 字）、修复 Cursor/Notion/飞书列表重复</td></tr>
           <tr><td><strong>趣味桌宠互动</strong></td><td class="muted">无</td><td class="win">内置 4 只高帧率桌面小猫同步敲键盘 + 10.58 秒双猫顶额头吵架换班</td></tr>
         </tbody>
       </table>
@@ -107,7 +107,7 @@
   </section>
 
   <section class="cta-banner">
-    <h2>既要豆包级 121ms 极速，也要开源与隐私自由</h2>
+    <h2>既要 ~121ms 参考级流式响应，也要开源与隐私自由</h2>
     <p>言说输入法（DictaZero）· MIT 永久开源免费 · 注册即送 1 个月云端高速引擎</p>
     <div class="cta-row" style="justify-content:center;">
       <a class="btn btn-light" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">下载 macOS DMG</a>
@@ -122,6 +122,9 @@
     <div>言说输入法 DictaZero v0.7.8 · 言出法随 · MIT License</div>
     <div class="foot-links">
       <a href="/">官网首页</a>
+      <a href="/private-lexicon/">个人隐私词库</a>
+      <a href="/deep-cleanup/">深度整理</a>
+      <a href="/latency-benchmark/">毫秒级上屏</a>
       <a href="/best-ai-voice-input-mac/">2026 横评</a>
       <a href="/vs-typeless/">对比 Typeless</a>
       <a href="/vs-wispr-flow/">对比 Wispr Flow</a>

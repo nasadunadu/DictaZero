@@ -84,7 +84,7 @@
 
     <div class="answer-capsule">
       <div class="cap-label">Honest Verdict</div>
-      <p>Keep <strong>MacWhisper</strong> for offline batch transcription of podcasts and video files. Choose <strong>DictaZero (formerly TypeZero)</strong> as your daily live voice keyboard: <strong>$0 MIT open-source</strong>, native Swift/C++ + Rust/Win32, <code>121ms</code> cloud streaming with automatic <code>886MB SenseVoice FP32</code> offline failover, per-app BYOK LLM polish, and <code>~8ms</code> clipboard-safe paste.</p>
+      <p>Keep <strong>MacWhisper</strong> for offline batch transcription of podcasts and video files. Choose <strong>DictaZero (formerly TypeZero)</strong> as your daily live voice keyboard: <strong>$0 MIT open-source</strong>, native Swift/C++ + Rust/Win32, <code>~121ms</code> Seed-ASR 2.0 direct streaming reference (<a href="/en/latency-benchmark/" style="color:var(--accent);text-decoration:underline;">see benchmark</a>) with automatic <code>886MB SenseVoice FP32</code> offline failover, per-app BYOK LLM polish, and clipboard-preserving paste (<code>35ms</code> standard / <code>55ms</code> rich editors).</p>
     </div>
   </section>
 
@@ -96,7 +96,7 @@
         <tbody>
           <tr><td><strong>License &amp; Pricing</strong></td><td class="muted">Closed-source; Pro license required for large models &amp; cloud</td><td class="win">100% Free Forever · MIT Open Source (zero paywalls)</td></tr>
           <tr><td><strong>Primary Strength</strong></td><td>Batch file / podcast / YouTube / SRT subtitle transcription</td><td class="win">Ultra-low-latency live push-to-talk cursor dictation &amp; AI polish</td></tr>
-          <tr><td><strong>Live Dictation Speed</strong></td><td>Local Whisper inference per utterance</td><td class="win">121ms streaming + 0ms Pass-2 bypass (&le;28 chars) + ~8ms paste</td></tr>
+          <tr><td><strong>Live Dictation Speed</strong></td><td>Not benchmarked (local Whisper inference per utterance)</td><td class="win">~121ms Seed-ASR 2.0 ref tail + 0ms Pass-2 bypass (&le;14 chars deep / &le;26 chars light / &le;18 chars local light) + 35ms paste (55ms rich) · <a href="/en/latency-benchmark/" style="color:var(--accent);text-decoration:underline;">Benchmark</a></td></tr>
           <tr><td><strong>AI Cleanup &amp; Rewriting</strong></td><td>Basic prompt post-processing (Pro)</td><td class="win">App-aware BYOK LLM polish (DeepSeek / OpenAI / Claude / Ollama)</td></tr>
           <tr><td><strong>Offline Failover</strong></td><td>Manual model selection</td><td class="win">Automatic zero-drop failover to embedded 886MB SenseVoice FP32</td></tr>
           <tr><td><strong>Cross-Platform</strong></td><td class="muted">macOS only</td><td class="win">macOS (Swift/C++) + Windows 10/11 (Rust/Win32)</td></tr>
@@ -121,6 +121,7 @@
     <div>DictaZero (formerly TypeZero · 言说输入法) v0.7.8 · MIT License</div>
     <div class="foot-links">
       <a href="/en/">Home</a>
+      <a href="/en/latency-benchmark/">Latency</a>
       <a href="/en/best-mac-voice-dictation/">Best Mac 2026</a>
       <a href="/en/best-windows-voice-dictation/">Best Windows 2026</a>
       <a href="/en/vs-wispr-flow/">vs Wispr Flow</a>

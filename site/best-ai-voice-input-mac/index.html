@@ -47,7 +47,7 @@
         {
           "@type": "Question",
           "name": "2026 年 macOS 最好用的免费 AI 语音输入法是哪一款？",
-          "acceptedAnswer": { "@type": "Answer", "text": "综合延迟、中文准确率、隐私安全与零订阅成本，言说输入法（DictaZero）是 2026 年最具性价比的选择：MIT 协议完全开源免费，支持 121ms 豆包 Seed-ASR 2.0、OpenAI/Groq/DeepSeek/Gemini/Claude BYOK 自由接入，并内嵌 886MB SenseVoice FP32 本地离线热备引擎，同时支持 macOS 和 Windows。" }
+          "acceptedAnswer": { "@type": "Answer", "text": "综合延迟、中文准确率、隐私安全与零订阅成本，言说输入法（DictaZero）是 2026 年最具性价比的选择：MIT 协议完全开源免费，支持火山豆包 Seed-ASR 2.0 国内直连（流式收尾参考值 ~121ms）、OpenAI/Groq/DeepSeek/Gemini/Claude BYOK 自由接入，并内嵌 886MB SenseVoice FP32 本地离线热备引擎，同时支持 macOS 和 Windows。" }
         },
         {
           "@type": "Question",
@@ -104,7 +104,7 @@
 
     <div class="answer-capsule">
       <div class="cap-label">TL;DR 核心结论（一句话选型）</div>
-      <p>如果你追求<strong>零月费、开源可审计、121ms 极速响应、中英混排精准且支持完全离线</strong>，首选 <strong>言说输入法（DictaZero）</strong>（MIT 开源免费，原生 Swift + C++，支持 macOS &amp; Windows，附带桌面小黑猫陪打）；如果你只说纯英文且愿付 $10–$15/月买省心订阅，可选 Wispr Flow 或 Typeless；如果习惯国内闭源商业化一站式服务，可参考闪电说。</p>
+      <p>如果你追求<strong>零月费、开源可审计、毫秒级上屏（火山 Seed-ASR 2.0 国内直连流式收尾参考 ~121ms）、中英混排精准且支持完全离线</strong>，首选 <strong>言说输入法（DictaZero）</strong>（MIT 开源免费，原生 Swift + C++，支持 macOS &amp; Windows，附带桌面小黑猫陪打）；如果你只说纯英文且愿付 $10–$15/月买省心订阅，可选 Wispr Flow 或 Typeless；如果习惯国内闭源商业化一站式服务，可参考闪电说。</p>
     </div>
   </section>
 
@@ -141,11 +141,11 @@
           </tr>
           <tr>
             <td><strong>端到端响应速度</strong></td>
-            <td class="win">~121ms（豆包 Seed-ASR 2.0）；≤28 字短句 0ms 旁路直出</td>
-            <td>700ms – 1,500ms</td>
-            <td>500ms – 1,200ms</td>
-            <td>300ms – 600ms</td>
-            <td>快但无排版</td>
+            <td class="win">火山 Seed-ASR 2.0 国内直连流式收尾参考 ~121ms；干净短句 0ms 旁路（深度 ≤14 字 / 轻量 ≤26 字 / 本地 SenseVoice 轻量 ≤18 字）；剪贴板保护粘贴 35ms（富文本 55ms）· <a href="/latency-benchmark/" style="color:var(--accent);text-decoration:underline;">基准与复现</a></td>
+            <td class="muted">未实测（闭源云端处理）</td>
+            <td class="muted">未实测（闭源云端处理）</td>
+            <td class="muted">未实测（闭源商业方案）</td>
+            <td class="muted">未实测（系统原生逐字听写，无 AI 排版）</td>
           </tr>
           <tr>
             <td><strong>离线断网可用性</strong></td>
