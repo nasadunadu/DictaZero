@@ -4,75 +4,72 @@ import Network
 import Testing
 @testable import TypeZeroKit
 
-extension SecondaryAuditV075RegressionTests.CursorMicrojumpAndClipboardTests {
-    @Test("U6: cmdA & ax*CmdA pre-write clipboard before Cmd+A and merge into single wait (35ms / 55ms rich)")
-    @MainActor
-    func u6CmdAPreWriteClipboardAndSingleWait() {
-        defer { ContextInjector.injectionTestHooks = nil }
-
-        var opsStd: [String] = []
-        ContextInjector.injectionTestHooks = ContextInjector.ContextInjectionTestHooks(
-            isAccessibilityTrusted: { true },
-            isTargetAppFrontmost: { _ in true },
-            hasExplicitNonEditableFocus: { false },
-            isLikelyEditableFocus: { true },
-            readFocusedValue: { "旧草稿内容" },
-            onPrepareClipboardWrite: { _ in opsStd.append("prep") },
-            onPasteText: { _, preUs, _ in opsStd.append("paste:\(preUs)") },
-            onSendSelectAll: { opsStd.append("selectAll") },
-            sleepMicroseconds: { us in opsStd.append("sleep:\(us)") }
-        )
-        let ctxStd = ActiveScreenContext(appName: "Notes", bundleID: "com.apple.Notes", windowTitle: "", selectedText: "", precedingText: "", hasFocusedTextInput: true)
-        let s1 = LiveInputSession(context: ctxStd)
-        s1.seedEmittedTextForTesting("旧草稿内容")
-        #expect(s1.finalizeAfterKeyRelease(with: "完全重写的新内容。") == true)
-        #expect(s1.lastFinalizeSummary.branch == "cmdA")
-        #expect(opsStd == ["prep", "selectAll", "sleep:35000", "paste:0"])
-
-        var opsRich: [String] = []
-        ContextInjector.injectionTestHooks?.readFocusedValue = { "前缀：旧草稿内容" }
-        ContextInjector.injectionTestHooks?.onPrepareClipboardWrite = { _ in opsRich.append("prep") }
-        ContextInjector.injectionTestHooks?.onPasteText = { _, preUs, _ in opsRich.append("paste:\(preUs)") }
-        ContextInjector.injectionTestHooks?.onSendSelectAll = { opsRich.append("selectAll") }
-        ContextInjector.injectionTestHooks?.sleepMicroseconds = { us in opsRich.append("sleep:\(us)") }
-        let ctxWeChat = ActiveScreenContext(appName: "微信", bundleID: "com.tencent.xinWeChat", windowTitle: "", selectedText: "", precedingText: "", hasFocusedTextInput: true)
-        let s2 = LiveInputSession(context: ctxWeChat)
-        s2.seedEmittedTextForTesting("旧草稿内容。")
-        #expect(s2.finalizeAfterKeyRelease(with: "新草稿内容。") == true)
-        #expect(s2.lastFinalizeSummary.branch == "axExactPunctMergeCmdA")
-        #expect(opsRich == ["prep", "selectAll", "sleep:55000", "paste:0"])
-    }
-
-    @Test("U6: performBackspaceReplace pre-writes clipboard before backspaces and merges wait to max(settleUs, prePasteUs)")
-    @MainActor
-    func u6BackspaceReplacePreWriteAndMergedWait() {
-        defer { ContextInjector.injectionTestHooks = nil }
-
-        var opsBS: [String] = []
-        ContextInjector.injectionTestHooks = ContextInjector.ContextInjectionTestHooks(
-            isAccessibilityTrusted: { true },
-            isTargetAppFrontmost: { _ in true },
-            hasExplicitNonEditableFocus: { false },
-            isLikelyEditableFocus: { true },
-            readFocusedValue: { "前面旧字测试旧词" },
-            trySelectTrailingViaAX: { _ in false },
-            onSendCleanBackspaces: { count, _ in opsBS.append("bs:\(count)") },
-            onPrepareClipboardWrite: { _ in opsBS.append("prep") },
-            onPasteText: { _, preUs, _ in opsBS.append("paste:\(preUs)") },
-            sleepMicroseconds: { us in opsBS.append("sleep:\(us)") }
-        )
-        let ctxOrca = ActiveScreenContext(appName: "Orca", bundleID: "com.electron.orca", windowTitle: "", selectedText: "", precedingText: "前面旧字", hasFocusedTextInput: true, inputKind: .compose)
-        let sBS = LiveInputSession(context: ctxOrca)
-        sBS.seedEmittedTextForTesting("测试旧词")
-        #expect(sBS.finalizeAfterKeyRelease(with: "测试新词。") == true)
-        #expect(sBS.lastFinalizeSummary.branch == "backspaceReplace")
-        #expect(opsBS == ["prep", "bs:2", "sleep:40000", "paste:0"])
-    }
-}
-
-extension SecondaryAuditV075RegressionTests {
-    @Suite("U0-U5 Zero-Degradation Speed Architecture Regression", .serialized, .tags(.t1, .t2, .flow, .boundary, .error))
+extension StatefulSystemRegressionRoot {
+    @Suite("U0-U6 Zero-Degradation Speed Architecture Regression", .serialized, .tags(.t1, .t2, .flow, .boundary, .error))
     struct SpeedArchitectureU0ToU6Tests {
+        @Test("U6: cmdA & ax*CmdA pre-write clipboard before Cmd+A and merge into single wait (35ms / 55ms rich)")
+        @MainActor
+        func u6CmdAPreWriteClipboardAndSingleWait() {
+            defer { ContextInjector.injectionTestHooks = nil }
+
+            var opsStd: [String] = []
+            ContextInjector.injectionTestHooks = ContextInjector.ContextInjectionTestHooks(
+                isAccessibilityTrusted: { true },
+                isTargetAppFrontmost: { _ in true },
+                hasExplicitNonEditableFocus: { false },
+                isLikelyEditableFocus: { true },
+                readFocusedValue: { "旧草稿内容" },
+                onPrepareClipboardWrite: { _ in opsStd.append("prep") },
+                onPasteText: { _, preUs, _ in opsStd.append("paste:\(preUs)") },
+                onSendSelectAll: { opsStd.append("selectAll") },
+                sleepMicroseconds: { us in opsStd.append("sleep:\(us)") }
+            )
+            let ctxStd = ActiveScreenContext(appName: "Notes", bundleID: "com.apple.Notes", windowTitle: "", selectedText: "", precedingText: "", hasFocusedTextInput: true)
+            let s1 = LiveInputSession(context: ctxStd)
+            s1.seedEmittedTextForTesting("旧草稿内容")
+            #expect(s1.finalizeAfterKeyRelease(with: "完全重写的新内容。") == true)
+            #expect(s1.lastFinalizeSummary.branch == "cmdA")
+            #expect(opsStd == ["prep", "selectAll", "sleep:35000", "paste:0"])
+
+            var opsRich: [String] = []
+            ContextInjector.injectionTestHooks?.readFocusedValue = { "前缀：旧草稿内容" }
+            ContextInjector.injectionTestHooks?.onPrepareClipboardWrite = { _ in opsRich.append("prep") }
+            ContextInjector.injectionTestHooks?.onPasteText = { _, preUs, _ in opsRich.append("paste:\(preUs)") }
+            ContextInjector.injectionTestHooks?.onSendSelectAll = { opsRich.append("selectAll") }
+            ContextInjector.injectionTestHooks?.sleepMicroseconds = { us in opsRich.append("sleep:\(us)") }
+            let ctxWeChat = ActiveScreenContext(appName: "微信", bundleID: "com.tencent.xinWeChat", windowTitle: "", selectedText: "", precedingText: "", hasFocusedTextInput: true)
+            let s2 = LiveInputSession(context: ctxWeChat)
+            s2.seedEmittedTextForTesting("旧草稿内容。")
+            #expect(s2.finalizeAfterKeyRelease(with: "新草稿内容。") == true)
+            #expect(s2.lastFinalizeSummary.branch == "axExactPunctMergeCmdA")
+            #expect(opsRich == ["prep", "selectAll", "sleep:55000", "paste:0"])
+        }
+
+        @Test("U6: performBackspaceReplace pre-writes clipboard before backspaces and merges wait to max(settleUs, prePasteUs)")
+        @MainActor
+        func u6BackspaceReplacePreWriteAndMergedWait() {
+            defer { ContextInjector.injectionTestHooks = nil }
+
+            var opsBS: [String] = []
+            ContextInjector.injectionTestHooks = ContextInjector.ContextInjectionTestHooks(
+                isAccessibilityTrusted: { true },
+                isTargetAppFrontmost: { _ in true },
+                hasExplicitNonEditableFocus: { false },
+                isLikelyEditableFocus: { true },
+                readFocusedValue: { "前面旧字测试旧词" },
+                trySelectTrailingViaAX: { _ in false },
+                onSendCleanBackspaces: { count, _ in opsBS.append("bs:\(count)") },
+                onPrepareClipboardWrite: { _ in opsBS.append("prep") },
+                onPasteText: { _, preUs, _ in opsBS.append("paste:\(preUs)") },
+                sleepMicroseconds: { us in opsBS.append("sleep:\(us)") }
+            )
+            let ctxOrca = ActiveScreenContext(appName: "Orca", bundleID: "com.electron.orca", windowTitle: "", selectedText: "", precedingText: "前面旧字", hasFocusedTextInput: true, inputKind: .compose)
+            let sBS = LiveInputSession(context: ctxOrca)
+            sBS.seedEmittedTextForTesting("测试旧词")
+            #expect(sBS.finalizeAfterKeyRelease(with: "测试新词。") == true)
+            #expect(sBS.lastFinalizeSummary.branch == "backspaceReplace")
+            #expect(opsBS == ["prep", "bs:2", "sleep:40000", "paste:0"])
+        }
         private final class StubSSEURLProtocol: URLProtocol, @unchecked Sendable {
             nonisolated(unsafe) static var handler: ((URLRequest) -> (Int, Data))?
             override class func canInit(with request: URLRequest) -> Bool { true }

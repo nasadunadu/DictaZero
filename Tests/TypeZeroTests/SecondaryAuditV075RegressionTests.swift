@@ -1145,7 +1145,7 @@ struct SecondaryAuditV075RegressionTests {
     }
 }
 
-extension SecondaryAuditV075RegressionTests {
+extension StatefulSystemRegressionRoot {
     @Suite("Cursor Microjump & Rapid Clipboard Restore Regression", .serialized, .tags(.t1, .t2, .flow, .boundary))
     struct CursorMicrojumpAndClipboardTests {
         @MainActor
