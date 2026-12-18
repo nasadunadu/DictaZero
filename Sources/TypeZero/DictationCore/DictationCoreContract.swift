@@ -30,14 +30,14 @@ public enum DictationCoreContract {
     public static let volcEnableNonstreamTwoPass: Bool = true
 
     /// Lossless fast-finalize gate: ONLY shortens wait when Seed-ASR already marked the final clause `definite: true`
-    /// (meaning two-pass already completed during the user's pause) AND trailing silence is >= 0.28s.
-    public static let volcDefiniteFastFinalizeSilenceSec: Double = 0.28
-    public static let volcDefiniteFastFinalizeTimeoutMs: UInt64 = 240
+    /// (meaning two-pass already completed during the user's pause) AND trailing silence is >= 0.22s.
+    public static let volcDefiniteFastFinalizeSilenceSec: Double = 0.22
+    public static let volcDefiniteFastFinalizeTimeoutMs: UInt64 = 200
     public static let volcFullTwoPassTimeoutMs: UInt64 = 1050
 
     /// Adaptive post-stop tail-capture grace window preserving active trailing syllables while trimming dead air.
     public static let tailGracePausedSilenceSec: Double = 0.24
-    public static let tailGracePausedNs: UInt64 = 15_000_000
+    public static let tailGracePausedNs: UInt64 = 0
     public static let tailGraceBriefSilenceSec: Double = 0.13
     public static let tailGraceBriefNs: UInt64 = 55_000_000
     public static let tailGraceActiveSpeechNs: UInt64 = 110_000_000
@@ -314,85 +314,108 @@ public final class DualSlotSpeculativePolisher {
     public typealias Outcome = (text: String, latencyMs: Int, totalMs: Int, usedFastPath: Bool)
     public typealias LaunchResult = (task: Task<Outcome, Never>?, draft: String, reason: String)
 
-    public private(set) var primaryTask: Task<Outcome, Never>?
-    public private(set) var primaryDraft: String = ""
-    public private(set) var tailHedgeTask: Task<Outcome, Never>?
-    public private(set) var tailHedgeDraft: String = ""
+    public struct PatchCandidate: Sendable {
+        public let slotName: String
+        public let draft: String
+        public let launchMs: Int
+        public let task: Task<Outcome, Never>
+        public let completedOutcome: Outcome?
+        public let elapsedMs: Int
+    }
+
+    private struct SlotBox {
+        var id: UInt64 = 0
+        var task: Task<Outcome, Never>?
+        var draft: String = ""
+        var launchMs: Int = 0
+        var startedAt: DispatchTime?
+        var completed: Outcome?
+        var observer: Task<Void, Never>?
+    }
+
+    private var primary = SlotBox()
+    private var hedge = SlotBox()
+    private var nextSlotID: UInt64 = 0
+    public var primaryTask: Task<Outcome, Never>? { primary.task }
+    public var primaryDraft: String { primary.draft }
+    public var primaryLaunchMs: Int { primary.launchMs }
+    public var tailHedgeTask: Task<Outcome, Never>? { hedge.task }
+    public var tailHedgeDraft: String { hedge.draft }
+    public var tailHedgeLaunchMs: Int { hedge.launchMs }
     public var skipReason: String = "none"
 
     public init() {}
 
-    public var hasAnyActiveTask: Bool {
-        primaryTask != nil || tailHedgeTask != nil
+    public var hasAnyActiveTask: Bool { primary.task != nil || hedge.task != nil }
+    public var latestLaunchedDraft: String { hedge.draft.isEmpty ? primary.draft : hedge.draft }
+    public var latestLaunchedMs: Int { hedge.draft.isEmpty ? primary.launchMs : hedge.launchMs }
+
+    private func installSlot(_ kp: ReferenceWritableKeyPath<DualSlotSpeculativePolisher, SlotBox>, _ launched: LaunchResult, launchOffsetMs: Int) {
+        self[keyPath: kp].observer?.cancel()
+        self[keyPath: kp].task?.cancel()
+        nextSlotID &+= 1
+        let sid = nextSlotID
+        self[keyPath: kp] = SlotBox(id: sid, task: launched.task, draft: launched.draft, launchMs: launchOffsetMs, startedAt: launched.task == nil ? nil : .now())
+        if let task = launched.task {
+            self[keyPath: kp].observer = Task { @MainActor [weak self] in
+                let val = await task.value
+                guard !Task.isCancelled, let self, self[keyPath: kp].id == sid else { return }
+                self[keyPath: kp].completed = val
+            }
+        }
     }
 
-    public var latestLaunchedDraft: String {
-        tailHedgeDraft.isEmpty ? primaryDraft : tailHedgeDraft
-    }
-
-    /// Sets or refreshes Slot 1 (`primary`) before `finishStreaming()` begins (e.g. `t = 0ms` and post-grace).
-    public func setPrimary(_ launched: LaunchResult) {
-        primaryTask?.cancel()
-        primaryTask = launched.task
-        primaryDraft = launched.draft
+    /// Sets or refreshes Slot 1 (`primary`) before `finishStreaming()` begins (`t = 0ms`).
+    public func setPrimary(_ launched: LaunchResult, launchOffsetMs: Int = 0) {
+        installSlot(\.primary, launched, launchOffsetMs: launchOffsetMs)
         skipReason = launched.reason
     }
 
     /// Offers an intermediate streaming tail update while `finishStreaming()` is awaiting Seed-ASR two-pass.
     /// NEVER cancels `primaryTask`! Launches or updates `tailHedgeTask` only when real words changed.
-    public func offerIntermediateTail(
-        draft: String,
-        builder: (String) -> LaunchResult
-    ) {
+    public func offerIntermediateTail(draft: String, launchOffsetMs: Int = 0, builder: (String) -> LaunchResult) {
         let clean = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        if !primaryDraft.isEmpty && PolishEngine.canReuseSpeculativeResult(speculativeDraft: primaryDraft, finalASRTranscript: clean) {
-            return
-        }
-        if !tailHedgeDraft.isEmpty && PolishEngine.canReuseSpeculativeResult(speculativeDraft: tailHedgeDraft, finalASRTranscript: clean) {
-            return
-        }
+        if !primary.draft.isEmpty && PolishEngine.canReuseSpeculativeResult(speculativeDraft: primary.draft, finalASRTranscript: clean) { return }
+        if !hedge.draft.isEmpty && PolishEngine.canReuseSpeculativeResult(speculativeDraft: hedge.draft, finalASRTranscript: clean) { return }
 
         let launched = builder(clean)
-        guard let nextTask = launched.task else {
-            if primaryTask == nil {
-                skipReason = launched.reason
-            }
+        guard launched.task != nil else {
+            if primary.task == nil { skipReason = launched.reason }
             return
         }
-
-        if primaryTask == nil {
-            primaryTask = nextTask
-            primaryDraft = launched.draft
+        if primary.task == nil {
+            installSlot(\.primary, launched, launchOffsetMs: launchOffsetMs)
             skipReason = launched.reason
         } else {
-            tailHedgeTask?.cancel()
-            tailHedgeTask = nextTask
-            tailHedgeDraft = launched.draft
+            installSlot(\.hedge, launched, launchOffsetMs: launchOffsetMs)
+        }
+    }
+
+    /// Returns candidate slots (hedge first, then primary) with completion snapshot & elapsed ms for U3 patch reuse.
+    public func patchCandidates(now: DispatchTime = .now()) -> [PatchCandidate] {
+        [(name: "hedge", slot: hedge), (name: "primary", slot: primary)].compactMap { item in
+            guard let t = item.slot.task, !item.slot.draft.isEmpty else { return nil }
+            let elapsed = item.slot.startedAt.map { Int((now.uptimeNanoseconds - $0.uptimeNanoseconds) / 1_000_000) } ?? 0
+            return PatchCandidate(slotName: item.name, draft: item.slot.draft, launchMs: item.slot.launchMs, task: t, completedOutcome: item.slot.completed, elapsedMs: elapsed)
         }
     }
 
     /// Selects a matching speculative slot for `finalTranscript` and cancels the unused sibling slot.
     public func selectMatchingSlot(for finalTranscript: String) -> (task: Task<Outcome, Never>, matchedDraft: String, slotName: String)? {
-        if let hedge = tailHedgeTask,
-           PolishEngine.canReuseSpeculativeResult(speculativeDraft: tailHedgeDraft, finalASRTranscript: finalTranscript) {
-            primaryTask?.cancel()
-            primaryTask = nil
-            return (hedge, tailHedgeDraft, "hit-hedge")
+        if let t = hedge.task, PolishEngine.canReuseSpeculativeResult(speculativeDraft: hedge.draft, finalASRTranscript: finalTranscript) {
+            primary.observer?.cancel(); primary.task?.cancel(); primary.task = nil
+            return (t, hedge.draft, "hit-hedge")
         }
-        if let primary = primaryTask,
-           PolishEngine.canReuseSpeculativeResult(speculativeDraft: primaryDraft, finalASRTranscript: finalTranscript) {
-            tailHedgeTask?.cancel()
-            tailHedgeTask = nil
-            return (primary, primaryDraft, "hit")
+        if let t = primary.task, PolishEngine.canReuseSpeculativeResult(speculativeDraft: primary.draft, finalASRTranscript: finalTranscript) {
+            hedge.observer?.cancel(); hedge.task?.cancel(); hedge.task = nil
+            return (t, primary.draft, "hit")
         }
         return nil
     }
 
     public func cancelAll() {
-        primaryTask?.cancel()
-        primaryTask = nil
-        tailHedgeTask?.cancel()
-        tailHedgeTask = nil
+        primary.observer?.cancel(); primary.task?.cancel(); primary = SlotBox()
+        hedge.observer?.cancel(); hedge.task?.cancel(); hedge = SlotBox()
     }
 }

@@ -508,52 +508,171 @@ public final class PolishEngine {
             || s.value == 0x5F
     }
 
-    /// Canonicalizes ONLY differences that Rule 6 already ignores (CJK neutral pause punctuation `，。、` and stray spaces around CJK),
-    /// while strictly preserving every CJK/Latin/digit character, English word boundary (`rock boat` != `rockboat`), decimal point (`3.5` != `35`), and `?`/`!` tone.
-    private static func speculativeEquivalenceKey(_ text: String) -> String {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "" }
+    private static let tailParticles: Set<Character> = ["了", "吧", "的", "啦", "哦", "呗"]
+    public static let guardedPatchReuseDefaultsKey = "tz_enable_guarded_patch_reuse"
+    public static var isGuardedPatchReuseEnabled: Bool {
+        UserDefaults.standard.object(forKey: guardedPatchReuseDefaultsKey) as? Bool ?? true
+    }
 
-        var core = trimmed
-        while let last = core.last, last == "." || last == "," {
-            core.removeLast()
-        }
+    private static func isHanCharacter(_ ch: Character) -> Bool {
+        guard let v = ch.unicodeScalars.first?.value else { return false }
+        return (0x4E00...0x9FFF).contains(v) || (0x3400...0x4DBF).contains(v)
+    }
 
+    private static func baseEquivalenceKey(_ text: String, normalizeNarrowITN: Bool) -> String {
+        var core = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !core.isEmpty else { return "" }
+        while let last = core.last, last == "." || last == "," || last == "。" || last == "，" { core.removeLast() }
         let neutralCJKPause: Set<Character> = ["，", "。", "、"]
-        var out = String()
-        out.reserveCapacity(core.count)
-
-        var pendingSpace = false
-        var lastWasASCIIWord = false
-
-        for ch in core {
-            if neutralCJKPause.contains(ch) {
-                continue
+        var folded: [Character] = []
+        folded.reserveCapacity(core.count)
+        var pendingSpace = false, lastWasASCIIWord = false
+        for ch in core where !neutralCJKPause.contains(ch) {
+            if ch == " " || ch == "\t" { pendingSpace = true; continue }
+            let normCh: Character = {
+                guard let v = ch.unicodeScalars.first?.value, (0xFF01...0xFF5E).contains(v), v != 0xFF0C, let m = UnicodeScalar(v - 0xFEE0) else { return ch }
+                return Character(m)
+            }()
+            let curIsWord = normCh.unicodeScalars.first.map(isASCIIWordScalar) ?? false
+            if pendingSpace { if lastWasASCIIWord && curIsWord { folded.append(" ") }; pendingSpace = false }
+            folded.append(normCh); lastWasASCIIWord = curIsWord
+        }
+        guard normalizeNarrowITN else { return String(folded) }
+        let itnMap: [Character: Character] = ["二": "2", "三": "3", "四": "4", "五": "5", "六": "6", "七": "7", "八": "8", "九": "9"]
+        let numAdj: Set<Character> = Set("0123456789零〇一二两三四五六七八九十百千万亿.")
+        let units: [[Character]] = [["分", "钟"], ["小", "时"], ["点"], ["个"], ["号"], ["月"], ["天"], ["次"], ["年"]]
+        var out = String(); out.reserveCapacity(folded.count)
+        for i in 0..<folded.count {
+            if let d = itnMap[folded[i]],
+               (i == 0 || (!numAdj.contains(folded[i - 1]) && !(i >= 2 && folded[i - 1] == "点" && numAdj.contains(folded[i - 2])))),
+               let unit = units.first(where: { folded[(i + 1)...].starts(with: $0) }),
+               !(unit == ["点"] && i + 1 + unit.count < folded.count && numAdj.contains(folded[i + 1 + unit.count])) {
+                out.append(d)
+            } else {
+                out.append(folded[i])
             }
-            if ch == " " || ch == "\t" {
-                pendingSpace = true
-                continue
-            }
-            let curIsASCIIWord = ch.unicodeScalars.first.map(isASCIIWordScalar) ?? false
-            if pendingSpace {
-                if lastWasASCIIWord && curIsASCIIWord {
-                    out.append(" ")
-                }
-                pendingSpace = false
-            }
-            out.append(ch)
-            lastWasASCIIWord = curIsASCIIWord
         }
         return out
     }
 
-    /// Strict 0%-compromise equivalence gate for Speculative Parallel Execution:
-    /// Allows reusing the `t=0ms` speculative DeepSeek pass ONLY when Seed-ASR's `enable_nonstream: true` acoustic two-pass
-    /// produced the exact same words, characters, digits, English boundaries, and `?`/`!` tone (ignoring only CJK neutral pause punctuation `，。、` & stray spaces around CJK).
+    private static func speculativeEquivalenceKey(_ text: String) -> String { baseEquivalenceKey(text, normalizeNarrowITN: true) }
+
     public static func canReuseSpeculativeResult(speculativeDraft: String, finalASRTranscript: String) -> Bool {
         let aKey = speculativeEquivalenceKey(speculativeDraft)
-        let bKey = speculativeEquivalenceKey(finalASRTranscript)
-        return !aKey.isEmpty && aKey == bKey
+        return !aKey.isEmpty && aKey == speculativeEquivalenceKey(finalASRTranscript)
+    }
+
+    private struct SpecDiffAnalysis {
+        let kind: String, editLen: Int, prefixLen: Int, suffixLen: Int
+        let dArr: [Character], fArr: [Character], oldSpan: [Character], newSpan: [Character], fTone: Character?
+    }
+
+    private static func analyzeSpeculativeDiff(specDraft: String, finalASR: String) -> SpecDiffAnalysis {
+        let dBase = baseEquivalenceKey(specDraft, normalizeNarrowITN: false)
+        let fBase = baseEquivalenceKey(finalASR, normalizeNarrowITN: false)
+        let (dArr, fArr) = (Array(dBase), Array(fBase))
+        guard !dArr.isEmpty, !fArr.isEmpty, dBase != fBase else {
+            return SpecDiffAnalysis(kind: "none", editLen: 0, prefixLen: 0, suffixLen: 0, dArr: dArr, fArr: fArr, oldSpan: [], newSpan: [], fTone: nil)
+        }
+        var p = 0; while p < dArr.count && p < fArr.count && dArr[p] == fArr[p] { p += 1 }
+        var s = 0; while s < (dArr.count - p) && s < (fArr.count - p) && dArr[dArr.count - 1 - s] == fArr[fArr.count - 1 - s] { s += 1 }
+        let (oldSpan, newSpan) = (Array(dArr[p..<(dArr.count - s)]), Array(fArr[p..<(fArr.count - s)]))
+        let spanLen = max(1, max(oldSpan.count, newSpan.count))
+        let stripTone: (String) -> String = { var c = $0; while let l = c.last, l == "?" || l == "!" { c.removeLast() }; return c }
+        let fLast = fBase.last
+        let (kind, editLen): (String, Int) = {
+            if speculativeEquivalenceKey(specDraft) == speculativeEquivalenceKey(finalASR) { return ("itnEq", spanLen) }
+            if let t = fLast, (t == "?" || t == "!"), stripTone(dBase) == stripTone(fBase) { return ("punctTone", 1) }
+            if oldSpan.isEmpty && s == 0 && !newSpan.isEmpty {
+                return (newSpan.count == 1 && tailParticles.contains(newSpan[0]) ? "tailParticle" : "tailAppend", newSpan.count)
+            }
+            if newSpan.isEmpty && s == 0 && !oldSpan.isEmpty { return ("tailDrop", oldSpan.count) }
+            if oldSpan.count == newSpan.count && (1...3).contains(oldSpan.count)
+                && oldSpan.allSatisfy(isHanCharacter) && newSpan.allSatisfy(isHanCharacter) && zip(oldSpan, newSpan).allSatisfy({ $0 != $1 }) {
+                return ("midSub", oldSpan.count)
+            }
+            return ("multi", spanLen)
+        }()
+        return SpecDiffAnalysis(kind: kind, editLen: editLen, prefixLen: p, suffixLen: s, dArr: dArr, fArr: fArr, oldSpan: oldSpan, newSpan: newSpan, fTone: fLast)
+    }
+
+    public static func classifySpeculativeDiff(specDraft: String, finalASR: String) -> (missKind: String, editLen: Int) {
+        let a = analyzeSpeculativeDiff(specDraft: specDraft, finalASR: finalASR)
+        return (a.kind, a.editLen)
+    }
+
+    /// Four-whitelist deterministic patch reuse (`U3`: `punctTone`, `itnEq`, unique-anchor `midSub`, closed `tailParticle`).
+    public static func guardedPatchReuse(specDraft: String, finalASR: String, specOutput: String, recalledLexiconTerms: Set<String> = []) -> (output: String, kind: String)? {
+        let outTrim = specOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let a = analyzeSpeculativeDiff(specDraft: specDraft, finalASR: finalASR)
+        guard !outTrim.isEmpty, !a.dArr.isEmpty, !a.fArr.isEmpty else { return nil }
+
+        func finalize(_ candidate: String) -> (output: String, kind: String)? {
+            let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, guardAgainstUnexpectedTranslation(rawInput: finalASR, llmOutput: trimmed) == trimmed else { return nil }
+            let checked = guardAgainstHallucinatedAnswerWithReason(rawInput: finalASR, llmOutput: trimmed)
+            return checked.guardHit == "none" ? (checked.text, a.kind) : nil
+        }
+
+        func hasDisqualifier(_ windows: [String], blockNegQ: Bool, spans: [String]) -> Bool {
+            let selfRepairs = ["不对", "不是", "改成", "改为", "改到", "算了", "重说", "更正", "我是说", "不要"]
+            let qOrNeg = ["不", "没", "无", "非", "否", "别", "勿", "吗", "呢", "么", "啥", "谁", "哪", "几", "怎", "?", "？"]
+            for w in windows {
+                if selfRepairs.contains(where: { w.contains($0) }) { return true }
+                if !blockNegQ {
+                    if w.unicodeScalars.contains(where: { let v = $0.value; return (0x30...0x39).contains(v) || (0x41...0x5A).contains(v) || (0x61...0x7A).contains(v) || (0xFF10...0xFF19).contains(v) || (0xFF21...0xFF3A).contains(v) || (0xFF41...0xFF5A).contains(v) }) { return true }
+                } else if w.contains("是否") || w.contains("能否") || w.contains("可否") { return true }
+                var masked = w
+                for comp in nonNegativeLexicalCompounds { masked = masked.replacingOccurrences(of: comp, with: " ") }
+                if blockNegQ ? qOrNeg.contains(where: { masked.contains($0) }) : masked.contains("别") { return true }
+            }
+            for term in recalledLexiconTerms.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) where !term.isEmpty {
+                if windows.contains(where: { $0.localizedCaseInsensitiveContains(term) }) { return true }
+                if term.count >= 2 {
+                    let tf = PhoneticIndexer.fuzzySkeleton(term)
+                    if !tf.isEmpty && spans.contains(where: { $0.count >= 2 && PhoneticIndexer.fuzzySkeleton($0) == tf }) { return true }
+                }
+            }
+            return false
+        }
+
+        switch a.kind {
+        case "punctTone":
+            let okTone = (a.fTone == "?") ? (outTrim.last == "?" || outTrim.last == "？") : (outTrim.last == "!" || outTrim.last == "！")
+            return okTone ? finalize(outTrim) : nil
+        case "itnEq":
+            return finalize(outTrim)
+        case "midSub":
+            let (p, s) = (a.prefixLen, a.suffixLen)
+            guard p >= 1, s >= 1, (p + s) >= 5 else { return nil }
+            var (lLen, rLen) = (min(p, 3), min(s, 3))
+            while lLen + rLen < 5 {
+                if p > lLen && lLen < 4 { lLen += 1 } else if s > rLen && rLen < 4 { rLen += 1 } else { break }
+            }
+            guard lLen + rLen >= 5 else { return nil }
+            let (leftCtx, rightCtx) = (String(a.dArr[(p - lLen)..<p]), String(a.dArr[(p + a.oldSpan.count)..<(p + a.oldSpan.count + rLen)]))
+            let (oldStr, newStr) = (String(a.oldSpan), String(a.newSpan))
+            let needle = leftCtx + oldStr + rightCtx
+            guard let firstR = outTrim.range(of: needle), outTrim.range(of: needle, range: firstR.upperBound..<outTrim.endIndex) == nil else { return nil }
+            let outS = outTrim.index(firstR.lowerBound, offsetBy: -min(4, outTrim.distance(from: outTrim.startIndex, to: firstR.lowerBound)))
+            let outE = outTrim.index(firstR.upperBound, offsetBy: min(4, outTrim.distance(from: firstR.upperBound, to: outTrim.endIndex)))
+            let (dWin, fWin) = (String(a.dArr[max(0, p - 4)..<min(a.dArr.count, p + a.oldSpan.count + 4)]), String(a.fArr[max(0, p - 4)..<min(a.fArr.count, p + a.newSpan.count + 4)]))
+            guard !hasDisqualifier([dWin, fWin, String(outTrim[outS..<outE])], blockNegQ: false, spans: [oldStr, newStr]) else { return nil }
+            var patched = outTrim; patched.replaceSubrange(firstR, with: leftCtx + newStr + rightCtx)
+            return finalize(patched)
+        case "tailParticle":
+            guard a.dArr.count >= 4, let particle = a.newSpan.first else { return nil }
+            let tail4 = String(a.dArr.suffix(4))
+            guard tail4.allSatisfy(isHanCharacter) else { return nil }
+            var strippedOut = outTrim, periodSuffix = ""
+            if strippedOut.hasSuffix("。") { periodSuffix = "。"; strippedOut.removeLast() } else if strippedOut.hasSuffix(".") && !strippedOut.hasSuffix("..") { periodSuffix = "."; strippedOut.removeLast() }
+            guard strippedOut.hasSuffix(tail4) else { return nil }
+            let wins = [String(a.dArr.suffix(6)), String(a.fArr.suffix(6)), String(strippedOut.suffix(6))]
+            guard !hasDisqualifier(wins, blockNegQ: true, spans: [String(a.dArr.suffix(2)), String(a.dArr.suffix(3)), tail4]) else { return nil }
+            return finalize(strippedOut + String(particle) + periodSuffix)
+        default:
+            return nil
+        }
     }
 
     private static let commonShortEnglishWords: Set<String> = [
@@ -941,7 +1060,10 @@ public final class PolishEngine {
     ) async -> (text: String, correctedSource: String?, latencyMs: Int, usedFastPath: Bool) {
         let start = DispatchTime.now()
         let cleanedRaw = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanedRaw.isEmpty else { return ("", nil, 0, true) }
+        guard !cleanedRaw.isEmpty else {
+            recordLastPolishTotalMs(0)
+            return ("", nil, 0, true)
+        }
 
         let fallbackKeyClean = personalBYOKFallback?.apiKey.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let hasUsableFallback = personalBYOKFallback.map { !fallbackKeyClean.isEmpty || Self.isKeylessLocalEndpoint($0.config.baseURL) } ?? false
@@ -963,6 +1085,7 @@ public final class PolishEngine {
 
         // 2. Pure local mode or missing API key (except local Ollama / LM Studio endpoints or valid BYOK fallback)
         if willSkipCloudLLM {
+            recordLastPolishTotalMs(0)
             if mode == .translate {
                 return ("", nil, 0, true)
             }
@@ -983,6 +1106,7 @@ public final class PolishEngine {
             let finalFast = Self.applyPostFormattingRules(locallyFixed, context: screenContext, config: config)
             let ms = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
             recordLastPolishGuardHit("none")
+            recordLastPolishTotalMs(0)
             return (finalFast, nil, ms, true)
         }
 

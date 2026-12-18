@@ -871,12 +871,12 @@ public enum SelfTestSuite {
             "LaunchGuard detects DMG/AppTranslocation runs, parses hdiutil mounts, chooses right migration mode, and only auto-ejects matching <= version DMGs"
         )
 
-        // 52. Atomic probe copyTimeout guard aborts blind Shift+Left re-paste into emptied box
+        // 52. Atomic probe copyTimeout guard aborts blind backspace re-paste into emptied box
         expect(
             LiveInputSession.shouldAbortOnAtomicProbeFailure(probeReason: "copyTimeout", alreadyEmitted: "已经发出去了的六十个字草稿") == true
                 && LiveInputSession.shouldAbortOnAtomicProbeFailure(probeReason: "richMediaGuard", alreadyEmitted: "带图片的草稿") == false
                 && LiveInputSession.shouldAbortOnAtomicProbeFailure(probeReason: "copyTimeout", alreadyEmitted: "") == false,
-            "Atomic probe copyTimeout aborts blind Shift+Left re-paste when box was already emptied"
+            "Atomic probe copyTimeout aborts blind backspace re-paste when box was already emptied"
         )
 
         // 53. Physical Return/Enter detection triggers on bare Return / Cmd+Return and ignores Shift+Return soft newlines
@@ -1191,7 +1191,7 @@ public enum SelfTestSuite {
                 && coldPeak > 0.0 && coldPeak < 0.0001
                 && warmInjected.count == 12_480
                 && warmInjected.first == 0.05
-                && DictationCoreContract.volcFinalizeTimeoutMs(hasNonEmptyDraft: true, hasDefiniteUtterance: true, trailingSilenceSec: 0.30) == 240
+                && DictationCoreContract.volcFinalizeTimeoutMs(hasNonEmptyDraft: true, hasDefiniteUtterance: true, trailingSilenceSec: 0.22) == 200
                 && DictationCoreContract.volcFinalizeTimeoutMs(hasNonEmptyDraft: true, hasDefiniteUtterance: false, trailingSilenceSec: 0.50) == 1050
                 && DictationCoreContract.volcFinalizeTimeoutMs(hasNonEmptyDraft: true, hasDefiniteUtterance: true, trailingSilenceSec: 0.10) == 1050
                 && DictationCoreContract.volcFinalizeTimeoutMs(hasNonEmptyDraft: false, hasDefiniteUtterance: true, trailingSilenceSec: 0.50) == 1050,

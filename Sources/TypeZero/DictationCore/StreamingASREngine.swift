@@ -409,6 +409,8 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         set { asrProvider = newValue ? .volcSeedASR : .localSenseVoice }
     }
     public var volcSpeechAPIKey: String = ""
+    public var volcEndWindowSizeMs: Int? = nil
+    public private(set) var lastFinalizationPath: String = "local"
     public var useCloudTrialRelay: Bool = false
     public var cloudTrialJWT: String = ""
     public var openAIASRBaseURL: String = "https://api.openai.com/v1"
@@ -744,6 +746,15 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                     completion(micGranted, speechStatus == .authorized)
                 }
             }
+        }
+    }
+
+    public func flushPendingCloudAudioOnStop() {
+        sampleLock.lock()
+        let usingVolc = activeSessionUsesCloudSeedASR && isCaptureActive
+        sampleLock.unlock()
+        if usingVolc {
+            seedASRClient.flushPendingAudioPacketIfNeeded()
         }
     }
 
@@ -1316,6 +1327,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         liveTimer = nil
         cloudWatchdogTimer?.cancel()
         cloudWatchdogTimer = nil
+        self.lastFinalizationPath = "local"
         fallbackRequest?.endAudio()
         fallbackTask?.cancel()
         fallbackRequest = nil
@@ -1393,6 +1405,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                         apiKey: cleanCloudJWT,
                         hotwords: contextualStrings,
                         dialogContext: dialogContext,
+                        endWindowSizeMs: volcEndWindowSizeMs,
                         customEndpointURL: CloudAuthClient.cloudASRWSURL,
                         useBearerAuth: true
                     )
@@ -1401,6 +1414,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                         apiKey: CloudAuthClient.normalizedVoucherCode(cleanSpeechKey),
                         hotwords: contextualStrings,
                         dialogContext: dialogContext,
+                        endWindowSizeMs: volcEndWindowSizeMs,
                         customEndpointURL: CloudAuthClient.cloudASRWSURL,
                         useBearerAuth: true
                     )
@@ -1408,7 +1422,8 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                     seedASRClient.startSession(
                         apiKey: cleanSpeechKey,
                         hotwords: contextualStrings,
-                        dialogContext: dialogContext
+                        dialogContext: dialogContext,
+                        endWindowSizeMs: volcEndWindowSizeMs
                     )
                 }
             } else if wantOpenAIRealtime {
@@ -1688,6 +1703,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             : (SFSpeechRecognizer(locale: Locale(identifier: trimmedLoc)) ?? SFSpeechRecognizer())
         guard let recognizer, recognizer.isAvailable else { return false }
 
+        self.lastFinalizationPath = "local"
         fallbackRequest?.endAudio()
         fallbackTask?.cancel()
         fallbackRequest = nil
@@ -2165,6 +2181,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         let elapsed = snap.elapsed
 
         if wasUsingOpenAICloud {
+            lastFinalizationPath = "local"
             if wasUsingOpenAIRealtime {
                 if !hadAnySpeech && openAIRealtimeClient.currentServerTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     openAIRealtimeClient.stopAndReset()
@@ -2279,9 +2296,11 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
 
             if let cloudFinal = await seedASRClient.finishAndAwaitFinalTranscript(
                 timeoutMs: waitBudgetMs,
+                trailingSilenceSec: snap.trailingSilenceSec,
                 onIntermediateTranscript: onIntermediateDraft
             ),
                !cloudFinal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                self.lastFinalizationPath = seedASRClient.lastFinalizationPath
                 clearSessionBuffers()
                 DispatchQueue.main.async { [weak self] in
                     self?.onCloudSessionSucceeded?()
@@ -2291,6 +2310,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
                 }
                 return (cloudFinal.trimmingCharacters(in: .whitespacesAndNewlines), elapsed)
             }
+            self.lastFinalizationPath = "timeoutLocal"
 
             // Seamless Offline/Drop Failover: run local 886MB SenseVoice FP32 on full backup buffer so zero words are lost!
             let partialCached = getLatestTranscript().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2340,6 +2360,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         }
 
         if isUsingSenseVoice, let handle = senseVoiceHandle {
+            self.lastFinalizationPath = "local"
             let (remainingSamples, needsTailDecode, cachedFull, sr) = takeFinalSnapshotAndCheckZeroWait()
             // Zero-Wait Instant Return: if no new speech frames arrived since the last 72ms live decode, return in 0ms!
             if !needsTailDecode && !cachedFull.isEmpty {
@@ -2367,6 +2388,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             return (finalCombined, elapsed)
         }
 
+        self.lastFinalizationPath = "local"
         fallbackRequest?.endAudio()
         try? await Task.sleep(nanoseconds: 35_000_000)
         let finalString = getLatestTranscript().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2471,6 +2493,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         activeSessionUsesAppleSpeechFailover = false
         preRollSamples.removeAll(keepingCapacity: true)
         sampleLock.unlock()
+        self.lastFinalizationPath = "local"
         fallbackRequest?.endAudio()
         fallbackTask?.cancel()
         fallbackRequest = nil

@@ -38,28 +38,45 @@ final class CoordinatorHarness: @unchecked Sendable {
         state.apiKeyInput = "sk-test-local-mock"
 
         state.testHooks = DictationSessionTestHooks(
-            permissionsOverride: { [unowned self] in (self.micAllowed, self.speechAllowed, self.accessibilityAllowed) },
-            frontmostAppOverride: { [unowned self] in (self.frontBundle, self.frontName) },
-            captureContextOverride: { [unowned self] in self.contextSnapshot },
-            onDuckerMute: { [unowned self] in self.muteCalls += 1 },
-            onDuckerRestore: { [unowned self] in self.restoreCalls += 1 },
-            startStreamingOverride: { [unowned self] _, _, _ in self.nextToken += 1; return self.nextToken },
-            liveStreamingDraftOverride: { [unowned self] in self.draftText },
+            permissionsOverride: { [weak self] in
+                guard let self else { return (false, false, false) }
+                return (self.micAllowed, self.speechAllowed, self.accessibilityAllowed)
+            },
+            frontmostAppOverride: { [weak self] in
+                guard let self else { return ("", "") }
+                return (self.frontBundle, self.frontName)
+            },
+            captureContextOverride: { [weak self] in
+                guard let self else {
+                    return ActiveScreenContext(appName: "", bundleID: "", windowTitle: "", selectedText: "", precedingText: "", hasFocusedTextInput: false)
+                }
+                return self.contextSnapshot
+            },
+            onDuckerMute: { [weak self] in self?.muteCalls += 1 },
+            onDuckerRestore: { [weak self] in self?.restoreCalls += 1 },
+            startStreamingOverride: { [weak self] _, _, _ in
+                guard let self else { return 0 }
+                self.nextToken += 1
+                return self.nextToken
+            },
+            liveStreamingDraftOverride: { [weak self] in self?.draftText ?? "" },
             trailingSilenceOverride: { 0.35 },
-            finishStreamingOverride: { [unowned self] _, _ in self.finalASR },
-            polishOverride: { [unowned self] raw, mode, _, _ in
+            finishStreamingOverride: { [weak self] _, _ in self?.finalASR ?? ("", 0) },
+            polishOverride: { [weak self] raw, mode, _, _ in
+                guard let self else { return (raw, nil, 0, false) }
                 self.polishCalls += 1
                 if let h = self.polishHandler { return await h(raw, mode) }
                 return (raw, nil, 80, false)
             },
-            isEditableFocusOverride: { [unowned self] in self.editableFocus },
-            onInjectTextAtCursor: { [unowned self] txt, _ in self.injected.append(txt) },
-            onSaveSafetyClipboard: { [unowned self] clip in self.safetyClips.append(clip) }
+            isEditableFocusOverride: { [weak self] in self?.editableFocus ?? false },
+            onInjectTextAtCursor: { [weak self] txt, _ in self?.injected.append(txt) },
+            onSaveSafetyClipboard: { [weak self] clip in self?.safetyClips.append(clip) }
         )
     }
 
     func cleanup() {
         state.idleResetTask?.cancel()
+        state.testHooks = nil
         try? FileManager.default.trashItem(at: dir, resultingItemURL: nil)
     }
 }

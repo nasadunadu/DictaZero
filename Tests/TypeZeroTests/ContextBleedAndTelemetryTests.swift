@@ -272,5 +272,30 @@ struct ContextBleedAndTelemetryTests {
         let decoded = try JSONDecoder().decode(LLMConfig.self, from: legacyJSON)
         #expect(decoded.enableDiagnosticTelemetry == true)
     }
+
+    @Test("Begin and finish/cancel dictation session wire pending clipboard restore cancellation and reschedule")
+    @MainActor
+    func coordinatorBeginAndEndManagePendingClipboardRestore() async {
+        let h = CoordinatorHarness("clipboard_lifecycle")
+        defer { h.cleanup() }
+
+        let cancelsBefore = ContextInjector.cancelPendingClipboardRestoreCallCountForTesting
+        let reschedulesBefore = ContextInjector.reschedulePendingClipboardRestoreCallCountForTesting
+
+        h.draftText = "连续说话第一句"
+        h.finalASR = ("连续说话第一句。", 0.8)
+        h.state.beginDictationSession(mode: .dictate)
+        #expect(ContextInjector.cancelPendingClipboardRestoreCallCountForTesting == cancelsBefore + 1)
+
+        await h.state.finishDictationSession()
+        #expect(ContextInjector.reschedulePendingClipboardRestoreCallCountForTesting == reschedulesBefore + 1)
+
+        let cancelsBeforeCancelPath = ContextInjector.cancelPendingClipboardRestoreCallCountForTesting
+        let reschedulesBeforeCancelPath = ContextInjector.reschedulePendingClipboardRestoreCallCountForTesting
+        h.state.beginDictationSession(mode: .dictate)
+        #expect(ContextInjector.cancelPendingClipboardRestoreCallCountForTesting == cancelsBeforeCancelPath + 1)
+        h.state.cancelDictationSession()
+        #expect(ContextInjector.reschedulePendingClipboardRestoreCallCountForTesting == reschedulesBeforeCancelPath + 1)
+    }
 }
 }
