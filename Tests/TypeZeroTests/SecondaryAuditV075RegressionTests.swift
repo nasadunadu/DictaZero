@@ -1340,7 +1340,7 @@ extension StatefulSystemRegressionRoot {
             ContextInjector.pasteViaClipboardPreservingSnapshot(
                 "第一句识别文本",
                 prePasteDelayUs: 0,
-                restoreDelaySeconds: 0.18,
+                restoreDelaySeconds: 0.25,
                 pasteboard: pbA,
                 postSyntheticKeyEvent: false,
                 enforceMinimumRestoreDelay: false
@@ -1348,24 +1348,24 @@ extension StatefulSystemRegressionRoot {
             #expect(pbA.string(forType: .string) == "第一句识别文本")
             #expect(ContextInjector.hasPendingClipboardRestore(on: pbA) == true)
 
-            try? await Task.sleep(nanoseconds: 60_000_000)
+            try? await Task.sleep(nanoseconds: 80_000_000)
 
             ContextInjector.pasteViaClipboardPreservingSnapshot(
                 "第二句识别文本",
                 prePasteDelayUs: 0,
-                restoreDelaySeconds: 0.18,
+                restoreDelaySeconds: 0.50,
                 pasteboard: pbA,
                 postSyntheticKeyEvent: false,
                 enforceMinimumRestoreDelay: false
             )
             #expect(pbA.string(forType: .string) == "第二句识别文本")
 
-            // At t = 210ms (past sentence 1's 180ms deadline, before sentence 2's 240ms deadline), sentence 2 MUST still hold!
-            try? await Task.sleep(nanoseconds: 150_000_000)
+            // At t = 310ms (past sentence 1's 250ms deadline, well before sentence 2's 580ms deadline), sentence 2 MUST still hold!
+            try? await Task.sleep(nanoseconds: 230_000_000)
             #expect(pbA.string(forType: .string) == "第二句识别文本")
 
             // Wait past sentence 2's deadline -> original user clipboard restored, NEVER "第一句识别文本"!
-            try? await Task.sleep(nanoseconds: 140_000_000)
+            try? await Task.sleep(nanoseconds: 420_000_000)
             #expect(pbA.string(forType: .string) == "USER_ORIGINAL_CLIPBOARD")
             #expect(ContextInjector.hasPreservedClipboardSnapshot(on: pbA) == false)
 
@@ -1381,19 +1381,19 @@ extension StatefulSystemRegressionRoot {
             ContextInjector.pasteViaClipboardPreservingSnapshot(
                 "句一落地文本",
                 prePasteDelayUs: 0,
-                restoreDelaySeconds: 0.12,
+                restoreDelaySeconds: 0.25,
                 pasteboard: pbB,
                 postSyntheticKeyEvent: false,
                 enforceMinimumRestoreDelay: false
             )
-            try? await Task.sleep(nanoseconds: 40_000_000)
+            try? await Task.sleep(nanoseconds: 50_000_000)
 
             ContextInjector.cancelPendingClipboardRestore(on: pbB)
             #expect(ContextInjector.hasPendingClipboardRestore(on: pbB) == false)
             #expect(ContextInjector.hasPreservedClipboardSnapshot(on: pbB) == true)
 
-            // Wait past sentence 1's original 120ms deadline -> cancelled timer must NOT fire mid-sentence
-            try? await Task.sleep(nanoseconds: 140_000_000)
+            // Wait past sentence 1's original 250ms deadline -> cancelled timer must NOT fire mid-sentence
+            try? await Task.sleep(nanoseconds: 280_000_000)
             #expect(pbB.string(forType: .string) == "句一落地文本")
 
             ContextInjector.reschedulePendingClipboardRestoreIfNeeded(
@@ -1401,7 +1401,7 @@ extension StatefulSystemRegressionRoot {
                 delaySeconds: 0.10,
                 enforceMinimumRestoreDelay: false
             )
-            try? await Task.sleep(nanoseconds: 180_000_000)
+            try? await Task.sleep(nanoseconds: 240_000_000)
             #expect(pbB.string(forType: .string) == "USER_REAL_DATA")
 
             // Case C: User manually copies fresh data between sentences -> must restore fresh copy, not older snapshot
