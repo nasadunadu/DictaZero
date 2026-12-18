@@ -38,11 +38,11 @@
       "alternateName": ["TypeZero", "言说输入法", "Yanshuo"],
       "applicationCategory": "UtilitiesApplication",
       "operatingSystem": "macOS 14.0+ (Apple Silicon arm64), Windows 10/11 (x64)",
-      "softwareVersion": "0.7.8",
+      "softwareVersion": "0.7.9",
       "license": "https://opensource.org/licenses/MIT",
       "isAccessibleForFree": true,
       "url": "https://dictazero.mykkai.com/en/latency-benchmark/",
-      "downloadUrl": "https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg",
+      "downloadUrl": "https://github.com/nasadunadu/DictaZero/releases/download/v0.7.9/DictaZero-v0.7.9-macOS-arm64.dmg",
       "codeRepository": "https://github.com/nasadunadu/DictaZero",
       "featureList": [
         "CoreAudio AUHAL 512-frame hardware buffer (~10.6ms @ 48kHz) + 180s warm standby and 260ms pre-roll ring",
@@ -100,7 +100,7 @@
       <a href="/en/vs-typeless/">vs Typeless</a>
       <a href="/en/vs-wispr-flow/">vs Wispr Flow</a>
     </nav>
-    <a class="btn btn-dark" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">Download v0.7.8</a>
+    <a class="btn btn-dark" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.9/DictaZero-v0.7.9-macOS-arm64.dmg">Download v0.7.9</a>
   </div>
 </header>
 
@@ -114,7 +114,7 @@
     <h1>Millisecond-Level Dictation: 121ms Streaming Architecture &amp; Reproducible Benchmarks</h1>
     <p class="lead">DictaZero delivers millisecond-level text insertion: Volcengine Seed-ASR 2.0 direct streaming achieves ~121ms reference tail latency, clean short phrases bypass cloud LLM in 0ms, and local 1,000-term lexicon recall stays under 1.5ms P95 in reproducible Swift tests.</p>
     <div class="cta-row">
-      <a class="btn btn-accent" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">Download macOS DMG (v0.7.8)</a>
+      <a class="btn btn-accent" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.9/DictaZero-v0.7.9-macOS-arm64.dmg">Download macOS DMG (v0.7.9)</a>
       <a class="btn btn-outline" href="/latency-benchmark/" hreflang="zh-Hans">中文毫秒级上屏基准</a>
       <a class="btn btn-outline" href="https://github.com/nasadunadu/DictaZero" target="_blank" rel="noopener">Inspect Benchmark Source</a>
     </div>
@@ -140,7 +140,7 @@
 
     <div class="answer-capsule">
       <div class="cap-label">Measurement Transparency</div>
-      <p>Every parameter and SLA gate on this page is verified directly against <strong>DictaZero v0.7.8 (macOS Apple Silicon)</strong> source code and automated tests. <code>~121ms</code> is a direct-connection Seed-ASR 2.0 streaming tail reference (real-world end-to-end time varies with network RTT, utterance length, and LLM selection); local hot-path SLAs are enforced in <code>StressAndPerformanceTests.swift</code> and reproducible on any Apple Silicon Mac.</p>
+      <p>Every parameter and SLA gate on this page is verified directly against <strong>DictaZero v0.7.9 (macOS Apple Silicon)</strong> source code and automated tests. <code>~121ms</code> is a direct-connection Seed-ASR 2.0 streaming tail reference (real-world end-to-end time varies with network RTT, utterance length, and LLM selection); local hot-path SLAs are enforced in <code>StressAndPerformanceTests.swift</code> and reproducible on any Apple Silicon Mac.</p>
     </div>
   </section>
 
@@ -241,7 +241,7 @@ swift test -c release --scratch-path .build-test --filter hotPathMicrobenchmarkS
       </table>
     </div>
     <div class="callout-note">
-      <strong>Scope Disclosure:</strong> Parameters and automated microbenchmarks above apply to <strong>macOS Apple Silicon (v0.7.8)</strong>. The Windows build (Rust + Tauri v2, v0.5.7) does not yet have an equivalent automated latency benchmark suite in this repository.
+      <strong>Scope Disclosure:</strong> Parameters and automated microbenchmarks above apply to <strong>macOS Apple Silicon (v0.7.9)</strong>. The Windows build (Rust + Tauri v2, v0.5.7) does not yet have an equivalent automated latency benchmark suite in this repository.
     </div>
   </section>
 
@@ -253,7 +253,7 @@ swift test -c release --scratch-path .build-test --filter hotPathMicrobenchmarkS
         <thead>
           <tr>
             <th>Dimension</th>
-            <th>DictaZero (v0.7.8)</th>
+            <th>DictaZero (v0.7.9)</th>
             <th>Typeless</th>
             <th>Wispr Flow</th>
             <th>macOS Apple Dictation</th>
@@ -339,9 +339,9 @@ swift test -c release --scratch-path .build-test --filter hotPathMicrobenchmarkS
 
   <section class="cta-banner">
     <h2>Test Millisecond-Level Dictation on Your Own Mac</h2>
-    <p>DictaZero v0.7.8 · Native Swift + C++ · Apple Notarized · MIT Open Source</p>
+    <p>DictaZero v0.7.9 · Native Swift + C++ · Apple Notarized · MIT Open Source</p>
     <div class="cta-row" style="justify-content:center;">
-      <a class="btn btn-light" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">Download macOS DMG (v0.7.8)</a>
+      <a class="btn btn-light" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.9/DictaZero-v0.7.9-macOS-arm64.dmg">Download macOS DMG (v0.7.9)</a>
       <a class="btn btn-ghost" href="/en/">Back to Home</a>
     </div>
   </section>
@@ -349,7 +349,7 @@ swift test -c release --scratch-path .build-test --filter hotPathMicrobenchmarkS
 
 <footer class="site-footer">
   <div class="wrap foot-bar">
-    <div>DictaZero (formerly TypeZero · 言说输入法) v0.7.8 · MIT License</div>
+    <div>DictaZero (formerly TypeZero · 言说输入法) v0.7.9 · MIT License</div>
     <div class="foot-links">
       <a href="/en/">Home</a>
       <a href="/en/private-lexicon/">Private Lexicon</a>

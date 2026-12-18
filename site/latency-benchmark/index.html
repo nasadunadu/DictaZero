@@ -38,11 +38,11 @@
       "alternateName": ["DictaZero", "TypeZero", "言说输入法", "言出法随"],
       "applicationCategory": "UtilitiesApplication",
       "operatingSystem": "macOS 14.0+ (Apple Silicon), Windows 10/11 (x64)",
-      "softwareVersion": "0.7.8",
+      "softwareVersion": "0.7.9",
       "license": "https://opensource.org/licenses/MIT",
       "isAccessibleForFree": true,
       "url": "https://dictazero.mykkai.com/latency-benchmark/",
-      "downloadUrl": "https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg",
+      "downloadUrl": "https://github.com/nasadunadu/DictaZero/releases/download/v0.7.9/DictaZero-v0.7.9-macOS-arm64.dmg",
       "codeRepository": "https://github.com/nasadunadu/DictaZero",
       "featureList": [
         "CoreAudio AUHAL 512 帧硬件缓冲（48kHz 约 10.6ms）+ 180 秒热待机与 260ms 预卷防吞字",
@@ -100,7 +100,7 @@
       <a href="/vs-typeless/">vs Typeless</a>
       <a href="/vs-wispr-flow/">vs Wispr Flow</a>
     </nav>
-    <a class="btn btn-dark" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">免费下载 v0.7.8</a>
+    <a class="btn btn-dark" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.9/DictaZero-v0.7.9-macOS-arm64.dmg">免费下载 v0.7.9</a>
   </div>
 </header>
 
@@ -114,7 +114,7 @@
     <h1>毫秒级上屏：121ms 流式收尾架构拆解与可复现性能基准</h1>
     <p class="lead">言说输入法（DictaZero）实现毫秒级上屏：豆包 Seed-ASR 2.0 直连流式收尾参考延迟 121ms，干净短句 0ms 跳过云端润色，本地词库 P95 低于 1.5ms 且全程可复现。</p>
     <div class="cta-row">
-      <a class="btn btn-accent" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">免费下载 macOS 版 (v0.7.8)</a>
+      <a class="btn btn-accent" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.9/DictaZero-v0.7.9-macOS-arm64.dmg">免费下载 macOS 版 (v0.7.9)</a>
       <a class="btn btn-outline" href="/en/latency-benchmark/" hreflang="en">English Benchmark</a>
       <a class="btn btn-outline" href="https://github.com/nasadunadu/DictaZero" target="_blank" rel="noopener">查看开源基准代码</a>
     </div>
@@ -140,7 +140,7 @@
 
     <div class="answer-capsule">
       <div class="cap-label">口径透明声明</div>
-      <p>本页所有架构参数与 SLA 阈值均直接核自 <strong>DictaZero v0.7.8（macOS Apple Silicon）</strong>开源源码与自动化测试套件：<code>~121ms</code> 为国内直连火山 Seed-ASR 2.0 流式收尾实测参考值（实际耗时随网络 RTT、语段长度与是否触发二阶段深度整理而变化）；本地微基准均由 <code>StressAndPerformanceTests.swift</code> 自动锁死门禁，可在任意 Apple Silicon Mac 上一行命令复现。</p>
+      <p>本页所有架构参数与 SLA 阈值均直接核自 <strong>DictaZero v0.7.9（macOS Apple Silicon）</strong>开源源码与自动化测试套件：<code>~121ms</code> 为国内直连火山 Seed-ASR 2.0 流式收尾实测参考值（实际耗时随网络 RTT、语段长度与是否触发二阶段深度整理而变化）；本地微基准均由 <code>StressAndPerformanceTests.swift</code> 自动锁死门禁，可在任意 Apple Silicon Mac 上一行命令复现。</p>
     </div>
   </section>
 
@@ -242,7 +242,7 @@ swift test -c release --scratch-path .build-test --filter hotPathMicrobenchmarkS
       </table>
     </div>
     <div class="callout-note">
-      <strong>测试边界说明：</strong>上述热路径微基准与代码参数对应 <strong>macOS Apple Silicon（v0.7.8）</strong>；Windows 端（Rust + Tauri v2, v0.5.7）尚未建立同口径自动化延迟基准。端到端云端延迟受用户本地网络 RTT、所选大模型提供商负载以及是否开启长句深度整理影响，建议以自己机器上的实际追踪打点为准。
+      <strong>测试边界说明：</strong>上述热路径微基准与代码参数对应 <strong>macOS Apple Silicon（v0.7.9）</strong>；Windows 端（Rust + Tauri v2, v0.5.7）尚未建立同口径自动化延迟基准。端到端云端延迟受用户本地网络 RTT、所选大模型提供商负载以及是否开启长句深度整理影响，建议以自己机器上的实际追踪打点为准。
     </div>
   </section>
 
@@ -254,7 +254,7 @@ swift test -c release --scratch-path .build-test --filter hotPathMicrobenchmarkS
         <thead>
           <tr>
             <th>对比维度</th>
-            <th>言说输入法 DictaZero（v0.7.8）</th>
+            <th>言说输入法 DictaZero（v0.7.9）</th>
             <th>Typeless</th>
             <th>Wispr Flow</th>
             <th>macOS 系统自带听写</th>
@@ -340,10 +340,10 @@ swift test -c release --scratch-path .build-test --filter hotPathMicrobenchmarkS
 
   <section class="cta-banner">
     <h2>亲自在你的 Mac 上实测毫秒级上屏体验</h2>
-    <p>言说输入法 DictaZero v0.7.8 · 纯原生 Swift + C++ · Apple 公证 · MIT 开源</p>
+    <p>言说输入法 DictaZero v0.7.9 · 纯原生 Swift + C++ · Apple 公证 · MIT 开源</p>
     <div class="cta-row" style="justify-content:center;">
-      <a class="btn btn-light" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.8/DictaZero-v0.7.8-macOS-arm64.dmg">下载 macOS DMG (v0.7.8)</a>
-      <a class="btn btn-ghost" href="/downloads/DictaZero-v0.7.8-macOS-arm64.dmg" download>国内高速直连</a>
+      <a class="btn btn-light" href="https://github.com/nasadunadu/DictaZero/releases/download/v0.7.9/DictaZero-v0.7.9-macOS-arm64.dmg">下载 macOS DMG (v0.7.9)</a>
+      <a class="btn btn-ghost" href="/downloads/DictaZero-v0.7.9-macOS-arm64.dmg" download>国内高速直连</a>
       <a class="btn btn-ghost" href="/">返回官网首页</a>
     </div>
   </section>
@@ -351,7 +351,7 @@ swift test -c release --scratch-path .build-test --filter hotPathMicrobenchmarkS
 
 <footer class="site-footer">
   <div class="wrap foot-bar">
-    <div>言说输入法 DictaZero（原 TypeZero）v0.7.8 · 言出法随 · MIT License</div>
+    <div>言说输入法 DictaZero（原 TypeZero）v0.7.9 · 言出法随 · MIT License</div>
     <div class="foot-links">
       <a href="/">官网首页</a>
       <a href="/private-lexicon/">隐私词库</a>
