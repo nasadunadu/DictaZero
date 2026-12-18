@@ -126,7 +126,7 @@ fi
 # ---------------- T1: Fast Hermetic Swift Testing + Snapshot + Cloud ----------------
 if [ "$TIER" = "t1" ]; then
     echo "==> [T1-Swift] Running hermetic Swift Testing + Golden Corpus + Visual Snapshots..."
-    swift test --scratch-path "$SWIFT_TEST_SCRATCH" "${SWIFT_TYPECHECK_FLAGS[@]}" --filter "GoldenCorpusTests|storageEmojiAndSemVerBoundaries|LegacyCoreParityTests/runAllHistoricalInvariants|VisualSnapshotTests|PersonalizationEngineTests|LocalizationTests|AuditP0RegressionTests|SecondaryAuditV075RegressionTests"
+    swift test --scratch-path "$SWIFT_TEST_SCRATCH" "${SWIFT_TYPECHECK_FLAGS[@]}" --filter "GoldenCorpusTests|storageEmojiAndSemVerBoundaries|LegacyCoreParityTests/runAllHistoricalInvariants|VisualSnapshotTests|PersonalizationEngineTests|LocalizationTests|AuditP0RegressionTests|SecondaryAuditV075RegressionTests|CursorMicrojumpAndClipboardTests|SpeedArchitectureU0ToU6Tests"
     if [ "$CLOUD_TOUCHED" -eq 1 ]; then
         echo "==> [T1-Cloud] Running Cloud Gateway REST + WS test suite..."
         (cd "$ROOT_DIR/cloud" && npm test)
