@@ -1310,7 +1310,7 @@ extension SecondaryAuditV075RegressionTests {
             #expect(box4.backspaceEvents.first?.slowRich == true)
             #expect(box4.text == "收到明天请确认。")
             #expect(session4.lastFinalizeSummary.branch == "backspaceReplace")
-            #expect(box4.sleepsUs.contains(50_000))
+            #expect(box4.sleepsUs == [55_000])
             #expect((box4.restoreDelaysSec.first ?? 0) >= 1.60)
 
             // 5. Timing plan boundary check

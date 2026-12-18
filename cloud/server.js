@@ -6,8 +6,11 @@ const http = require("node:http");
 const path = require("node:path");
 const express = require("express");
 const nodemailer = require("nodemailer");
+const { Agent: UndiciAgent } = require("undici");
 const { WebSocketServer, WebSocket } = require("ws");
 const { CloudDB, MICRO_PER_CNY } = require("./db");
+
+let lastUpstreamModelsWarmAt = 0;
 
 // ---------- Configuration ----------
 const PORT = Number(process.env.PORT || 3890);
@@ -1048,6 +1051,20 @@ async function createApp(customDbPath, options = {}) {
   const effectiveDeepseekBaseUrl = String(options.deepseekBaseUrl || DEEPSEEK_BASE_URL).replace(/\/+$/, "");
   const effectiveUpstreamAsrWsUrl = String(options.upstreamAsrWsUrl || "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async");
   const nowFn = typeof options.nowFn === "function" ? options.nowFn : Date.now;
+  const upstreamFetch = typeof options.fetchImpl === "function" ? options.fetchImpl : fetch;
+  const upstreamKeepAliveAgent = options.fetchImpl
+    ? null
+    : new UndiciAgent({
+        keepAliveTimeout: 60_000,
+        keepAliveMaxTimeout: 120_000,
+        connections: 16,
+      });
+  const fetchUpstream = (url, init = {}) => {
+    if (upstreamKeepAliveAgent && upstreamFetch === globalThis.fetch) {
+      return upstreamFetch(url, { ...init, dispatcher: upstreamKeepAliveAgent });
+    }
+    return upstreamFetch(url, init);
+  };
   if (!String(process.env.GITHUB_TOKEN || "").trim() && !createApp._warnedMissingGithubToken) {
     createApp._warnedMissingGithubToken = true;
     console.warn("[TypeZero Cloud] 未配置 GITHUB_TOKEN，GitHub API 额度为 60 次/小时");
@@ -1739,6 +1756,23 @@ async function createApp(customDbPath, options = {}) {
   // ---------- 5. LLM Polishing SSE Relay (TypeZero Cloud Engine — Desensitized) ----------
   app.get("/api/llm/v1/models", requireUser, (_req, res) => {
     res.json({ object: "list", data: [{ id: "typezero-engine", object: "model" }] });
+    if (effectiveDeepseekKey && effectiveDeepseekBaseUrl) {
+      const now = nowFn();
+      const throttleMs = Math.max(0, Number(options.modelsWarmThrottleMs ?? 20_000));
+      if (lastUpstreamModelsWarmAt === 0 || now < lastUpstreamModelsWarmAt || now - lastUpstreamModelsWarmAt >= throttleMs) {
+        lastUpstreamModelsWarmAt = now;
+        const warmAc = new AbortController();
+        const warmTimer = setTimeout(() => warmAc.abort(), 2500);
+        fetchUpstream(`${effectiveDeepseekBaseUrl}/models`, {
+          method: "GET",
+          headers: { Authorization: `Bearer ${effectiveDeepseekKey}` },
+          signal: warmAc.signal,
+        })
+          .then((r) => r?.body?.cancel?.())
+          .catch(() => {})
+          .finally(() => clearTimeout(warmTimer));
+      }
+    }
   });
 
   app.post("/api/llm/v1/chat/completions", requireUser, async (req, res) => {
@@ -1826,188 +1860,234 @@ async function createApp(customDbPath, options = {}) {
       const upstreamConnectTimeoutMs = Math.max(50, Number(options.llmConnectTimeoutMs || 45_000));
       const streamIdleTimeoutMs = Math.max(50, Number(options.llmStreamIdleTimeoutMs || 25_000));
       const streamMaxTotalMs = Math.max(100, Number(options.llmMaxStreamDurationMs || 90_000));
-
-      const upstreamAbort = new AbortController();
-      let clientDisconnected = false;
-      const onEarlyClientClose = () => {
-        if (!res.writableEnded) {
-          clientDisconnected = true;
-          upstreamAbort.abort();
-        }
-      };
-      res.on("close", onEarlyClientClose);
-
-      const upstreamTimeout = setTimeout(() => upstreamAbort.abort(), upstreamConnectTimeoutMs);
-      let upstreamResp;
-      try {
-        upstreamResp = await fetch(`${effectiveDeepseekBaseUrl}/chat/completions`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${effectiveDeepseekKey}`,
-            ...(wantStream ? { Accept: "text/event-stream" } : {}),
-          },
-          body: JSON.stringify(upstreamPayload),
-          signal: upstreamAbort.signal,
-        });
-      } finally {
-        clearTimeout(upstreamTimeout);
-        res.off("close", onEarlyClientClose);
-      }
-
-      if (clientDisconnected) {
-        return;
-      }
-
-      if (!upstreamResp.ok) {
-        return res.status(502).json({
-          error: { code: "UPSTREAM_ERROR", message: "言说自研云端成文引擎响应异常，请稍候重试" },
-        });
-      }
+      const openUpstream = (signal) => fetchUpstream(`${effectiveDeepseekBaseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${effectiveDeepseekKey}`,
+          ...(wantStream ? { Accept: "text/event-stream" } : {}),
+        },
+        body: JSON.stringify(upstreamPayload),
+        signal,
+      });
 
       if (!wantStream) {
+        const ac = new AbortController();
+        let clientGone = false;
+        const onGone = () => { if (!res.writableEnded) { clientGone = true; ac.abort(); } };
+        res.on("close", onGone);
+        const t = setTimeout(() => ac.abort(), upstreamConnectTimeoutMs);
+        let upstreamResp;
+        try {
+          upstreamResp = await openUpstream(ac.signal);
+        } finally {
+          clearTimeout(t);
+          res.off("close", onGone);
+        }
+        if (clientGone) return;
+        if (!upstreamResp.ok) {
+          await upstreamResp.body?.cancel?.().catch(() => {});
+          return res.status(502).json({ error: { code: "UPSTREAM_ERROR", message: "言说自研云端成文引擎响应异常，请稍候重试" } });
+        }
         const json = await upstreamResp.json();
         const promptToks = Number(json?.usage?.prompt_tokens ?? Math.ceil(totalChars * 0.7));
         const compToks = Number(json?.usage?.completion_tokens ?? 120);
-        const costMicro = computeLlmCostMicroCny(promptToks, compToks);
         db.deductUsage({
           userId: req.user.id,
           email: req.user.email,
           service: "llm",
           model: "deepseek-flash",
           units: promptToks + compToks,
-          costMicroCny: costMicro,
+          costMicroCny: computeLlmCostMicroCny(promptToks, compToks),
         });
         checkAndDispatchBudgetAlerts();
         if (json && typeof json === "object") json.model = "typezero-engine";
         return res.json(json);
       }
 
-      res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-      res.setHeader("Cache-Control", "no-cache");
-      res.setHeader("X-Accel-Buffering", "no");
-
-      let outputRawBytes = 0;
-      let streamedContentChars = 0;
-      let usagePromptTokens = null;
-      let usageCompletionTokens = null;
-      let usageTotalTokens = null;
-      let sseLineRemainder = "";
+      const envHedgeMs = Number(process.env.TYPEZERO_LLM_HEDGE_MS);
+      const hedgeDelayMs = options.llmHedgeDelayMs !== undefined
+        ? Number(options.llmHedgeDelayMs)
+        : (Number.isFinite(envHedgeMs) ? envHedgeMs : 750);
+      const reqStartMs = Date.now();
+      let clientGone = false;
+      let winner = null;
+      let hedgeTriggered = false;
+      let hedgeTimer = null;
       let billedStream = false;
-      const reader = upstreamResp.body.getReader();
-      const decoder = new TextDecoder();
+      let metricLogged = false;
+      let raceSettled = false;
+      const legs = [];
+      let resolveRace;
+      const raceDone = new Promise((r) => { resolveRace = r; });
 
-      const inspectSseLine = (rawLine) => {
+      const finishRace = (ok) => {
+        if (raceSettled) return;
+        raceSettled = true;
+        if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
+        resolveRace(ok);
+      };
+      const clearLegTimers = (leg) => {
+        clearTimeout(leg.connectTimer);
+        clearTimeout(leg.idleTimer);
+        clearTimeout(leg.maxTotalTimer);
+      };
+      const emitMetric = (leg) => {
+        if (metricLogged) return;
+        metricLogged = true;
+        const m = { upHdrMs: leg ? leg.hdrMs : (legs[0]?.hdrMs ?? -1), upFirstTokMs: leg ? leg.firstTokMs : -1, hedged: hedgeTriggered ? 1 : 0 };
+        options.onLlmStreamMetric?.(m);
+        console.log(`[TypeZero Cloud] llm_stream upHdrMs=${m.upHdrMs} upFirstTokMs=${m.upFirstTokMs} hedged=${m.hedged}`);
+      };
+      const inspectSseLine = (leg, rawLine) => {
         const trimmed = rawLine.trim();
-        if (!trimmed.startsWith("data:")) return;
+        if (!trimmed.startsWith("data:")) return false;
         const payloadStr = trimmed.slice(5).trim();
-        if (!payloadStr || payloadStr === "[DONE]") return;
+        if (!payloadStr) return false;
+        if (payloadStr === "[DONE]") return true;
         try {
           const parsed = JSON.parse(payloadStr);
           const token = parsed?.choices?.[0]?.delta?.content;
-          if (typeof token === "string" && token.length > 0) {
-            streamedContentChars += token.length;
-          }
           if (parsed?.usage && typeof parsed.usage === "object") {
-            if (Number.isFinite(Number(parsed.usage.prompt_tokens))) {
-              usagePromptTokens = Number(parsed.usage.prompt_tokens);
-            }
-            if (Number.isFinite(Number(parsed.usage.completion_tokens))) {
-              usageCompletionTokens = Number(parsed.usage.completion_tokens);
-            }
-            if (Number.isFinite(Number(parsed.usage.total_tokens))) {
-              usageTotalTokens = Number(parsed.usage.total_tokens);
-            }
+            if (Number.isFinite(Number(parsed.usage.prompt_tokens))) leg.usagePromptTokens = Number(parsed.usage.prompt_tokens);
+            if (Number.isFinite(Number(parsed.usage.completion_tokens))) leg.usageCompletionTokens = Number(parsed.usage.completion_tokens);
+            if (Number.isFinite(Number(parsed.usage.total_tokens))) leg.usageTotalTokens = Number(parsed.usage.total_tokens);
           }
-        } catch {
-          // Ignore malformed non-JSON comments/keepalives
-        }
+          if (typeof token === "string" && token.length > 0) {
+            leg.streamedContentChars += token.length;
+            return true;
+          }
+        } catch {}
+        return false;
       };
-
-      const deductStreamIfNeeded = () => {
-        if (billedStream || (outputRawBytes <= 0 && streamedContentChars <= 0)) return;
-        if (sseLineRemainder) {
-          inspectSseLine(sseLineRemainder);
-          sseLineRemainder = "";
-        }
+      const deductStreamIfNeeded = (leg) => {
+        if (billedStream || !leg || (leg.outputRawBytes <= 0 && leg.streamedContentChars <= 0)) return;
+        if (leg.sseLineRemainder) { inspectSseLine(leg, leg.sseLineRemainder); leg.sseLineRemainder = ""; }
         billedStream = true;
         let promptToks;
         let compToks;
-        if (usagePromptTokens !== null && usageCompletionTokens !== null) {
-          promptToks = usagePromptTokens;
-          compToks = usageCompletionTokens;
-        } else if (usageTotalTokens !== null) {
-          const estPrompt = Math.min(usageTotalTokens, Math.ceil(totalChars * 0.7));
-          promptToks = estPrompt;
-          compToks = Math.max(0, usageTotalTokens - estPrompt);
+        if (leg.usagePromptTokens !== null && leg.usageCompletionTokens !== null) {
+          promptToks = leg.usagePromptTokens;
+          compToks = leg.usageCompletionTokens;
+        } else if (leg.usageTotalTokens !== null) {
+          promptToks = Math.min(leg.usageTotalTokens, Math.ceil(totalChars * 0.7));
+          compToks = Math.max(0, leg.usageTotalTokens - promptToks);
         } else {
           promptToks = Math.ceil(totalChars * 0.7);
-          const effOutChars = streamedContentChars > 0 ? streamedContentChars : Math.ceil(outputRawBytes * 0.25);
+          const effOutChars = leg.streamedContentChars > 0 ? leg.streamedContentChars : Math.ceil(leg.outputRawBytes * 0.25);
           compToks = Math.max(1, Math.ceil(effOutChars * 0.7));
         }
-        const totalUnits = promptToks + compToks;
-        const costMicro = computeLlmCostMicroCny(promptToks, compToks);
         db.deductUsage({
           userId: req.user.id,
           email: req.user.email,
           service: "llm",
           model: "deepseek-flash",
-          units: totalUnits,
-          costMicroCny: costMicro,
+          units: promptToks + compToks,
+          costMicroCny: computeLlmCostMicroCny(promptToks, compToks),
         });
         checkAndDispatchBudgetAlerts();
       };
-
-      let idleTimer = null;
-      const resetIdleTimer = () => {
-        if (idleTimer) clearTimeout(idleTimer);
-        idleTimer = setTimeout(() => {
-          upstreamAbort.abort();
-          reader.cancel().catch(() => {});
-        }, streamIdleTimeoutMs);
+      const claimWin = (leg) => {
+        if (winner || clientGone) return false;
+        winner = leg;
+        leg.firstTokMs = Math.max(0, Date.now() - reqStartMs);
+        if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
+        for (const other of legs) {
+          if (other !== leg) { clearLegTimers(other); other.ac.abort(); other.reader?.cancel?.().catch(() => {}); }
+        }
+        res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+        res.setHeader("Cache-Control", "no-cache");
+        res.setHeader("X-Accel-Buffering", "no");
+        for (const buf of leg.bufferedChunks) if (!res.writableEnded) res.write(buf);
+        leg.bufferedChunks.length = 0;
+        return true;
       };
-      const maxTotalTimer = setTimeout(() => {
-        upstreamAbort.abort();
-        reader.cancel().catch(() => {});
-      }, streamMaxTotalMs);
+      const runLeg = async (role) => {
+        const leg = { role, ac: new AbortController(), reader: null, connectTimer: null, idleTimer: null, maxTotalTimer: null, hdrMs: -1, firstTokMs: -1, bufferedChunks: [], sseLineRemainder: "", streamedContentChars: 0, outputRawBytes: 0, usagePromptTokens: null, usageCompletionTokens: null, usageTotalTokens: null, failed: false };
+        legs.push(leg);
+        try {
+          leg.connectTimer = setTimeout(() => leg.ac.abort(), upstreamConnectTimeoutMs);
+          const resp = await openUpstream(leg.ac.signal);
+          clearTimeout(leg.connectTimer);
+          leg.hdrMs = Math.max(0, Date.now() - reqStartMs);
+          if (clientGone || (winner && winner !== leg)) { await resp.body?.cancel?.().catch(() => {}); return; }
+          if (!resp.ok) { await resp.body?.cancel?.().catch(() => {}); leg.failed = true; return; }
+
+          leg.reader = resp.body.getReader();
+          const decoder = new TextDecoder();
+          const resetIdle = () => {
+            clearTimeout(leg.idleTimer);
+            leg.idleTimer = setTimeout(() => { leg.ac.abort(); leg.reader?.cancel?.().catch(() => {}); }, streamIdleTimeoutMs);
+          };
+          leg.maxTotalTimer = setTimeout(() => { leg.ac.abort(); leg.reader?.cancel?.().catch(() => {}); }, streamMaxTotalMs);
+          resetIdle();
+
+          while (true) {
+            const { done, value } = await leg.reader.read();
+            if (done) break;
+            if (clientGone || (winner && winner !== leg)) { leg.reader.cancel().catch(() => {}); break; }
+            resetIdle();
+            leg.outputRawBytes += value.byteLength || value.length || 0;
+            const lines = (leg.sseLineRemainder + decoder.decode(value, { stream: true })).split("\n");
+            leg.sseLineRemainder = lines.pop() ?? "";
+            let hitContent = false;
+            for (const ln of lines) if (inspectSseLine(leg, ln)) hitContent = true;
+            if (winner === leg) {
+              if (!res.writableEnded) res.write(Buffer.from(value));
+            } else if (!winner) {
+              leg.bufferedChunks.push(Buffer.from(value));
+              if (hitContent) claimWin(leg);
+            }
+          }
+          const tail = decoder.decode();
+          if (tail) leg.sseLineRemainder += tail;
+          let tailHit = false;
+          if (leg.sseLineRemainder) { tailHit = inspectSseLine(leg, leg.sseLineRemainder); leg.sseLineRemainder = ""; }
+          if (!winner && tailHit && !clientGone) claimWin(leg);
+          if (winner !== leg && !winner && !clientGone) leg.failed = true;
+        } catch {
+          if (winner !== leg && !winner && !clientGone) leg.failed = true;
+        } finally {
+          clearLegTimers(leg);
+          if (winner === leg) {
+            deductStreamIfNeeded(leg);
+            emitMetric(leg);
+            if (!res.writableEnded) res.end();
+            finishRace(true);
+          } else if (leg.failed && !winner && !clientGone && !raceSettled) {
+            if (leg.role === "primary" && !hedgeTriggered && hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
+            if (!hedgeTimer && legs.every((l) => l.failed)) finishRace(false);
+          }
+        }
+      };
 
       const onClientAbort = () => {
         if (!res.writableEnded) {
-          deductStreamIfNeeded();
-          upstreamAbort.abort();
-          reader.cancel().catch(() => {});
+          clientGone = true;
+          if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
+          if (winner) { deductStreamIfNeeded(winner); emitMetric(winner); }
+          for (const leg of legs) { clearLegTimers(leg); leg.ac.abort(); leg.reader?.cancel?.().catch(() => {}); }
+          finishRace(true);
         }
       };
       res.on("close", onClientAbort);
-      resetIdleTimer();
 
       try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          resetIdleTimer();
-          outputRawBytes += value.byteLength || value.length || 0;
-          const chunkStr = decoder.decode(value, { stream: true });
-          const combined = sseLineRemainder + chunkStr;
-          const lines = combined.split("\n");
-          sseLineRemainder = lines.pop() ?? "";
-          for (const ln of lines) {
-            inspectSseLine(ln);
-          }
-          res.write(Buffer.from(value));
+        if (hedgeDelayMs > 0) {
+          hedgeTimer = setTimeout(() => {
+            hedgeTimer = null;
+            if (!winner && !clientGone && !raceSettled) { hedgeTriggered = true; runLeg("hedge"); }
+          }, hedgeDelayMs);
         }
-        const tail = decoder.decode();
-        if (tail) sseLineRemainder += tail;
-        if (sseLineRemainder) {
-          inspectSseLine(sseLineRemainder);
-          sseLineRemainder = "";
+        runLeg("primary");
+        const ok = await raceDone;
+        if (!ok && !clientGone && !res.headersSent) {
+          return res.status(502).json({ error: { code: "UPSTREAM_ERROR", message: "言说自研云端成文引擎响应异常，请稍候重试" } });
         }
-        res.end();
       } finally {
-        if (idleTimer) clearTimeout(idleTimer);
-        clearTimeout(maxTotalTimer);
         res.off("close", onClientAbort);
-        deductStreamIfNeeded();
+        if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
+        for (const leg of legs) clearLegTimers(leg);
       }
     } catch (err) {
       if (!res.headersSent) {
@@ -2702,6 +2782,7 @@ async function createApp(customDbPath, options = {}) {
       clearTimeout(db.saveTimer);
       db.saveTimer = null;
     }
+    upstreamKeepAliveAgent?.destroy?.().catch?.(() => {});
   });
 
   return { app, server, db, signJwt, hashOtp, notifyFeishuVoucherExhausted, evaluateUserTrial, checkAndDispatchBudgetAlerts };

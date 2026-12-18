@@ -33,6 +33,9 @@ public final class VolcSeedASRClient: @unchecked Sendable {
     private var latestServerText: String = ""
     private var isLastUtteranceDefinite: Bool = false
     private var didReceiveFinalPacket: Bool = false
+    private var hasDispatchedFinalPacket: Bool = false
+    private var receivedFrameAfterFinalPacket: Bool = false
+    private var _lastFinalizationPath: String = "none"
     private var receivedServerFrameCount: Int = 0
     private var finalContinuation: CheckedContinuation<String?, Never>?
     private var finalTimeoutWorkItem: DispatchWorkItem?
@@ -87,6 +90,12 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         return isLastUtteranceDefinite
     }
 
+    public var lastFinalizationPath: String {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return _lastFinalizationPath
+    }
+
     public init() {
         let cfg = URLSessionConfiguration.ephemeral
         // CRITICAL: Bypass system VPN/proxy so domestic WebSocket RTT stays ~25ms instead of ~300ms overseas detour!
@@ -133,12 +142,43 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         return t
     }
 
+    static func buildInitPayload(
+        hotwords: [String],
+        dialogContext: [String],
+        enableDDC: Bool,
+        enableNonstream: Bool,
+        endWindowSizeMs: Int? = nil
+    ) -> [String: Any] {
+        let hotwordObjs: [[String: String]] = hotwords.prefix(65).map { ["word": $0] }
+        let dialogObjs: [[String: String]] = dialogContext
+            .map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).suffix(120)) }
+            .filter { !$0.isEmpty }.prefix(2).map { ["text": $0] }
+        var ctxObj: [String: Any] = [:]
+        if !hotwordObjs.isEmpty { ctxObj["hotwords"] = hotwordObjs }
+        if !dialogObjs.isEmpty { ctxObj["context_type"] = "dialog_ctx"; ctxObj["context_data"] = dialogObjs }
+        var reqDict: [String: Any] = [
+            "model_name": "bigmodel", "enable_itn": true, "enable_punc": true,
+            "enable_ddc": enableDDC, "enable_nonstream": enableNonstream,
+            "show_utterances": true, "result_type": "full"
+        ]
+        if let endWindowSizeMs, endWindowSizeMs > 0 { reqDict["end_window_size"] = endWindowSizeMs }
+        if !ctxObj.isEmpty, let d = try? JSONSerialization.data(withJSONObject: ctxObj), let s = String(data: d, encoding: .utf8) {
+            reqDict["corpus"] = ["context": s]
+        }
+        return [
+            "user": ["uid": "typezero_macos_client"],
+            "audio": ["format": "pcm", "codec": "raw", "rate": 16000, "bits": 16, "channel": 1],
+            "request": reqDict
+        ]
+    }
+
     public func startSession(
         apiKey: String,
         hotwords: [String],
         dialogContext: [String] = [],
         enableDDC: Bool = true,
         enableNonstream: Bool = DictationCoreContract.volcEnableNonstreamTwoPass,
+        endWindowSizeMs: Int? = nil,
         resourceID: String = VolcSeedASRClient.defaultResourceID,
         customEndpointURL: String? = nil,
         useBearerAuth: Bool = false
@@ -152,56 +192,13 @@ public final class VolcSeedASRClient: @unchecked Sendable {
             return
         }
 
-        // Build hotword + dialog context JSON for Seed-ASR 2.0 acoustic biasing:
-        // Keep hotwords strictly <= 65 high-signal terms (~160 tokens) so Volcengine's 200-token hotword budget never truncates!
-        let hotwordObjs: [[String: String]] = hotwords.prefix(65).map { ["word": $0] }
-        let dialogObjs: [[String: String]] = dialogContext
-            .map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).suffix(120)) }
-            .filter { !$0.isEmpty }
-            .prefix(2)
-            .map { ["text": $0] }
-
-        let contextJSONString: String = {
-            var ctxObj: [String: Any] = [:]
-            if !hotwordObjs.isEmpty {
-                ctxObj["hotwords"] = hotwordObjs
-            }
-            if !dialogObjs.isEmpty {
-                ctxObj["context_type"] = "dialog_ctx"
-                ctxObj["context_data"] = dialogObjs
-            }
-            guard !ctxObj.isEmpty,
-                  let data = try? JSONSerialization.data(withJSONObject: ctxObj),
-                  let str = String(data: data, encoding: .utf8) else {
-                return ""
-            }
-            return str
-        }()
-
-        var reqDict: [String: Any] = [
-            "model_name": "bigmodel",
-            "enable_itn": true,
-            "enable_punc": true,
-            "enable_ddc": enableDDC,
-            "enable_nonstream": enableNonstream,
-            "show_utterances": true,
-            "result_type": "full"
-        ]
-        if !contextJSONString.isEmpty {
-            reqDict["corpus"] = ["context": contextJSONString]
-        }
-
-        let initPayload: [String: Any] = [
-            "user": ["uid": "typezero_macos_client"],
-            "audio": [
-                "format": "pcm",
-                "codec": "raw",
-                "rate": 16000,
-                "bits": 16,
-                "channel": 1
-            ],
-            "request": reqDict
-        ]
+        let initPayload = Self.buildInitPayload(
+            hotwords: hotwords,
+            dialogContext: dialogContext,
+            enableDDC: enableDDC,
+            enableNonstream: enableNonstream,
+            endWindowSizeMs: endWindowSizeMs
+        )
 
         guard let initJSONData = try? JSONSerialization.data(withJSONObject: initPayload) else {
             onConnectionFallbackNeeded?("云端握手包编码失败")
@@ -229,6 +226,9 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         latestServerText = ""
         isLastUtteranceDefinite = false
         didReceiveFinalPacket = false
+        hasDispatchedFinalPacket = false
+        receivedFrameAfterFinalPacket = false
+        _lastFinalizationPath = "none"
         receivedServerFrameCount = 0
         sentAudioChunkCount = 0
         activeAPIKey = cleanKey
@@ -299,42 +299,63 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         stateLock.unlock()
 
         if !chunksToSend.isEmpty {
-            sendQueue.async { [weak self] in
-                guard let self else { return }
-                for chunk in chunksToSend {
-                    self.stateLock.lock()
-                    // Keep draining queued audio packets while `isFinishing` is true so `sendQueue` transmits all buffered
-                    // speech frames in strict FIFO order BEFORE `finishAndAwaitFinalTranscript` sends the `flags = 0x2` end frame!
-                    let stillValid = (self.sessionGeneration == gen && self.webSocketTask === task && (self.isActive || self.isFinishing) && !self.hasFailedOver)
-                    self.stateLock.unlock()
-                    guard stillValid else { return }
+            enqueueAudioChunks(chunksToSend, on: task, generation: gen, keepReplay: keepReplay)
+        }
+    }
 
-                    let frame = Self.makeBinaryFrame(
-                        msgType: 0x2,
-                        flags: 0x0,
-                        serialization: 0x0,
-                        compression: 0x1,
-                        payload: Self.gzipCompress(chunk)
-                    )
-                    if keepReplay {
-                        self.stateLock.lock()
-                        if self.sessionGeneration == gen && self.receivedServerFrameCount == 0 && self.replayHandshakeFrames.count < 16 {
-                            self.replayHandshakeFrames.append(frame)
-                        }
-                        self.stateLock.unlock()
+    public func flushPendingAudioPacketIfNeeded() {
+        stateLock.lock()
+        guard isActive, !isRetryingSocket, !hasFailedOver, let task = webSocketTask, !pendingPCM16Bytes.isEmpty else {
+            stateLock.unlock(); return
+        }
+        let chunk = pendingPCM16Bytes
+        pendingPCM16Bytes.removeAll(keepingCapacity: true)
+        sentAudioChunkCount += 1
+        let gen = sessionGeneration
+        let keepReplay = (receivedServerFrameCount == 0 && replayHandshakeFrames.count < 16)
+        stateLock.unlock()
+        enqueueAudioChunks([chunk], on: task, generation: gen, keepReplay: keepReplay)
+    }
+
+    private func enqueueAudioChunks(_ chunksToSend: [Data], on task: URLSessionWebSocketTask, generation gen: UInt64, keepReplay: Bool) {
+        sendQueue.async { [weak self] in
+            guard let self else { return }
+            for chunk in chunksToSend {
+                self.stateLock.lock()
+                let stillValid = (self.sessionGeneration == gen && self.webSocketTask === task && (self.isActive || self.isFinishing) && !self.hasFailedOver)
+                self.stateLock.unlock()
+                guard stillValid else { return }
+                let frame = Self.makeBinaryFrame(msgType: 0x2, flags: 0x0, serialization: 0x0, compression: 0x1, payload: Self.gzipCompress(chunk))
+                if keepReplay {
+                    self.stateLock.lock()
+                    if self.sessionGeneration == gen && self.receivedServerFrameCount == 0 && self.replayHandshakeFrames.count < 16 {
+                        self.replayHandshakeFrames.append(frame)
                     }
-                    task.send(.data(frame)) { [weak self] err in
-                        if let err {
-                            self?.handleEarlySocketErrorOrFailover(
-                                failedTask: task,
-                                generation: gen,
-                                reason: err.localizedDescription
-                            )
-                        }
-                    }
+                    self.stateLock.unlock()
+                }
+                task.send(.data(frame)) { [weak self] err in
+                    if let err { self?.handleEarlySocketErrorOrFailover(failedTask: task, generation: gen, reason: err.localizedDescription) }
                 }
             }
         }
+    }
+
+    struct TimeoutResolution: Equatable { let text: String?; let finPath: String }
+
+    static func resolveTimeoutFinalization(
+        didReceiveFinalPacket: Bool, isLastUtteranceDefinite: Bool, remainingPCMBytes: Int,
+        hasFailedOver: Bool, receivedServerFrameCount: Int, latestServerText: String,
+        receivedFrameAfterFinalPacket: Bool, releaseTrailingSilenceSec: Double
+    ) -> TimeoutResolution {
+        let clean = latestServerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !hasFailedOver, !clean.isEmpty else { return TimeoutResolution(text: nil, finPath: "timeoutLocal") }
+        if didReceiveFinalPacket || (isLastUtteranceDefinite && remainingPCMBytes <= DictationCoreContract.volcSteadyPacketBytes) {
+            return TimeoutResolution(text: clean, finPath: didReceiveFinalPacket ? "final" : "definite")
+        }
+        if receivedServerFrameCount > 0 && (receivedFrameAfterFinalPacket || releaseTrailingSilenceSec >= 0.24) {
+            return TimeoutResolution(text: clean, finPath: "timeoutCloud")
+        }
+        return TimeoutResolution(text: nil, finPath: "timeoutLocal")
     }
 
     private enum FinalizationAction {
@@ -353,6 +374,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
             let reason = hasFailedOver ? "failedOver" : (webSocketTask == nil ? "noSocket" : "inactive")
             isActive = false
             isRetryingSocket = false
+            _lastFinalizationPath = partialIfAny == nil ? "timeoutLocal" : (didReceiveFinalPacket ? "final" : "timeoutCloud")
             return .immediate(text: partialIfAny, generation: gen, reason: reason, rxFrames: rx, txChunks: tx)
         }
         isActive = false
@@ -363,15 +385,17 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         if didReceiveFinalPacket {
             isFinishing = false
             let ready = latestServerText
+            _lastFinalizationPath = ready.isEmpty ? "timeoutLocal" : "final"
             return .immediate(text: ready.isEmpty ? nil : ready, generation: gen, reason: "alreadyFinalPacket", rxFrames: rx, txChunks: tx)
         }
         return .sendFinalAndAwait(task: task, remainingPCM: remainingPCM, generation: gen)
     }
 
     /// Sends final trailing audio frame (`flags = 0x2`) and waits up to `timeoutMs` for Seed-ASR 2.0's definitive full-utterance result.
-    /// Returns `nil` if connection failed or timed out so caller can seamlessly fall back to local FP32 SenseVoice!
+    /// Returns `nil` only when cloud draft cannot be safely used (failover, 0 frames, empty draft, or unconfirmed mid-speech tail).
     public func finishAndAwaitFinalTranscript(
         timeoutMs: UInt64 = 550,
+        trailingSilenceSec: Double = 0.0,
         onIntermediateTranscript: (@Sendable (String) -> Void)? = nil
     ) async -> String? {
         let task: URLSessionWebSocketTask
@@ -395,6 +419,9 @@ public final class VolcSeedASRClient: @unchecked Sendable {
             guard let self else { return }
             self.stateLock.lock()
             let stillCurrent = (self.sessionGeneration == gen && self.webSocketTask === task)
+            if stillCurrent {
+                self.hasDispatchedFinalPacket = true
+            }
             self.stateLock.unlock()
             guard stillCurrent else { return }
             let finalFrame = Self.makeBinaryFrame(
@@ -411,6 +438,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
             stateLock.lock()
             if sessionGeneration != gen || didReceiveFinalPacket || hasFailedOver {
                 let txt = (sessionGeneration != gen || hasFailedOver) ? nil : (latestServerText.isEmpty ? nil : latestServerText)
+                _lastFinalizationPath = txt == nil ? "timeoutLocal" : "final"
                 stateLock.unlock()
                 cont.resume(returning: txt)
                 return
@@ -430,18 +458,25 @@ public final class VolcSeedASRClient: @unchecked Sendable {
                 self.finalContinuation = nil
                 self.finalTimeoutWorkItem = nil
                 self.finalizationIntermediateHandler = nil
-                // Return `latestServerText` directly on timeout ONLY when Seed-ASR already confirmed `isLastUtteranceDefinite`
-                // (e.g. 240ms fast-finalize after a pause). If the stream timed out mid-clause without definite/final confirmation,
-                // return `nil` so `StreamingASREngine` can run local SenseVoice FP32 failover (falling back to cached partial draft if offline model is absent)!
-                let isConfirmedComplete = self.didReceiveFinalPacket || (self.isLastUtteranceDefinite && remainingPCM.count <= DictationCoreContract.volcSteadyPacketBytes)
-                let bestSoFar = (self.hasFailedOver || !isConfirmedComplete) ? nil : (self.latestServerText.isEmpty ? nil : self.latestServerText)
+                let resolution = Self.resolveTimeoutFinalization(
+                    didReceiveFinalPacket: self.didReceiveFinalPacket,
+                    isLastUtteranceDefinite: self.isLastUtteranceDefinite,
+                    remainingPCMBytes: remainingPCM.count,
+                    hasFailedOver: self.hasFailedOver,
+                    receivedServerFrameCount: self.receivedServerFrameCount,
+                    latestServerText: self.latestServerText,
+                    receivedFrameAfterFinalPacket: self.receivedFrameAfterFinalPacket,
+                    releaseTrailingSilenceSec: trailingSilenceSec
+                )
+                self._lastFinalizationPath = resolution.finPath
                 let rx = self.receivedServerFrameCount
                 let tx = self.sentAudioChunkCount
+                let postRx = self.receivedFrameAfterFinalPacket ? 1 : 0
                 self.stateLock.unlock()
-                if bestSoFar == nil {
-                    ContextInjector.appendInjectionTrace("seedASR finishTimeout gen=\(gen) budgetMs=\(timeoutMs) rxFrames=\(rx) txChunks=\(tx) definite=\(isConfirmedComplete ? 1 : 0)")
+                if resolution.text == nil || resolution.finPath == "timeoutCloud" {
+                    ContextInjector.appendInjectionTrace("seedASR finishTimeout gen=\(gen) budgetMs=\(timeoutMs) rxFrames=\(rx) txChunks=\(tx) postFinalRx=\(postRx) outcome=\(resolution.finPath)")
                 }
-                waiting.resume(returning: bestSoFar)
+                waiting.resume(returning: resolution.text)
             }
             self.finalTimeoutWorkItem = timeoutItem
             stateLock.unlock()
@@ -466,6 +501,8 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         latestServerText = ""
         isLastUtteranceDefinite = false
         didReceiveFinalPacket = false
+        hasDispatchedFinalPacket = false
+        receivedFrameAfterFinalPacket = false
         receivedServerFrameCount = 0
         sentAudioChunkCount = 0
         let task = webSocketTask
@@ -612,6 +649,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         }
         hasFailedOver = true
         isRetryingSocket = false
+        _lastFinalizationPath = "timeoutLocal"
         let timeoutItem = finalTimeoutWorkItem
         finalTimeoutWorkItem = nil
         let waiting = finalContinuation
@@ -697,6 +735,9 @@ public final class VolcSeedASRClient: @unchecked Sendable {
             return false
         }
         receivedServerFrameCount += 1
+        if hasDispatchedFinalPacket {
+            receivedFrameAfterFinalPacket = true
+        }
         stateLock.unlock()
 
         guard raw.count >= offset + 4 else {
@@ -749,6 +790,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
                 finalizationIntermediateHandler = nil
                 let finalOut = latestServerText
                 let stillRecording = isActive
+                _lastFinalizationPath = finalOut.isEmpty ? "timeoutLocal" : "final"
                 stateLock.unlock()
 
                 timeoutItem?.cancel()
@@ -796,6 +838,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         finalizationIntermediateHandler = nil
         let finalOut = latestServerText
         let stillRecording = isActive
+        _lastFinalizationPath = finalOut.isEmpty ? "timeoutLocal" : "final"
         stateLock.unlock()
 
         timeoutItem?.cancel()

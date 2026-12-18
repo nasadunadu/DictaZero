@@ -544,6 +544,7 @@ extension AppState {
             let engine = polishEngine
             let polishHook = testHooks?.polishOverride
             let task = Task<DualSlotSpeculativePolisher.Outcome, Never> {
+                guard !Task.isCancelled else { return ("", 0, 0, false) }
                 let t0 = DispatchTime.now()
                 let res: (text: String, correctedSource: String?, latencyMs: Int, usedFastPath: Bool)
                 if let polishHook {
@@ -577,25 +578,26 @@ extension AppState {
             return (task, clean, "launched")
         }
 
-        // Stage 1 (`t = 0ms`): Launch Slot 1 (primary) speculative full-prompt polish immediately on stop trigger!
+        // Stage 1 (`t = 0ms`): Launch Slot 1 (primary) speculative full-prompt polish immediately on stop trigger & flush tail PCM!
         let stopTriggeredAt = DispatchTime.now()
         let dualSpec = DualSlotSpeculativePolisher()
         let initialDraft = testHooks?.liveStreamingDraftOverride?() ?? asrEngine.currentLiveStreamingDraft
-        dualSpec.setPrimary(makeSpeculativeTask(for: initialDraft))
+        dualSpec.setPrimary(makeSpeculativeTask(for: initialDraft), launchOffsetMs: 0)
+        asrEngine.flushPendingCloudAudioOnStop()
 
         // Adaptive tail-capture grace window locked by DictationCoreContract:
-        // Keeps full 110ms protection when stopping mid-syllable while trimming dead air to 15ms/55ms after pauses.
+        // Keeps full 110ms protection when stopping mid-syllable while trimming dead air to 0ms/55ms after pauses.
         let trailingSilence = testHooks?.trailingSilenceOverride?() ?? asrEngine.currentTrailingSilenceSeconds
         if testHooks == nil {
             let graceNs = DictationCoreContract.tailCaptureGraceNanoseconds(trailingSilenceSec: trailingSilence)
             try? await Task.sleep(nanoseconds: graceNs)
         }
 
-        // Stage 2: If a trailing syllable arrived during the grace window while mic was still open, refresh Slot 1 once
-        // right before `finishStreaming()` waits for Seed-ASR two-pass or SenseVoice tail decode.
+        // Stage 2: If trailing syllable arrived during grace, feed Slot 2 (`tailHedge`) WITHOUT killing Slot 1!
         let postGraceDraft = testHooks?.liveStreamingDraftOverride?() ?? asrEngine.currentLiveStreamingDraft
-        if !postGraceDraft.isEmpty && !PolishEngine.canReuseSpeculativeResult(speculativeDraft: dualSpec.primaryDraft, finalASRTranscript: postGraceDraft) {
-            dualSpec.setPrimary(makeSpeculativeTask(for: postGraceDraft))
+        if !postGraceDraft.isEmpty {
+            let stage2Ms = Int((DispatchTime.now().uptimeNanoseconds - stopTriggeredAt.uptimeNanoseconds) / 1_000_000)
+            dualSpec.offerIntermediateTail(draft: postGraceDraft, launchOffsetMs: stage2Ms, builder: makeSpeculativeTask)
         }
 
         isSessionActive = false
@@ -606,25 +608,27 @@ extension AppState {
             phase = .polishing(rawText: "云端语音转写中…", mode: snapshotMode)
         }
         let asrFinishStart = DispatchTime.now()
-        // Release microphone hardware inside `finishStreaming()` first (0s teardown on Bluetooth/USB),
-        // while hedging intermediate tail frames into Slot 2 WITHOUT ever cancelling Slot 1!
-        let (rawText, duration): (String, Double)
-        if let finishOverride = testHooks?.finishStreamingOverride {
-            (rawText, duration) = await finishOverride(capturedDictationToken) { intermediateText in
-                Task { @MainActor in
-                    dualSpec.offerIntermediateTail(draft: intermediateText, builder: makeSpeculativeTask)
+        var finalASRLanded = false
+        var hedgeTasks: [Task<Void, Never>] = []
+        let scheduleIntermediate: @Sendable (String) -> Void = { intermediateText in
+            Task { @MainActor in
+                guard !finalASRLanded else { return }
+                let t = Task { @MainActor in
+                    guard !Task.isCancelled, !finalASRLanded else { return }
+                    let ms = Int((DispatchTime.now().uptimeNanoseconds - stopTriggeredAt.uptimeNanoseconds) / 1_000_000)
+                    dualSpec.offerIntermediateTail(draft: intermediateText, launchOffsetMs: ms, builder: makeSpeculativeTask)
                 }
+                hedgeTasks.append(t)
             }
-        } else {
-            (rawText, duration) = await asrEngine.finishStreaming(
-                expectedToken: capturedDictationToken,
-                onIntermediateDraft: { intermediateText in
-                    Task { @MainActor in
-                        dualSpec.offerIntermediateTail(draft: intermediateText, builder: makeSpeculativeTask)
-                    }
-                }
-            )
         }
+        let (rawText, duration): (String, Double) = if let finishOverride = testHooks?.finishStreamingOverride {
+            await finishOverride(capturedDictationToken, scheduleIntermediate)
+        } else {
+            await asrEngine.finishStreaming(expectedToken: capturedDictationToken, onIntermediateDraft: scheduleIntermediate)
+        }
+        finalASRLanded = true
+        hedgeTasks.forEach { $0.cancel() }
+        let finPathLabel = (testHooks != nil) ? "local" : asrEngine.lastFinalizationPath
         activeDictationASRToken = 0
         didRestoreDuckerInBody = true
         if let restoreHook = testHooks?.onDuckerRestore {
@@ -723,13 +727,42 @@ extension AppState {
         let usedFastPath: Bool
         var specStatus = dualSpec.skipReason
         var specLaunchedDraft = dualSpec.latestLaunchedDraft
+        var specSlotLabel = "none"
+        var specLaunchMs = dualSpec.latestLaunchedMs
+
+        func tryGuardedPatchFallback() async -> (text: String, latencyMs: Int, totalMs: Int, usedFastPath: Bool, kind: String, draft: String, launchMs: Int)? {
+            guard PolishEngine.isGuardedPatchReuseEnabled, snapshotMode == .dictate, !isStylePreviewRoute else { return nil }
+            var recalledTokens = Set<String>()
+            for e in recalled {
+                let t = e.term.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !t.isEmpty { recalledTokens.insert(t) }
+                for a in e.aliases { let ca = a.trimmingCharacters(in: .whitespacesAndNewlines); if !ca.isEmpty { recalledTokens.insert(ca) } }
+            }
+            for cand in dualSpec.patchCandidates() {
+                let outcome: DualSlotSpeculativePolisher.Outcome? = if let done = cand.completedOutcome {
+                    done
+                } else if cand.elapsedMs >= 350 {
+                    await withTaskGroup(of: DualSlotSpeculativePolisher.Outcome?.self) { g in
+                        g.addTask { await cand.task.value }
+                        g.addTask { try? await Task.sleep(nanoseconds: 120_000_000); return nil }
+                        let first = await g.next() ?? nil; g.cancelAll(); return first
+                    }
+                } else { nil }
+                if let out = outcome, !out.text.isEmpty,
+                   let patched = PolishEngine.guardedPatchReuse(specDraft: cand.draft, finalASR: rawText, specOutput: out.text, recalledLexiconTerms: recalledTokens) {
+                    return (patched.output, out.latencyMs, out.usedFastPath ? 0 : out.totalMs, out.usedFastPath, patched.kind, cand.draft, cand.launchMs)
+                }
+            }
+            return nil
+        }
 
         // Resolution: Check Non-Destructive Dual-Slot match BEFORE opening a fresh SSE stream so already-finished
-        // speculative results (including <=24-char sentences!) land immediately with 0ms extra network wait!
+        // speculative results land immediately with 0ms extra network wait!
         if let matched = dualSpec.selectMatchingSlot(for: rawText) {
             liveInputSession?.haltPacerForAtomicFinalize()
             specLaunchedDraft = matched.matchedDraft
             let specRes = await matched.task.value
+            dualSpec.cancelAll()
             if !specRes.text.isEmpty {
                 finalText = specRes.text
                 if snapshotMode == .translate, let specCorrected = specCorrectedBox.byDraft[matched.matchedDraft], !specCorrected.isEmpty {
@@ -738,9 +771,11 @@ extension AppState {
                     liveTranslationSourceCorrected = true
                 }
                 polishMs = specRes.latencyMs
-                llmTotalMs = specRes.totalMs
+                llmTotalMs = specRes.usedFastPath ? 0 : specRes.totalMs
                 usedFastPath = specRes.usedFastPath
                 specStatus = matched.slotName
+                specSlotLabel = (matched.slotName == "hit-hedge") ? "hedge" : "primary"
+                specLaunchMs = (matched.slotName == "hit-hedge") ? dualSpec.tailHedgeLaunchMs : dualSpec.primaryLaunchMs
             } else {
                 let fallbackRes: (text: String, correctedSource: String?, latencyMs: Int, usedFastPath: Bool)
                 if let polishHook = testHooks?.polishOverride {
@@ -770,10 +805,21 @@ extension AppState {
                     liveTranslationSourceCorrected = true
                 }
                 polishMs = fallbackRes.latencyMs
-                llmTotalMs = polishEngine.lastPolishTotalMs
+                llmTotalMs = fallbackRes.usedFastPath ? 0 : polishEngine.lastPolishTotalMs
                 usedFastPath = fallbackRes.usedFastPath
                 specStatus = "empty-retry"
             }
+        } else if let patched = await tryGuardedPatchFallback() {
+            liveInputSession?.haltPacerForAtomicFinalize()
+            dualSpec.cancelAll()
+            finalText = patched.text
+            polishMs = patched.latencyMs
+            llmTotalMs = patched.totalMs
+            usedFastPath = patched.usedFastPath
+            specStatus = "hit-patched-\(patched.kind)"
+            specSlotLabel = "patched"
+            specLaunchedDraft = patched.draft
+            specLaunchMs = patched.launchMs
         } else {
             let hadActiveSpec = dualSpec.hasAnyActiveTask
             dualSpec.cancelAll()
@@ -829,7 +875,7 @@ extension AppState {
                 liveTranslationSourceCorrected = true
             }
             polishMs = freshRes.latencyMs
-            llmTotalMs = polishEngine.lastPolishTotalMs
+            llmTotalMs = freshRes.usedFastPath ? 0 : polishEngine.lastPolishTotalMs
             usedFastPath = freshRes.usedFastPath
             if hadActiveSpec {
                 specStatus = "miss-twopass-fixed"
@@ -841,7 +887,14 @@ extension AppState {
         let effectiveRecentCtxChars = (snapshotMode == .dictate && rawText.count < DictationCoreContract.shortUtteranceRecentContextMinCoreChars)
             ? 0
             : recentCtxCharsTotal
-        ContextInjector.appendInjectionTrace("timing provider=\(frozenConfig.selectedProvider.rawValue) model=\(frozenConfig.modelName) asr=\(asrSourceLabel) spec=\(specStatus) draft=\(specLaunchedDraft.count) chars=\(rawText.count) finalPreTrim=\(finalText.count) gapSec=\(activeSessionPrevGapSec) sameApp=\(activeSessionSameAppAsPrev ? 1 : 0) dialogCtx=\(activeSessionDialogCtxChars) recentCtx=\(effectiveRecentCtxChars) guard=\(polishGuardHit) asrMs=\(asrFinishMs) ttftMs=\(polishMs) llmTotalMs=\(llmTotalMs) e2ePrePasteMs=\(prePasteMs) fastPath=\(usedFastPath)")
+        let diffMeta = PolishEngine.classifySpeculativeDiff(specDraft: specLaunchedDraft, finalASR: rawText)
+        let relSilMs = max(0, Int((trailingSilence * 1000.0).rounded()))
+        let prevGapSec = activeSessionPrevGapSec
+        let sameAppFlag = activeSessionSameAppAsPrev ? 1 : 0
+        let dialogCtxCharsSnap = activeSessionDialogCtxChars
+        let emitTimingTrace: (Int) -> Void = { finalizeMs in
+            ContextInjector.appendInjectionTrace("timing provider=\(frozenConfig.selectedProvider.rawValue) model=\(frozenConfig.modelName) asr=\(asrSourceLabel) spec=\(specStatus) specSlot=\(specSlotLabel) specLaunchMs=\(specLaunchMs) missKind=\(diffMeta.missKind) editLen=\(diffMeta.editLen) relSilMs=\(relSilMs) finPath=\(finPathLabel) draft=\(specLaunchedDraft.count) chars=\(rawText.count) finalPreTrim=\(finalText.count) gapSec=\(prevGapSec) sameApp=\(sameAppFlag) dialogCtx=\(dialogCtxCharsSnap) recentCtx=\(effectiveRecentCtxChars) guard=\(polishGuardHit) asrMs=\(asrFinishMs) ttftMs=\(polishMs) llmTotalMs=\(llmTotalMs) e2ePrePasteMs=\(prePasteMs) finalizeMs=\(finalizeMs) fastPath=\(usedFastPath)")
+        }
 
         finalText = Self.applySearchBoxCompactTrimIfNeeded(
             finalText,
@@ -851,6 +904,7 @@ extension AppState {
         )
 
         guard !finalText.isEmpty else {
+            emitTimingTrace(0)
             liveInputSession = nil
             if snapshotMode == .translate {
                 let hasPreservedSource = !liveTranslationSourceDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -872,6 +926,7 @@ extension AppState {
             }
         }
 
+        let finalizeStart = DispatchTime.now()
         var landedInInput = true
         var finalizeBranchName = "directPaste"
         var finalizeEmittedChars = 0
@@ -950,6 +1005,8 @@ extension AppState {
                 landedInInput = false
             }
         }
+        let finalizeMs = Int((DispatchTime.now().uptimeNanoseconds - finalizeStart.uptimeNanoseconds) / 1_000_000)
+        emitTimingTrace(finalizeMs)
         let e2eMs = Int((DispatchTime.now().uptimeNanoseconds - stopTriggeredAt.uptimeNanoseconds) / 1_000_000)
 
         let telemetryEvent = DictationTelemetryEvent(

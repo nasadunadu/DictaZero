@@ -1191,7 +1191,7 @@ public enum SelfTestSuite {
                 && coldPeak > 0.0 && coldPeak < 0.0001
                 && warmInjected.count == 12_480
                 && warmInjected.first == 0.05
-                && DictationCoreContract.volcFinalizeTimeoutMs(hasNonEmptyDraft: true, hasDefiniteUtterance: true, trailingSilenceSec: 0.30) == 240
+                && DictationCoreContract.volcFinalizeTimeoutMs(hasNonEmptyDraft: true, hasDefiniteUtterance: true, trailingSilenceSec: 0.22) == 200
                 && DictationCoreContract.volcFinalizeTimeoutMs(hasNonEmptyDraft: true, hasDefiniteUtterance: false, trailingSilenceSec: 0.50) == 1050
                 && DictationCoreContract.volcFinalizeTimeoutMs(hasNonEmptyDraft: true, hasDefiniteUtterance: true, trailingSilenceSec: 0.10) == 1050
                 && DictationCoreContract.volcFinalizeTimeoutMs(hasNonEmptyDraft: false, hasDefiniteUtterance: true, trailingSilenceSec: 0.50) == 1050,
