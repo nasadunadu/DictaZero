@@ -364,4 +364,187 @@ describe("TypeZero Cloud U2 — SSE Content-Token Hedge, KeepAlive Pool & /model
       fs.rmSync(tmpOff, { recursive: true, force: true });
     }
   });
+
+  it("falls back to built-in fetch without dispatcher when undici is unavailable and pairs undici.fetch with undici.Agent when present", async () => {
+    const Module = require("node:module");
+    const serverPath = require.resolve("../server");
+    const originalLoad = Module._load;
+    const originalCached = require.cache[serverPath];
+    let fallbackServerMod;
+    try {
+      delete require.cache[serverPath];
+      Module._load = function patchedLoad(request, parent, isMain) {
+        if (request === "undici") {
+          const err = new Error("Cannot find module 'undici'");
+          err.code = "MODULE_NOT_FOUND";
+          throw err;
+        }
+        return originalLoad.apply(this, arguments);
+      };
+      fallbackServerMod = require("../server");
+    } finally {
+      Module._load = originalLoad;
+      if (originalCached) require.cache[serverPath] = originalCached;
+      else delete require.cache[serverPath];
+    }
+
+    const tmpFb = fs.mkdtempSync(path.join(os.tmpdir(), "tz-cloud-no-undici-"));
+    const gwFb = await fallbackServerMod.createApp(path.join(tmpFb, "fb.sqlite"), {
+      volcSpeechApiKey: "mock-volc",
+      deepseekApiKey: "mock-ds",
+      deepseekBaseUrl: upstreamUrl,
+      llmHedgeDelayMs: 0,
+    });
+    await new Promise((r) => gwFb.server.listen(0, "127.0.0.1", r));
+    const fbBase = `http://127.0.0.1:${gwFb.server.address().port}`;
+
+    const origFetch = globalThis.fetch;
+    let sawExternalDispatcherOnFallback = false;
+    globalThis.fetch = (url, init = {}) => {
+      if (String(url).startsWith(upstreamUrl) && init && "dispatcher" in init && init.dispatcher !== undefined) {
+        sawExternalDispatcherOnFallback = true;
+      }
+      return origFetch(url, init);
+    };
+
+    const tmpPaired = fs.mkdtempSync(path.join(os.tmpdir(), "tz-cloud-paired-undici-"));
+    let pairedAgentUsed = false;
+    class StubAgent { constructor(opts) { this.opts = opts; } }
+    const gwPaired = await createApp(path.join(tmpPaired, "paired.sqlite"), {
+      volcSpeechApiKey: "mock-volc",
+      deepseekApiKey: "mock-ds",
+      deepseekBaseUrl: upstreamUrl,
+      llmHedgeDelayMs: 0,
+      undiciImpl: {
+        Agent: StubAgent,
+        fetch: (url, init = {}) => {
+          if (init?.dispatcher instanceof StubAgent) pairedAgentUsed = true;
+          const cleanInit = { ...init };
+          delete cleanInit.dispatcher;
+          return origFetch(url, cleanInit);
+        },
+      },
+    });
+    await new Promise((r) => gwPaired.server.listen(0, "127.0.0.1", r));
+    const pairedBase = `http://127.0.0.1:${gwPaired.server.address().port}`;
+
+    try {
+      const { user } = gwFb.db.upsertUserAndMaybeGrantTrial({
+        id: "u-no-undici",
+        email: "noundici@gmail.com",
+        deviceId: "dev-no-undici",
+        platform: "macos",
+        ip: "198.51.100.221",
+      });
+      const tokFb = gwFb.signJwt({ uid: user.id, email: user.email });
+      resetCounters("fast_ok");
+      const rFb = await origFetch(`${fbBase}/api/llm/v1/chat/completions`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tokFb}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ stream: true, messages: [{ role: "user", content: "<raw_speech>无undici降级验证</raw_speech>" }] }),
+      });
+      assert.equal(rFb.status, 200);
+      assert.ok((await rFb.text()).includes("快速直达"));
+      assert.equal(sawExternalDispatcherOnFallback, false, "globalThis.fetch fallback must not receive external dispatcher");
+
+      const { user: u2 } = gwPaired.db.upsertUserAndMaybeGrantTrial({
+        id: "u-paired-undici",
+        email: "pairedundici@gmail.com",
+        deviceId: "dev-paired-undici",
+        platform: "macos",
+        ip: "198.51.100.222",
+      });
+      const tokPaired = gwPaired.signJwt({ uid: u2.id, email: u2.email });
+      const rPaired = await origFetch(`${pairedBase}/api/llm/v1/chat/completions`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tokPaired}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ stream: true, messages: [{ role: "user", content: "<raw_speech>同源undici配对验证</raw_speech>" }] }),
+      });
+      assert.equal(rPaired.status, 200);
+      assert.ok((await rPaired.text()).includes("快速直达"));
+      assert.equal(pairedAgentUsed, true, "undici.fetch must receive Agent from same undici module");
+    } finally {
+      globalThis.fetch = origFetch;
+      gwFb.server.closeAllConnections?.();
+      gwPaired.server.closeAllConnections?.();
+      await Promise.all([
+        new Promise((r) => gwFb.server.close(() => r())),
+        new Promise((r) => gwPaired.server.close(() => r())),
+      ]);
+      gwFb.db.flushSync();
+      gwPaired.db.flushSync();
+      fs.rmSync(tmpFb, { recursive: true, force: true });
+      fs.rmSync(tmpPaired, { recursive: true, force: true });
+    }
+  });
+
+  it("never triggers unhandledRejection or leaks concurrency slots when onLlmStreamMetric or db.deductUsage throws", async () => {
+    const tmpErr = fs.mkdtempSync(path.join(os.tmpdir(), "tz-cloud-finally-err-"));
+    const rejections = [];
+    const onUnhandled = (err) => rejections.push(err);
+    process.on("unhandledRejection", onUnhandled);
+    const gwErr = await createApp(path.join(tmpErr, "err.sqlite"), {
+      volcSpeechApiKey: "mock-volc",
+      deepseekApiKey: "mock-ds",
+      deepseekBaseUrl: upstreamUrl,
+      llmHedgeDelayMs: 0,
+      onLlmStreamMetric: () => { throw new Error("metric sink boom"); },
+    });
+    await new Promise((r) => gwErr.server.listen(0, "127.0.0.1", r));
+    const errBase = `http://127.0.0.1:${gwErr.server.address().port}`;
+    const origDeduct = gwErr.db.deductUsage.bind(gwErr.db);
+    try {
+      const { user } = gwErr.db.upsertUserAndMaybeGrantTrial({
+        id: "u-finally-err",
+        email: "finallyerr@gmail.com",
+        deviceId: "dev-finally-err",
+        platform: "macos",
+        ip: "198.51.100.223",
+      });
+      const tok = gwErr.signJwt({ uid: user.id, email: user.email });
+      resetCounters("fast_ok");
+
+      const rMetricErr = await fetch(`${errBase}/api/llm/v1/chat/completions`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ stream: true, messages: [{ role: "user", content: "<raw_speech>指标回调异常</raw_speech>" }] }),
+      });
+      assert.equal(rMetricErr.status, 200);
+      assert.ok((await rMetricErr.text()).includes("快速直达"));
+
+      gwErr.db.deductUsage = () => { throw new Error("deduct boom"); };
+      const rDeductErr = await fetch(`${errBase}/api/llm/v1/chat/completions`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ stream: true, messages: [{ role: "user", content: "<raw_speech>扣费异常兜底</raw_speech>" }] }),
+      });
+      assert.equal(rDeductErr.status, 200);
+      assert.ok((await rDeductErr.text()).includes("快速直达"));
+
+      gwErr.db.deductUsage = origDeduct;
+      const [rP1, rP2] = await Promise.all([
+        fetch(`${errBase}/api/llm/v1/chat/completions`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ stream: true, messages: [{ role: "user", content: "<raw_speech>并发归零验证一</raw_speech>" }] }),
+        }),
+        fetch(`${errBase}/api/llm/v1/chat/completions`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ stream: true, messages: [{ role: "user", content: "<raw_speech>并发归零验证二</raw_speech>" }] }),
+        }),
+      ]);
+      assert.equal(rP1.status, 200);
+      assert.equal(rP2.status, 200);
+      await new Promise((r) => setTimeout(r, 25));
+      assert.equal(rejections.length, 0, "Must never emit unhandledRejection");
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      gwErr.db.deductUsage = origDeduct;
+      gwErr.server.closeAllConnections?.();
+      await new Promise((r) => gwErr.server.close(() => r()));
+      gwErr.db.flushSync();
+      fs.rmSync(tmpErr, { recursive: true, force: true });
+    }
+  });
 });

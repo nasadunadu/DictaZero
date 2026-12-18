@@ -440,6 +440,94 @@ extension SecondaryAuditV075RegressionTests {
             #expect(h.polishCalls == 1 && ev?.specStatus == "hit-patched-tailParticle" && h.injected == ["我们已经测试过了。"])
         }
 
+        @Test("U3: unpatchable miss (multi / tailAppend) skips 1.5s in-flight slot with 0ms wait (<50ms)")
+        @MainActor
+        func UnpatchableMissZeroWait() async {
+            let slowTask = Task<DualSlotSpeculativePolisher.Outcome, Never> {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                return ("旧句子结果。", 1500, 1500, false)
+            }
+            defer { slowTask.cancel() }
+
+            let clock = ContinuousClock()
+            let tTail = clock.now
+            let tailCand = DualSlotSpeculativePolisher.PatchCandidate(
+                slotName: "primary", draft: "我们讨论方案可行", launchMs: 0,
+                task: slowTask, completedOutcome: nil, elapsedMs: 360
+            )
+            let resTail = await AppState.resolveGuardedPatchFallback(
+                candidates: [tailCand], finalASR: "我们讨论方案可行性", recalledLexiconTerms: []
+            )
+            #expect(resTail == nil && (clock.now - tTail) < .milliseconds(50))
+
+            let tMulti = clock.now
+            let multiCand = DualSlotSpeculativePolisher.PatchCandidate(
+                slotName: "primary", draft: "今天去测试一下", launchMs: 0,
+                task: slowTask, completedOutcome: nil, elapsedMs: 360
+            )
+            let resMulti = await AppState.resolveGuardedPatchFallback(
+                candidates: [multiCand], finalASR: "明天再来修改一下", recalledLexiconTerms: []
+            )
+            #expect(resMulti == nil && (clock.now - tMulti) < .milliseconds(50))
+
+            let h = CoordinatorHarness("u3_unpatchable_miss_zero_wait")
+            defer { h.cleanup() }
+            h.draftText = "今天去测试一下"
+            var isSpec = true
+            var finishReturnedAt: ContinuousClock.Instant?
+            var freshStartedAt: ContinuousClock.Instant?
+            h.polishHandler = { raw, _ in
+                if isSpec {
+                    isSpec = false
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    return (raw + "。", nil, 1500, false)
+                }
+                freshStartedAt = clock.now
+                return (raw + "。", nil, 10, false)
+            }
+            h.state.testHooks?.finishStreamingOverride = { _, _ in
+                try? await Task.sleep(nanoseconds: 360_000_000)
+                finishReturnedAt = clock.now
+                return ("明天再来修改一下", 1.2)
+            }
+            h.state.beginDictationSession(mode: .dictate)
+            await h.state.finishDictationSession()
+            let gap = if let f0 = finishReturnedAt, let f1 = freshStartedAt { f1 - f0 } else { Duration.seconds(99) }
+            #expect(h.polishCalls == 2 && h.injected == ["明天再来修改一下。"] && gap < .milliseconds(50))
+        }
+
+        @Test("U3: two 1.5s patchable in-flight slots share a single 120ms hard timeout (>=100ms, <240ms)")
+        func PatchableInFlightHard120msSharedCap() async {
+            let hedgeTask = Task<DualSlotSpeculativePolisher.Outcome, Never> {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                return ("请帮我检查这几个线程状态。", 1500, 1500, false)
+            }
+            let primaryTask = Task<DualSlotSpeculativePolisher.Outcome, Never> {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                return ("请帮我检查这几个现成状态？", 1500, 1500, false)
+            }
+            defer { hedgeTask.cancel(); primaryTask.cancel() }
+
+            let hedgeCand = DualSlotSpeculativePolisher.PatchCandidate(
+                slotName: "hedge", draft: "请帮我检查这几个线程状态", launchMs: 120,
+                task: hedgeTask, completedOutcome: nil, elapsedMs: 360
+            )
+            let primaryCand = DualSlotSpeculativePolisher.PatchCandidate(
+                slotName: "primary", draft: "请帮我检查这几个现成状态？", launchMs: 0,
+                task: primaryTask, completedOutcome: nil, elapsedMs: 420
+            )
+
+            let clock = ContinuousClock()
+            let t0 = clock.now
+            let res = await AppState.resolveGuardedPatchFallback(
+                candidates: [hedgeCand, primaryCand],
+                finalASR: "请帮我检查这几个线程状态？",
+                recalledLexiconTerms: []
+            )
+            let elapsed = clock.now - t0
+            #expect(res == nil && elapsed >= .milliseconds(100) && elapsed < .milliseconds(240))
+        }
+
         @Test("U4: Stage 2 keeps Slot 1 alive and late intermediate callback after rawText returns never fires wasted LLM")
         @MainActor
         func u4Stage2ProtectsSlot1AndCancelsLateIntermediate() async {

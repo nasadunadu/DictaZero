@@ -314,7 +314,7 @@ public final class DualSlotSpeculativePolisher {
     public typealias Outcome = (text: String, latencyMs: Int, totalMs: Int, usedFastPath: Bool)
     public typealias LaunchResult = (task: Task<Outcome, Never>?, draft: String, reason: String)
 
-    public struct PatchCandidate {
+    public struct PatchCandidate: Sendable {
         public let slotName: String
         public let draft: String
         public let launchMs: Int

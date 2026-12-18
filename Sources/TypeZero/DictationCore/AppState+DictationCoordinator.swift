@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import os
 
 /// Zero-macro Witness dependency injection hooks for deterministic DictationCoordinator state-machine & chaos tests.
 /// Strictly `nil` in production (`0` runtime overhead, `0` behavioral change).
@@ -730,30 +731,23 @@ extension AppState {
         var specSlotLabel = "none"
         var specLaunchMs = dualSpec.latestLaunchedMs
 
-        func tryGuardedPatchFallback() async -> (text: String, latencyMs: Int, totalMs: Int, usedFastPath: Bool, kind: String, draft: String, launchMs: Int)? {
+        func tryGuardedPatchFallback() async -> GuardedPatchReuseResult? {
             guard PolishEngine.isGuardedPatchReuseEnabled, snapshotMode == .dictate, !isStylePreviewRoute else { return nil }
+            let candidates = dualSpec.patchCandidates()
+            guard candidates.contains(where: { Self.patchableSpecDiffKinds.contains(PolishEngine.classifySpeculativeDiff(specDraft: $0.draft, finalASR: rawText).missKind) }) else {
+                return nil
+            }
             var recalledTokens = Set<String>()
             for e in recalled {
                 let t = e.term.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !t.isEmpty { recalledTokens.insert(t) }
                 for a in e.aliases { let ca = a.trimmingCharacters(in: .whitespacesAndNewlines); if !ca.isEmpty { recalledTokens.insert(ca) } }
             }
-            for cand in dualSpec.patchCandidates() {
-                let outcome: DualSlotSpeculativePolisher.Outcome? = if let done = cand.completedOutcome {
-                    done
-                } else if cand.elapsedMs >= 350 {
-                    await withTaskGroup(of: DualSlotSpeculativePolisher.Outcome?.self) { g in
-                        g.addTask { await cand.task.value }
-                        g.addTask { try? await Task.sleep(nanoseconds: 120_000_000); return nil }
-                        let first = await g.next() ?? nil; g.cancelAll(); return first
-                    }
-                } else { nil }
-                if let out = outcome, !out.text.isEmpty,
-                   let patched = PolishEngine.guardedPatchReuse(specDraft: cand.draft, finalASR: rawText, specOutput: out.text, recalledLexiconTerms: recalledTokens) {
-                    return (patched.output, out.latencyMs, out.usedFastPath ? 0 : out.totalMs, out.usedFastPath, patched.kind, cand.draft, cand.launchMs)
-                }
-            }
-            return nil
+            return await Self.resolveGuardedPatchFallback(
+                candidates: candidates,
+                finalASR: rawText,
+                recalledLexiconTerms: recalledTokens
+            )
         }
 
         // Resolution: Check Non-Destructive Dual-Slot match BEFORE opening a fresh SSE stream so already-finished
@@ -1125,6 +1119,51 @@ extension AppState {
                 )
             }
         }
+    }
+
+    struct GuardedPatchReuseResult: Sendable {
+        let text: String, latencyMs: Int, totalMs: Int, usedFastPath: Bool, kind: String, draft: String, launchMs: Int
+    }
+
+    nonisolated private static let patchableSpecDiffKinds: Set<String> = ["punctTone", "itnEq", "midSub", "tailParticle"]
+
+    nonisolated private static func awaitOutcomeWithBudget(
+        _ task: Task<DualSlotSpeculativePolisher.Outcome, Never>,
+        budget: Duration
+    ) async -> DualSlotSpeculativePolisher.Outcome? {
+        guard budget > .zero else { return nil }
+        return await withCheckedContinuation { (cont: CheckedContinuation<DualSlotSpeculativePolisher.Outcome?, Never>) in
+            let gate = OSAllocatedUnfairLock(initialState: false)
+            let claim: @Sendable () -> Bool = { gate.withLock { done in defer { done = true }; return !done } }
+            let timerTask = Task { try? await Task.sleep(for: budget); if claim() { cont.resume(returning: nil) } }
+            Task { let v = await task.value; timerTask.cancel(); if claim() { cont.resume(returning: v) } }
+        }
+    }
+
+    nonisolated static func resolveGuardedPatchFallback(
+        candidates: [DualSlotSpeculativePolisher.PatchCandidate],
+        finalASR: String,
+        recalledLexiconTerms: Set<String>,
+        waitBudgetMs: Int = 120,
+        inFlightMinElapsedMs: Int = 350
+    ) async -> GuardedPatchReuseResult? {
+        let deadline = ContinuousClock.now + .milliseconds(waitBudgetMs)
+        for cand in candidates {
+            let diff = PolishEngine.classifySpeculativeDiff(specDraft: cand.draft, finalASR: finalASR)
+            guard patchableSpecDiffKinds.contains(diff.missKind) else { continue }
+            let outcome: DualSlotSpeculativePolisher.Outcome? = if let done = cand.completedOutcome {
+                done
+            } else if cand.elapsedMs >= inFlightMinElapsedMs {
+                await awaitOutcomeWithBudget(cand.task, budget: deadline - ContinuousClock.now)
+            } else {
+                nil
+            }
+            if let out = outcome, !out.text.isEmpty,
+               let patched = PolishEngine.guardedPatchReuse(specDraft: cand.draft, finalASR: finalASR, specOutput: out.text, recalledLexiconTerms: recalledLexiconTerms) {
+                return GuardedPatchReuseResult(text: patched.output, latencyMs: out.latencyMs, totalMs: out.usedFastPath ? 0 : out.totalMs, usedFastPath: out.usedFastPath, kind: patched.kind, draft: cand.draft, launchMs: cand.launchMs)
+            }
+        }
+        return nil
     }
 
     /// Extracts a non-sensitive proper-noun hint from pasteboard ONLY when explicitly opted in,

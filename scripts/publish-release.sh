@@ -166,17 +166,21 @@ fi
 # 3. Sync cloud gateway code & refresh /api/version cache after BOTH origins have landed
 echo "==> [Publish 3/5] Syncing cloud gateway & restarting service on ${REMOTE_HOST}..."
 if [ "$DRY_RUN" -eq 1 ]; then
-    echo "  [dry-run] COPYFILE_DISABLE=1 scp cloud/db.js cloud/server.js '${REMOTE_HOST}:${REMOTE_CLOUD_DIR}/'"
-    echo "  [dry-run] ssh '${REMOTE_HOST}' 'node --check ${REMOTE_CLOUD_DIR}/db.js && node --check ${REMOTE_CLOUD_DIR}/server.js && sudo systemctl restart typezero-cloud.service'"
+    echo "  [dry-run] COPYFILE_DISABLE=1 scp cloud/db.js cloud/server.js cloud/package.json [cloud/package-lock.json] '${REMOTE_HOST}:${REMOTE_CLOUD_DIR}/'"
+    echo "  [dry-run] ssh '${REMOTE_HOST}' 'cd ${REMOTE_CLOUD_DIR} && npm ci/install --omit=dev && node --check db.js && node --check server.js && sudo systemctl restart typezero-cloud.service'"
 else
     # shellcheck disable=SC2029
     ssh "$REMOTE_HOST" "cp -p '${REMOTE_CLOUD_DIR}/db.js' '${REMOTE_CLOUD_DIR}/db.js.bak' && cp -p '${REMOTE_CLOUD_DIR}/server.js' '${REMOTE_CLOUD_DIR}/server.js.bak'"
-    COPYFILE_DISABLE=1 scp "$ROOT_DIR/cloud/db.js" "$ROOT_DIR/cloud/server.js" "${REMOTE_HOST}:${REMOTE_CLOUD_DIR}/"
+    CLOUD_SYNC_FILES=("$ROOT_DIR/cloud/db.js" "$ROOT_DIR/cloud/server.js" "$ROOT_DIR/cloud/package.json")
+    if [ -f "$ROOT_DIR/cloud/package-lock.json" ]; then
+        CLOUD_SYNC_FILES+=("$ROOT_DIR/cloud/package-lock.json")
+    fi
+    COPYFILE_DISABLE=1 scp "${CLOUD_SYNC_FILES[@]}" "${REMOTE_HOST}:${REMOTE_CLOUD_DIR}/"
     if [ -f "$ROOT_DIR/cloud/public/admin.html" ]; then
         COPYFILE_DISABLE=1 scp "$ROOT_DIR/cloud/public/admin.html" "${REMOTE_HOST}:${REMOTE_CLOUD_DIR}/public/admin.html"
     fi
     # shellcheck disable=SC2029
-    ssh "$REMOTE_HOST" "node --check '${REMOTE_CLOUD_DIR}/db.js' && node --check '${REMOTE_CLOUD_DIR}/server.js' && sudo systemctl restart typezero-cloud.service"
+    ssh "$REMOTE_HOST" "cd '${REMOTE_CLOUD_DIR}' && if [ -f package-lock.json ]; then npm ci --omit=dev --no-audit --no-fund; else npm install --omit=dev --no-audit --no-fund; fi && node --check db.js && node --check server.js && sudo systemctl restart typezero-cloud.service"
     sleep 2
 fi
 

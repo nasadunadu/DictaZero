@@ -6,7 +6,12 @@ const http = require("node:http");
 const path = require("node:path");
 const express = require("express");
 const nodemailer = require("nodemailer");
-const { Agent: UndiciAgent } = require("undici");
+let undiciModule = null;
+try {
+  undiciModule = require("undici");
+} catch {
+  console.warn("[TypeZero Cloud] undici 不可用，回退到内置 fetch 连接池");
+}
 const { WebSocketServer, WebSocket } = require("ws");
 const { CloudDB, MICRO_PER_CNY } = require("./db");
 
@@ -1051,20 +1056,16 @@ async function createApp(customDbPath, options = {}) {
   const effectiveDeepseekBaseUrl = String(options.deepseekBaseUrl || DEEPSEEK_BASE_URL).replace(/\/+$/, "");
   const effectiveUpstreamAsrWsUrl = String(options.upstreamAsrWsUrl || "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async");
   const nowFn = typeof options.nowFn === "function" ? options.nowFn : Date.now;
-  const upstreamFetch = typeof options.fetchImpl === "function" ? options.fetchImpl : fetch;
-  const upstreamKeepAliveAgent = options.fetchImpl
-    ? null
-    : new UndiciAgent({
-        keepAliveTimeout: 60_000,
-        keepAliveMaxTimeout: 120_000,
-        connections: 16,
-      });
-  const fetchUpstream = (url, init = {}) => {
-    if (upstreamKeepAliveAgent && upstreamFetch === globalThis.fetch) {
-      return upstreamFetch(url, { ...init, dispatcher: upstreamKeepAliveAgent });
-    }
-    return upstreamFetch(url, init);
-  };
+  const undiciCandidate = options.undiciImpl !== undefined ? options.undiciImpl : undiciModule;
+  const hasCustomFetch = typeof options.fetchImpl === "function";
+  const hasPairedUndici = !hasCustomFetch && undiciCandidate?.Agent && typeof undiciCandidate?.fetch === "function";
+  const upstreamKeepAliveAgent = hasPairedUndici
+    ? new undiciCandidate.Agent({ keepAliveTimeout: 60_000, keepAliveMaxTimeout: 120_000, connections: 16 })
+    : null;
+  const upstreamFetch = hasCustomFetch ? options.fetchImpl : (hasPairedUndici ? undiciCandidate.fetch : globalThis.fetch);
+  const fetchUpstream = (url, init = {}) => (
+    upstreamKeepAliveAgent ? upstreamFetch(url, { ...init, dispatcher: upstreamKeepAliveAgent }) : upstreamFetch(url, init)
+  );
   if (!String(process.env.GITHUB_TOKEN || "").trim() && !createApp._warnedMissingGithubToken) {
     createApp._warnedMissingGithubToken = true;
     console.warn("[TypeZero Cloud] 未配置 GITHUB_TOKEN，GitHub API 额度为 60 次/小时");
@@ -1936,7 +1937,7 @@ async function createApp(customDbPath, options = {}) {
         if (metricLogged) return;
         metricLogged = true;
         const m = { upHdrMs: leg ? leg.hdrMs : (legs[0]?.hdrMs ?? -1), upFirstTokMs: leg ? leg.firstTokMs : -1, hedged: hedgeTriggered ? 1 : 0 };
-        options.onLlmStreamMetric?.(m);
+        try { options.onLlmStreamMetric?.(m); } catch {}
         console.log(`[TypeZero Cloud] llm_stream upHdrMs=${m.upHdrMs} upFirstTokMs=${m.upFirstTokMs} hedged=${m.hedged}`);
       };
       const inspectSseLine = (leg, rawLine) => {
@@ -2050,9 +2051,9 @@ async function createApp(customDbPath, options = {}) {
         } finally {
           clearLegTimers(leg);
           if (winner === leg) {
-            deductStreamIfNeeded(leg);
-            emitMetric(leg);
-            if (!res.writableEnded) res.end();
+            try { deductStreamIfNeeded(leg); } catch {}
+            try { emitMetric(leg); } catch {}
+            try { if (!res.writableEnded) res.end(); } catch {}
             finishRace(true);
           } else if (leg.failed && !winner && !clientGone && !raceSettled) {
             if (leg.role === "primary" && !hedgeTriggered && hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
@@ -2065,7 +2066,7 @@ async function createApp(customDbPath, options = {}) {
         if (!res.writableEnded) {
           clientGone = true;
           if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
-          if (winner) { deductStreamIfNeeded(winner); emitMetric(winner); }
+          if (winner) { try { deductStreamIfNeeded(winner); } catch {} try { emitMetric(winner); } catch {} }
           for (const leg of legs) { clearLegTimers(leg); leg.ac.abort(); leg.reader?.cancel?.().catch(() => {}); }
           finishRace(true);
         }
@@ -2076,10 +2077,10 @@ async function createApp(customDbPath, options = {}) {
         if (hedgeDelayMs > 0) {
           hedgeTimer = setTimeout(() => {
             hedgeTimer = null;
-            if (!winner && !clientGone && !raceSettled) { hedgeTriggered = true; runLeg("hedge"); }
+            if (!winner && !clientGone && !raceSettled) { hedgeTriggered = true; runLeg("hedge").catch(() => {}); }
           }, hedgeDelayMs);
         }
-        runLeg("primary");
+        runLeg("primary").catch(() => {});
         const ok = await raceDone;
         if (!ok && !clientGone && !res.headersSent) {
           return res.status(502).json({ error: { code: "UPSTREAM_ERROR", message: "言说自研云端成文引擎响应异常，请稍候重试" } });

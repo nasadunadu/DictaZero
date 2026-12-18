@@ -239,8 +239,6 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         replayHandshakeFrames = [initFrame]
         pendingPCM16Bytes.removeAll(keepingCapacity: true)
         self.webSocketTask = task
-        stateLock.unlock()
-
         sendQueue.async { [weak self] in
             guard let self else { return }
             self.stateLock.lock()
@@ -258,6 +256,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
                 }
             }
         }
+        stateLock.unlock()
 
         listenLoop(for: task, generation: gen)
     }
@@ -296,11 +295,10 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         }
         let gen = self.sessionGeneration
         let keepReplay = (receivedServerFrameCount == 0 && replayHandshakeFrames.count < 16)
-        stateLock.unlock()
-
         if !chunksToSend.isEmpty {
             enqueueAudioChunks(chunksToSend, on: task, generation: gen, keepReplay: keepReplay)
         }
+        stateLock.unlock()
     }
 
     public func flushPendingAudioPacketIfNeeded() {
@@ -313,8 +311,8 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         sentAudioChunkCount += 1
         let gen = sessionGeneration
         let keepReplay = (receivedServerFrameCount == 0 && replayHandshakeFrames.count < 16)
-        stateLock.unlock()
         enqueueAudioChunks([chunk], on: task, generation: gen, keepReplay: keepReplay)
+        stateLock.unlock()
     }
 
     private func enqueueAudioChunks(_ chunksToSend: [Data], on task: URLSessionWebSocketTask, generation gen: UInt64, keepReplay: Bool) {
@@ -360,7 +358,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
 
     private enum FinalizationAction {
         case immediate(text: String?, generation: UInt64, reason: String, rxFrames: Int, txChunks: Int)
-        case sendFinalAndAwait(task: URLSessionWebSocketTask, remainingPCM: Data, generation: UInt64)
+        case sendFinalAndAwait(remainingPCMBytes: Int, generation: UInt64)
     }
 
     private func prepareFinalizationState() -> FinalizationAction {
@@ -388,33 +386,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
             _lastFinalizationPath = ready.isEmpty ? "timeoutLocal" : "final"
             return .immediate(text: ready.isEmpty ? nil : ready, generation: gen, reason: "alreadyFinalPacket", rxFrames: rx, txChunks: tx)
         }
-        return .sendFinalAndAwait(task: task, remainingPCM: remainingPCM, generation: gen)
-    }
-
-    /// Sends final trailing audio frame (`flags = 0x2`) and waits up to `timeoutMs` for Seed-ASR 2.0's definitive full-utterance result.
-    /// Returns `nil` only when cloud draft cannot be safely used (failover, 0 frames, empty draft, or unconfirmed mid-speech tail).
-    public func finishAndAwaitFinalTranscript(
-        timeoutMs: UInt64 = 550,
-        trailingSilenceSec: Double = 0.0,
-        onIntermediateTranscript: (@Sendable (String) -> Void)? = nil
-    ) async -> String? {
-        let task: URLSessionWebSocketTask
-        let remainingPCM: Data
-        let gen: UInt64
-        switch prepareFinalizationState() {
-        case .immediate(let ready, let g, let reason, let rx, let tx):
-            if ready == nil {
-                ContextInjector.appendInjectionTrace("seedASR finishImmediate gen=\(g) outcome=nil reason=\(reason) rxFrames=\(rx) txChunks=\(tx)")
-            }
-            stopAndReset()
-            return ready
-        case .sendFinalAndAwait(let wsTask, let tailPCM, let g):
-            task = wsTask
-            remainingPCM = tailPCM
-            gen = g
-        }
-
-        // Send negative/last audio packet (`flags = 0x2`)
+        // Enqueue `flags=0x2` inside `stateLock` so trailing chunks from `appendPCM16Samples` / `flushPendingAudioPacketIfNeeded` can never reorder after finish.
         sendQueue.async { [weak self] in
             guard let self else { return }
             self.stateLock.lock()
@@ -432,6 +404,29 @@ public final class VolcSeedASRClient: @unchecked Sendable {
                 payload: Self.gzipCompress(remainingPCM)
             )
             task.send(.data(finalFrame)) { _ in }
+        }
+        return .sendFinalAndAwait(remainingPCMBytes: remainingPCM.count, generation: gen)
+    }
+
+    /// Sends final trailing audio frame (`flags = 0x2`) and waits up to `timeoutMs` for Seed-ASR 2.0's definitive full-utterance result.
+    /// Returns `nil` only when cloud draft cannot be safely used (failover, 0 frames, empty draft, or unconfirmed mid-speech tail).
+    public func finishAndAwaitFinalTranscript(
+        timeoutMs: UInt64 = 550,
+        trailingSilenceSec: Double = 0.0,
+        onIntermediateTranscript: (@Sendable (String) -> Void)? = nil
+    ) async -> String? {
+        let remainingPCMBytes: Int
+        let gen: UInt64
+        switch prepareFinalizationState() {
+        case .immediate(let ready, let g, let reason, let rx, let tx):
+            if ready == nil {
+                ContextInjector.appendInjectionTrace("seedASR finishImmediate gen=\(g) outcome=nil reason=\(reason) rxFrames=\(rx) txChunks=\(tx)")
+            }
+            stopAndReset()
+            return ready
+        case .sendFinalAndAwait(let tailBytes, let g):
+            remainingPCMBytes = tailBytes
+            gen = g
         }
 
         let result: String? = await withCheckedContinuation { (cont: CheckedContinuation<String?, Never>) in
@@ -461,7 +456,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
                 let resolution = Self.resolveTimeoutFinalization(
                     didReceiveFinalPacket: self.didReceiveFinalPacket,
                     isLastUtteranceDefinite: self.isLastUtteranceDefinite,
-                    remainingPCMBytes: remainingPCM.count,
+                    remainingPCMBytes: remainingPCMBytes,
                     hasFailedOver: self.hasFailedOver,
                     receivedServerFrameCount: self.receivedServerFrameCount,
                     latestServerText: self.latestServerText,
