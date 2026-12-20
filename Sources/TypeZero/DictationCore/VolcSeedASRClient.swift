@@ -39,6 +39,11 @@ public final class VolcSeedASRClient: @unchecked Sendable {
     private var receivedServerFrameCount: Int = 0
     private var finalContinuation: CheckedContinuation<String?, Never>?
     private var finalTimeoutWorkItem: DispatchWorkItem?
+    private var postFinalSettleWorkItem: DispatchWorkItem?
+    private var postFinalSettleToken: UInt64 = 0
+    private var activeFinalTrailingSilenceSec: Double = 0.0
+    private var activeFinalTimeoutMs: UInt64 = 0
+    private var activePostFinalSettleWindowMs: UInt64 = DictationCoreContract.volcPostFinalSettleWindowMs
     private var finalizationIntermediateHandler: (@Sendable (String) -> Void)?
 
     public var onStreamingTranscript: ((_ text: String, _ isDefiniteUtterance: Bool) -> Void)?
@@ -408,11 +413,81 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         return .sendFinalAndAwait(remainingPCMBytes: remainingPCM.count, generation: gen)
     }
 
+    /// Caller MUST hold `stateLock`. Returns any superseded settle work item to cancel and any newly armed work item to schedule after unlock.
+    private func schedulePostFinalSettleLocked(
+        generation: UInt64,
+        textChanged: Bool
+    ) -> (cancelledItem: DispatchWorkItem?, newItem: DispatchWorkItem?, delayMs: UInt64) {
+        guard sessionGeneration == generation,
+              finalContinuation != nil,
+              activePostFinalSettleWindowMs > 0,
+              activePostFinalSettleWindowMs < activeFinalTimeoutMs else {
+            return (nil, nil, 0)
+        }
+        let clean = latestServerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard DictationCoreContract.canEarlySettlePostFinal(
+            isFinishing: isFinishing,
+            hasFailedOver: hasFailedOver,
+            receivedFrameAfterFinalPacket: receivedFrameAfterFinalPacket,
+            hasNonEmptyText: !clean.isEmpty,
+            isLastUtteranceDefinite: isLastUtteranceDefinite,
+            trailingSilenceSec: activeFinalTrailingSilenceSec
+        ) else {
+            return (nil, nil, 0)
+        }
+        if postFinalSettleWorkItem != nil && !textChanged {
+            return (nil, nil, 0)
+        }
+        let previous = postFinalSettleWorkItem
+        postFinalSettleToken &+= 1
+        let expectedToken = postFinalSettleToken
+        let delayMs = activePostFinalSettleWindowMs
+        let settleItem = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.stateLock.lock()
+            guard self.sessionGeneration == generation,
+                  self.postFinalSettleToken == expectedToken,
+                  let waiting = self.finalContinuation else {
+                self.stateLock.unlock()
+                return
+            }
+            let settledText = self.latestServerText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard DictationCoreContract.canEarlySettlePostFinal(
+                isFinishing: self.isFinishing,
+                hasFailedOver: self.hasFailedOver,
+                receivedFrameAfterFinalPacket: self.receivedFrameAfterFinalPacket,
+                hasNonEmptyText: !settledText.isEmpty,
+                isLastUtteranceDefinite: self.isLastUtteranceDefinite,
+                trailingSilenceSec: self.activeFinalTrailingSilenceSec
+            ) else {
+                self.postFinalSettleWorkItem = nil
+                self.stateLock.unlock()
+                return
+            }
+            self.finalContinuation = nil
+            let timeoutItem = self.finalTimeoutWorkItem
+            self.finalTimeoutWorkItem = nil
+            self.postFinalSettleWorkItem = nil
+            self.finalizationIntermediateHandler = nil
+            self._lastFinalizationPath = "postFinalSettled"
+            let rx = self.receivedServerFrameCount
+            let tx = self.sentAudioChunkCount
+            self.stateLock.unlock()
+
+            timeoutItem?.cancel()
+            ContextInjector.appendInjectionTrace("seedASR postFinalSettled gen=\(generation) settleMs=\(delayMs) rxFrames=\(rx) txChunks=\(tx) postFinalRx=1")
+            waiting.resume(returning: settledText)
+        }
+        postFinalSettleWorkItem = settleItem
+        return (previous, settleItem, delayMs)
+    }
+
     /// Sends final trailing audio frame (`flags = 0x2`) and waits up to `timeoutMs` for Seed-ASR 2.0's definitive full-utterance result.
     /// Returns `nil` only when cloud draft cannot be safely used (failover, 0 frames, empty draft, or unconfirmed mid-speech tail).
     public func finishAndAwaitFinalTranscript(
         timeoutMs: UInt64 = 550,
         trailingSilenceSec: Double = 0.0,
+        postFinalSettleWindowMs: UInt64 = DictationCoreContract.volcPostFinalSettleWindowMs,
         onIntermediateTranscript: (@Sendable (String) -> Void)? = nil
     ) async -> String? {
         let remainingPCMBytes: Int
@@ -439,6 +514,12 @@ public final class VolcSeedASRClient: @unchecked Sendable {
                 return
             }
             self.finalTimeoutWorkItem?.cancel()
+            self.postFinalSettleWorkItem?.cancel()
+            self.postFinalSettleWorkItem = nil
+            self.postFinalSettleToken &+= 1
+            self.activeFinalTrailingSilenceSec = trailingSilenceSec
+            self.activeFinalTimeoutMs = timeoutMs
+            self.activePostFinalSettleWindowMs = postFinalSettleWindowMs
             self.finalContinuation = cont
             self.finalizationIntermediateHandler = onIntermediateTranscript
 
@@ -452,6 +533,9 @@ public final class VolcSeedASRClient: @unchecked Sendable {
                 }
                 self.finalContinuation = nil
                 self.finalTimeoutWorkItem = nil
+                let settleItem = self.postFinalSettleWorkItem
+                self.postFinalSettleWorkItem = nil
+                self.postFinalSettleToken &+= 1
                 self.finalizationIntermediateHandler = nil
                 let resolution = Self.resolveTimeoutFinalization(
                     didReceiveFinalPacket: self.didReceiveFinalPacket,
@@ -468,14 +552,23 @@ public final class VolcSeedASRClient: @unchecked Sendable {
                 let tx = self.sentAudioChunkCount
                 let postRx = self.receivedFrameAfterFinalPacket ? 1 : 0
                 self.stateLock.unlock()
+                settleItem?.cancel()
                 if resolution.text == nil || resolution.finPath == "timeoutCloud" {
                     ContextInjector.appendInjectionTrace("seedASR finishTimeout gen=\(gen) budgetMs=\(timeoutMs) rxFrames=\(rx) txChunks=\(tx) postFinalRx=\(postRx) outcome=\(resolution.finPath)")
                 }
                 waiting.resume(returning: resolution.text)
             }
             self.finalTimeoutWorkItem = timeoutItem
+            let earlySettle = self.schedulePostFinalSettleLocked(generation: gen, textChanged: false)
             stateLock.unlock()
 
+            earlySettle.cancelledItem?.cancel()
+            if let settleItem = earlySettle.newItem {
+                DispatchQueue.global(qos: .userInteractive).asyncAfter(
+                    deadline: .now() + .milliseconds(Int(earlySettle.delayMs)),
+                    execute: settleItem
+                )
+            }
             DispatchQueue.global(qos: .userInteractive).asyncAfter(
                 deadline: .now() + .milliseconds(Int(timeoutMs)),
                 execute: timeoutItem
@@ -500,10 +593,16 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         receivedFrameAfterFinalPacket = false
         receivedServerFrameCount = 0
         sentAudioChunkCount = 0
+        activeFinalTrailingSilenceSec = 0.0
+        activeFinalTimeoutMs = 0
+        activePostFinalSettleWindowMs = DictationCoreContract.volcPostFinalSettleWindowMs
         let task = webSocketTask
         webSocketTask = nil
         let timeoutItem = finalTimeoutWorkItem
         finalTimeoutWorkItem = nil
+        let settleItem = postFinalSettleWorkItem
+        postFinalSettleWorkItem = nil
+        postFinalSettleToken &+= 1
         let waiting = finalContinuation
         finalContinuation = nil
         finalizationIntermediateHandler = nil
@@ -512,6 +611,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         stateLock.unlock()
 
         timeoutItem?.cancel()
+        settleItem?.cancel()
         waiting?.resume(returning: nil)
         task?.cancel(with: .normalClosure, reason: nil)
     }
@@ -647,6 +747,9 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         _lastFinalizationPath = "timeoutLocal"
         let timeoutItem = finalTimeoutWorkItem
         finalTimeoutWorkItem = nil
+        let settleItem = postFinalSettleWorkItem
+        postFinalSettleWorkItem = nil
+        postFinalSettleToken &+= 1
         let waiting = finalContinuation
         finalContinuation = nil
         finalizationIntermediateHandler = nil
@@ -657,6 +760,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
 
         ContextInjector.appendInjectionTrace("seedASR failover gen=\(generation) active=\(wasActive) rxFrames=\(rx) txChunks=\(tx) reason=\(Self.sanitizeTraceReason(reason))")
         timeoutItem?.cancel()
+        settleItem?.cancel()
         waiting?.resume(returning: nil)
         DispatchQueue.main.async { [weak self] in
             guard let self, self.currentSessionGeneration == generation else { return }
@@ -740,6 +844,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
                 completeFinalPacketIfNeeded(generation: generation)
                 return false
             }
+            armPostFinalSettleIfNeeded(generation: generation)
             return true
         }
         let payloadSize = Int(raw.subdata(in: offset..<(offset + 4)).withUnsafeBytes { $0.load(as: UInt32.self).bigEndian })
@@ -749,6 +854,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
                 completeFinalPacketIfNeeded(generation: generation)
                 return false
             }
+            armPostFinalSettleIfNeeded(generation: generation)
             return true
         }
 
@@ -772,14 +878,19 @@ public final class VolcSeedASRClient: @unchecked Sendable {
                 stateLock.unlock()
                 return false
             }
+            let previousText = latestServerText
             if !trimmed.isEmpty {
                 latestServerText = trimmed
                 isLastUtteranceDefinite = isDefiniteClause
             }
+            let textChanged = !trimmed.isEmpty && (trimmed != previousText)
             if isFinalStreamPacket {
                 didReceiveFinalPacket = true
                 let timeoutItem = finalTimeoutWorkItem
                 finalTimeoutWorkItem = nil
+                let settleItem = postFinalSettleWorkItem
+                postFinalSettleWorkItem = nil
+                postFinalSettleToken &+= 1
                 let waiting = finalContinuation
                 finalContinuation = nil
                 finalizationIntermediateHandler = nil
@@ -789,6 +900,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
                 stateLock.unlock()
 
                 timeoutItem?.cancel()
+                settleItem?.cancel()
                 if stillRecording && finalOut.isEmpty {
                     triggerFailover(generation: generation, reason: "Seed-ASR_early_empty_final")
                     return false
@@ -802,8 +914,17 @@ public final class VolcSeedASRClient: @unchecked Sendable {
                 waiting?.resume(returning: finalOut.isEmpty ? nil : finalOut)
                 return false
             }
+            let settleAction = schedulePostFinalSettleLocked(generation: generation, textChanged: textChanged)
             let intermediateHandler = finalizationIntermediateHandler
             stateLock.unlock()
+
+            settleAction.cancelledItem?.cancel()
+            if let settleItem = settleAction.newItem {
+                DispatchQueue.global(qos: .userInteractive).asyncAfter(
+                    deadline: .now() + .milliseconds(Int(settleAction.delayMs)),
+                    execute: settleItem
+                )
+            }
 
             if !trimmed.isEmpty {
                 DispatchQueue.main.async { [weak self] in
@@ -815,8 +936,23 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         } else if isFinalStreamPacket {
             completeFinalPacketIfNeeded(generation: generation)
             return false
+        } else {
+            armPostFinalSettleIfNeeded(generation: generation)
         }
         return true
+    }
+
+    private func armPostFinalSettleIfNeeded(generation: UInt64) {
+        stateLock.lock()
+        let settleAction = schedulePostFinalSettleLocked(generation: generation, textChanged: false)
+        stateLock.unlock()
+        settleAction.cancelledItem?.cancel()
+        if let settleItem = settleAction.newItem {
+            DispatchQueue.global(qos: .userInteractive).asyncAfter(
+                deadline: .now() + .milliseconds(Int(settleAction.delayMs)),
+                execute: settleItem
+            )
+        }
     }
 
     private func completeFinalPacketIfNeeded(generation: UInt64) {
@@ -828,6 +964,9 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         didReceiveFinalPacket = true
         let timeoutItem = finalTimeoutWorkItem
         finalTimeoutWorkItem = nil
+        let settleItem = postFinalSettleWorkItem
+        postFinalSettleWorkItem = nil
+        postFinalSettleToken &+= 1
         let waiting = finalContinuation
         finalContinuation = nil
         finalizationIntermediateHandler = nil
@@ -837,6 +976,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         stateLock.unlock()
 
         timeoutItem?.cancel()
+        settleItem?.cancel()
         if stillRecording && finalOut.isEmpty {
             triggerFailover(generation: generation, reason: "Seed-ASR_early_empty_final_frame")
             return

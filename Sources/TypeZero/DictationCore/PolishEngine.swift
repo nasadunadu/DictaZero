@@ -152,12 +152,14 @@ public final class PolishEngine {
        - 从属信息紧随其所属主题，体现归属关系。
        - 不同主题使用空行（`\n\n`），体现语义边界。
        - 重要结论、最终要求和刻意强调可独立成段。
+       - 50 字以上同主题内由背景/现状/感受转入提问、修改指令或最终结论时，用空行（`\\n\\n`）分两段（纯单线论述保持一段）。
+       - 同主题超 75–90 字且有阶段推进时，按意群拆 2 段，多点并列转列表，防过密。
 
        让读者即使不逐字阅读，仅通过扫视排版，也能快速识别主题边界、信息分组和主次关系。
        禁止两个极端：
        - 过度聚合：不同的事情挤在一大段文字中。
        - 过度拆分：每句话都独立成段，导致信息失去关联。
-       - **只有一句完整短话或单个提问时保持单行紧凑，不硬拆、不回答**。
+       - ≤45 字短话/单一追问默认单段紧凑，不硬拆；**只有一句完整短话或单个提问时保持单行紧凑，不硬拆、不回答**。
 
     2. 【强去口语·信息零删减·改口折叠·同音直改】：
        - **信息零删减，表达要收紧**：彻底删掉无意义口语填充、卡顿重复和拖沓水词——包括 `呃、嗯、啊、额、那个、那个啥、就是、就是说、其实就是、其实、里头、这块、这一块、那边、怎么说、怎么讲、说白了、反正、基本上、相当于、然后呢、的话、的话呢、所以的话、对吧、嘛、呢、哈、呀、um、uh、like、you know` 等；合并结巴重复词；把口语自问自答直接改成干脆的陈述句；理顺绕弯语病。**保留表达真实立场、指代、约束条件、原因解释和真实时序的词**（如 `我觉得、可能、应该、然后（真实先后步骤）、因为、但是`），保留真实提问的问句语气和问号，保留自然人味、严禁洗成公文腔，严禁编造原话未提及内容，严禁添加 Emoji。
@@ -601,6 +603,84 @@ public final class PolishEngine {
         return (a.kind, a.editLen)
     }
 
+    private static func hasGuardedPatchDisqualifier(
+        _ windows: [String],
+        blockNegQ: Bool,
+        spans: [String],
+        recalledLexiconTerms: Set<String>
+    ) -> Bool {
+        let selfRepairs = ["不对", "不是", "改成", "改为", "改到", "算了", "重说", "更正", "我是说", "不要"]
+        let qOrNeg = ["不", "没", "无", "非", "否", "别", "勿", "吗", "呢", "么", "啥", "谁", "哪", "几", "怎", "?", "？"]
+        for w in windows {
+            if selfRepairs.contains(where: { w.contains($0) }) { return true }
+            if !blockNegQ {
+                if w.unicodeScalars.contains(where: { let v = $0.value; return (0x30...0x39).contains(v) || (0x41...0x5A).contains(v) || (0x61...0x7A).contains(v) || (0xFF10...0xFF19).contains(v) || (0xFF21...0xFF3A).contains(v) || (0xFF41...0xFF5A).contains(v) }) { return true }
+            } else if w.contains("是否") || w.contains("能否") || w.contains("可否") { return true }
+            var masked = w
+            for comp in nonNegativeLexicalCompounds { masked = masked.replacingOccurrences(of: comp, with: " ") }
+            if blockNegQ ? qOrNeg.contains(where: { masked.contains($0) }) : masked.contains("别") { return true }
+        }
+        for term in recalledLexiconTerms.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) where !term.isEmpty {
+            if windows.contains(where: { $0.localizedCaseInsensitiveContains(term) }) { return true }
+            if term.count >= 2 {
+                let tf = PhoneticIndexer.fuzzySkeleton(term)
+                if !tf.isEmpty && spans.contains(where: { $0.count >= 2 && PhoneticIndexer.fuzzySkeleton($0) == tf }) { return true }
+            }
+        }
+        return false
+    }
+
+    /// Checks whether a late intermediate ASR delta from an existing speculative slot can be safely deferred to
+    /// deterministic U3 `guardedPatchReuse` instead of launching a late serial full-sentence hedge.
+    public static func canDeferSpeculativeDiffToGuardedPatch(
+        specDraft: String,
+        candidateDraft: String,
+        completedSpecOutput: String? = nil,
+        recalledLexiconTerms: Set<String> = []
+    ) -> Bool {
+        if let completedSpecOutput {
+            let trimmedOut = completedSpecOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedOut.isEmpty else { return false }
+            return guardedPatchReuse(
+                specDraft: specDraft,
+                finalASR: candidateDraft,
+                specOutput: trimmedOut,
+                recalledLexiconTerms: recalledLexiconTerms
+            ) != nil
+        }
+
+        let a = analyzeSpeculativeDiff(specDraft: specDraft, finalASR: candidateDraft)
+        guard !a.dArr.isEmpty, !a.fArr.isEmpty else { return false }
+        switch a.kind {
+        case "punctTone", "itnEq":
+            return true
+        case "midSub":
+            let (p, s) = (a.prefixLen, a.suffixLen)
+            guard p >= 1, s >= 1, (p + s) >= 5 else { return false }
+            let dWin = String(a.dArr[max(0, p - 4)..<min(a.dArr.count, p + a.oldSpan.count + 4)])
+            let fWin = String(a.fArr[max(0, p - 4)..<min(a.fArr.count, p + a.newSpan.count + 4)])
+            return !hasGuardedPatchDisqualifier(
+                [dWin, fWin],
+                blockNegQ: false,
+                spans: [String(a.oldSpan), String(a.newSpan)],
+                recalledLexiconTerms: recalledLexiconTerms
+            )
+        case "tailParticle":
+            guard a.dArr.count >= 4 else { return false }
+            let tail4 = String(a.dArr.suffix(4))
+            guard tail4.allSatisfy(isHanCharacter) else { return false }
+            let wins = [String(a.dArr.suffix(6)), String(a.fArr.suffix(6))]
+            return !hasGuardedPatchDisqualifier(
+                wins,
+                blockNegQ: true,
+                spans: [String(a.dArr.suffix(2)), String(a.dArr.suffix(3)), tail4],
+                recalledLexiconTerms: recalledLexiconTerms
+            )
+        default:
+            return false
+        }
+    }
+
     /// Four-whitelist deterministic patch reuse (`U3`: `punctTone`, `itnEq`, unique-anchor `midSub`, closed `tailParticle`).
     public static func guardedPatchReuse(specDraft: String, finalASR: String, specOutput: String, recalledLexiconTerms: Set<String> = []) -> (output: String, kind: String)? {
         let outTrim = specOutput.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -612,28 +692,6 @@ public final class PolishEngine {
             guard !trimmed.isEmpty, guardAgainstUnexpectedTranslation(rawInput: finalASR, llmOutput: trimmed) == trimmed else { return nil }
             let checked = guardAgainstHallucinatedAnswerWithReason(rawInput: finalASR, llmOutput: trimmed)
             return checked.guardHit == "none" ? (checked.text, a.kind) : nil
-        }
-
-        func hasDisqualifier(_ windows: [String], blockNegQ: Bool, spans: [String]) -> Bool {
-            let selfRepairs = ["不对", "不是", "改成", "改为", "改到", "算了", "重说", "更正", "我是说", "不要"]
-            let qOrNeg = ["不", "没", "无", "非", "否", "别", "勿", "吗", "呢", "么", "啥", "谁", "哪", "几", "怎", "?", "？"]
-            for w in windows {
-                if selfRepairs.contains(where: { w.contains($0) }) { return true }
-                if !blockNegQ {
-                    if w.unicodeScalars.contains(where: { let v = $0.value; return (0x30...0x39).contains(v) || (0x41...0x5A).contains(v) || (0x61...0x7A).contains(v) || (0xFF10...0xFF19).contains(v) || (0xFF21...0xFF3A).contains(v) || (0xFF41...0xFF5A).contains(v) }) { return true }
-                } else if w.contains("是否") || w.contains("能否") || w.contains("可否") { return true }
-                var masked = w
-                for comp in nonNegativeLexicalCompounds { masked = masked.replacingOccurrences(of: comp, with: " ") }
-                if blockNegQ ? qOrNeg.contains(where: { masked.contains($0) }) : masked.contains("别") { return true }
-            }
-            for term in recalledLexiconTerms.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) where !term.isEmpty {
-                if windows.contains(where: { $0.localizedCaseInsensitiveContains(term) }) { return true }
-                if term.count >= 2 {
-                    let tf = PhoneticIndexer.fuzzySkeleton(term)
-                    if !tf.isEmpty && spans.contains(where: { $0.count >= 2 && PhoneticIndexer.fuzzySkeleton($0) == tf }) { return true }
-                }
-            }
-            return false
         }
 
         switch a.kind {
@@ -657,7 +715,7 @@ public final class PolishEngine {
             let outS = outTrim.index(firstR.lowerBound, offsetBy: -min(4, outTrim.distance(from: outTrim.startIndex, to: firstR.lowerBound)))
             let outE = outTrim.index(firstR.upperBound, offsetBy: min(4, outTrim.distance(from: firstR.upperBound, to: outTrim.endIndex)))
             let (dWin, fWin) = (String(a.dArr[max(0, p - 4)..<min(a.dArr.count, p + a.oldSpan.count + 4)]), String(a.fArr[max(0, p - 4)..<min(a.fArr.count, p + a.newSpan.count + 4)]))
-            guard !hasDisqualifier([dWin, fWin, String(outTrim[outS..<outE])], blockNegQ: false, spans: [oldStr, newStr]) else { return nil }
+            guard !hasGuardedPatchDisqualifier([dWin, fWin, String(outTrim[outS..<outE])], blockNegQ: false, spans: [oldStr, newStr], recalledLexiconTerms: recalledLexiconTerms) else { return nil }
             var patched = outTrim; patched.replaceSubrange(firstR, with: leftCtx + newStr + rightCtx)
             return finalize(patched)
         case "tailParticle":
@@ -668,7 +726,7 @@ public final class PolishEngine {
             if strippedOut.hasSuffix("。") { periodSuffix = "。"; strippedOut.removeLast() } else if strippedOut.hasSuffix(".") && !strippedOut.hasSuffix("..") { periodSuffix = "."; strippedOut.removeLast() }
             guard strippedOut.hasSuffix(tail4) else { return nil }
             let wins = [String(a.dArr.suffix(6)), String(a.fArr.suffix(6)), String(strippedOut.suffix(6))]
-            guard !hasDisqualifier(wins, blockNegQ: true, spans: [String(a.dArr.suffix(2)), String(a.dArr.suffix(3)), tail4]) else { return nil }
+            guard !hasGuardedPatchDisqualifier(wins, blockNegQ: true, spans: [String(a.dArr.suffix(2)), String(a.dArr.suffix(3)), tail4], recalledLexiconTerms: recalledLexiconTerms) else { return nil }
             return finalize(strippedOut + String(particle) + periodSuffix)
         default:
             return nil
