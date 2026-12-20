@@ -15,8 +15,6 @@ try {
 const { WebSocketServer, WebSocket } = require("ws");
 const { CloudDB, MICRO_PER_CNY } = require("./db");
 
-let lastUpstreamModelsWarmAt = 0;
-
 // ---------- Configuration ----------
 const PORT = Number(process.env.PORT || 3890);
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, "data", "typezero-cloud.sqlite");
@@ -29,6 +27,59 @@ const VOLC_SPEECH_API_KEY = (process.env.VOLC_SPEECH_API_KEY || "").trim();
 const VOLC_RESOURCE_ID = (process.env.VOLC_RESOURCE_ID || "volc.seedasr.sauc.duration").trim();
 const DEEPSEEK_API_KEY = (process.env.DEEPSEEK_API_KEY || "").trim();
 const DEEPSEEK_BASE_URL = (process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com/v1").replace(/\/+$/, "");
+const PRIMARY_LLM_MODEL = "deepseek-flash";
+const LLM_HEDGE_BASE_URL = (process.env.TYPEZERO_LLM_HEDGE_BASE_URL || "").trim().replace(/\/+$/, "");
+const LLM_HEDGE_API_KEY = (process.env.TYPEZERO_LLM_HEDGE_API_KEY || "").trim();
+const LLM_HEDGE_MODEL = (process.env.TYPEZERO_LLM_HEDGE_MODEL || "").trim();
+const LLM_HEDGE_THINKING_MODE = (process.env.TYPEZERO_LLM_HEDGE_THINKING_MODE || "auto").trim().toLowerCase() || "auto";
+
+function resolveHedgeThinkingMode(rawMode, baseUrl = "", model = "") {
+  const mode = String(rawMode || "auto").trim().toLowerCase();
+  if (mode === "dashscope" || mode === "deepseek" || mode === "none") {
+    return mode;
+  }
+  const urlLower = String(baseUrl || "").toLowerCase();
+  const modelLower = String(model || "").toLowerCase();
+  if (
+    urlLower.includes("dashscope") ||
+    urlLower.includes("aliyuncs.com") ||
+    modelLower.startsWith("qwen") ||
+    modelLower.includes("qwq")
+  ) {
+    return "dashscope";
+  }
+  if (
+    urlLower.includes("deepseek") ||
+    urlLower.includes("volces.com") ||
+    urlLower.includes("volcengine") ||
+    urlLower.includes("ark.") ||
+    modelLower.startsWith("deepseek") ||
+    modelLower.startsWith("doubao") ||
+    modelLower.startsWith("ep-")
+  ) {
+    return "deepseek";
+  }
+  return "none";
+}
+
+function buildLlmUpstreamPayload({ model, thinkingMode, wantStream, maxTokens, messages }) {
+  const payload = {
+    model,
+    stream: wantStream,
+    temperature: 0.15,
+    max_tokens: maxTokens,
+    messages,
+  };
+  if (thinkingMode === "deepseek") {
+    payload.thinking = { type: "disabled" };
+  } else if (thinkingMode === "dashscope") {
+    payload.enable_thinking = false;
+  }
+  if (wantStream) {
+    payload.stream_options = { include_usage: true };
+  }
+  return payload;
+}
 
 // Google OAuth 2.0 (optional — lights up Google 1-click sign-in when configured)
 const GOOGLE_CLIENT_ID = (process.env.GOOGLE_CLIENT_ID || "").trim();
@@ -1054,17 +1105,37 @@ async function createApp(customDbPath, options = {}) {
   const effectiveVolcKey = String(options.volcSpeechApiKey ?? VOLC_SPEECH_API_KEY).trim();
   const effectiveDeepseekKey = String(options.deepseekApiKey ?? DEEPSEEK_API_KEY).trim();
   const effectiveDeepseekBaseUrl = String(options.deepseekBaseUrl || DEEPSEEK_BASE_URL).replace(/\/+$/, "");
+  const effectiveHedgeBaseUrl = String(
+    options.llmHedgeBaseUrl ?? process.env.TYPEZERO_LLM_HEDGE_BASE_URL ?? LLM_HEDGE_BASE_URL,
+  ).trim().replace(/\/+$/, "");
+  const effectiveHedgeApiKey = String(
+    options.llmHedgeApiKey ?? process.env.TYPEZERO_LLM_HEDGE_API_KEY ?? LLM_HEDGE_API_KEY,
+  ).trim();
+  const effectiveHedgeModel = String(
+    options.llmHedgeModel ?? process.env.TYPEZERO_LLM_HEDGE_MODEL ?? LLM_HEDGE_MODEL,
+  ).trim();
+  const effectiveHedgeThinkingMode = String(
+    options.llmHedgeThinkingMode ?? process.env.TYPEZERO_LLM_HEDGE_THINKING_MODE ?? LLM_HEDGE_THINKING_MODE,
+  ).trim().toLowerCase() || "auto";
+  const hedgeCrossProviderReady = Boolean(effectiveHedgeBaseUrl && effectiveHedgeApiKey && effectiveHedgeModel);
   const effectiveUpstreamAsrWsUrl = String(options.upstreamAsrWsUrl || "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async");
   const nowFn = typeof options.nowFn === "function" ? options.nowFn : Date.now;
+  let lastUpstreamModelsWarmAt = 0;
   const undiciCandidate = options.undiciImpl !== undefined ? options.undiciImpl : undiciModule;
   const hasCustomFetch = typeof options.fetchImpl === "function";
   const hasPairedUndici = !hasCustomFetch && undiciCandidate?.Agent && typeof undiciCandidate?.fetch === "function";
   const upstreamKeepAliveAgent = hasPairedUndici
     ? new undiciCandidate.Agent({ keepAliveTimeout: 60_000, keepAliveMaxTimeout: 120_000, connections: 16 })
     : null;
+  const hedgeKeepAliveAgent = hasPairedUndici && hedgeCrossProviderReady
+    ? new undiciCandidate.Agent({ keepAliveTimeout: 60_000, keepAliveMaxTimeout: 120_000, connections: 16 })
+    : null;
   const upstreamFetch = hasCustomFetch ? options.fetchImpl : (hasPairedUndici ? undiciCandidate.fetch : globalThis.fetch);
   const fetchUpstream = (url, init = {}) => (
     upstreamKeepAliveAgent ? upstreamFetch(url, { ...init, dispatcher: upstreamKeepAliveAgent }) : upstreamFetch(url, init)
+  );
+  const fetchHedgeUpstream = (url, init = {}) => (
+    hedgeKeepAliveAgent ? upstreamFetch(url, { ...init, dispatcher: hedgeKeepAliveAgent }) : fetchUpstream(url, init)
   );
   if (!String(process.env.GITHUB_TOKEN || "").trim() && !createApp._warnedMissingGithubToken) {
     createApp._warnedMissingGithubToken = true;
@@ -1201,6 +1272,8 @@ async function createApp(customDbPath, options = {}) {
       volcAsrReady: Boolean(effectiveVolcKey),
       deepseekReady: Boolean(effectiveDeepseekKey),
       cloudEngineReady: Boolean(effectiveVolcKey) && Boolean(effectiveDeepseekKey),
+      hedgeCrossProviderReady,
+      hedgeModel: hedgeCrossProviderReady ? effectiveHedgeModel : null,
       trialSignupEnabled: budget.trialSignupEnabled && budget.withinBudget,
       trialBonusCny: Number((budget.trialBonusMicroCny / MICRO_PER_CNY).toFixed(2)),
       trialDurationDays: budget.trialDurationDays,
@@ -1762,16 +1835,22 @@ async function createApp(customDbPath, options = {}) {
       const throttleMs = Math.max(0, Number(options.modelsWarmThrottleMs ?? 20_000));
       if (lastUpstreamModelsWarmAt === 0 || now < lastUpstreamModelsWarmAt || now - lastUpstreamModelsWarmAt >= throttleMs) {
         lastUpstreamModelsWarmAt = now;
-        const warmAc = new AbortController();
-        const warmTimer = setTimeout(() => warmAc.abort(), 2500);
-        fetchUpstream(`${effectiveDeepseekBaseUrl}/models`, {
-          method: "GET",
-          headers: { Authorization: `Bearer ${effectiveDeepseekKey}` },
-          signal: warmAc.signal,
-        })
-          .then((r) => r?.body?.cancel?.())
-          .catch(() => {})
-          .finally(() => clearTimeout(warmTimer));
+        const warmOrigin = (fetcher, baseUrl, apiKey) => {
+          const warmAc = new AbortController();
+          const warmTimer = setTimeout(() => warmAc.abort(), 2500);
+          fetcher(`${baseUrl}/models`, {
+            method: "GET",
+            headers: { Authorization: `Bearer ${apiKey}` },
+            signal: warmAc.signal,
+          })
+            .then((r) => r?.body?.cancel?.())
+            .catch(() => {})
+            .finally(() => clearTimeout(warmTimer));
+        };
+        warmOrigin(fetchUpstream, effectiveDeepseekBaseUrl, effectiveDeepseekKey);
+        if (hedgeCrossProviderReady) {
+          warmOrigin(fetchHedgeUpstream, effectiveHedgeBaseUrl, effectiveHedgeApiKey);
+        }
       }
     }
   });
@@ -1840,17 +1919,33 @@ async function createApp(customDbPath, options = {}) {
       }
 
       const wantStream = req.body?.stream !== false;
-      const upstreamPayload = {
-        model: "deepseek-flash",
-        stream: wantStream,
-        temperature: 0.15,
-        max_tokens: Math.min(Math.max(64, Number(req.body?.max_tokens || 600)), 4096),
-        thinking: { type: "disabled" },
-        messages,
+      const maxTokens = Math.min(Math.max(64, Number(req.body?.max_tokens || 600)), 4096);
+      const primaryTarget = {
+        role: "primary",
+        baseUrl: effectiveDeepseekBaseUrl,
+        apiKey: effectiveDeepseekKey,
+        model: PRIMARY_LLM_MODEL,
+        thinkingMode: "deepseek",
+        fetcher: fetchUpstream,
       };
-      if (wantStream) {
-        upstreamPayload.stream_options = { include_usage: true };
-      }
+      const hedgeTarget = hedgeCrossProviderReady
+        ? {
+            role: "hedge",
+            baseUrl: effectiveHedgeBaseUrl,
+            apiKey: effectiveHedgeApiKey,
+            model: effectiveHedgeModel,
+            thinkingMode: resolveHedgeThinkingMode(
+              effectiveHedgeThinkingMode,
+              effectiveHedgeBaseUrl,
+              effectiveHedgeModel,
+            ),
+            fetcher: fetchHedgeUpstream,
+          }
+        : {
+            ...primaryTarget,
+            role: "hedge",
+          };
+      const hedgeMode = hedgeCrossProviderReady ? "cross" : "same";
 
       const computeLlmCostMicroCny = (promptTokens, completionTokens) =>
         Math.max(
@@ -1861,14 +1956,20 @@ async function createApp(customDbPath, options = {}) {
       const upstreamConnectTimeoutMs = Math.max(50, Number(options.llmConnectTimeoutMs || 45_000));
       const streamIdleTimeoutMs = Math.max(50, Number(options.llmStreamIdleTimeoutMs || 25_000));
       const streamMaxTotalMs = Math.max(100, Number(options.llmMaxStreamDurationMs || 90_000));
-      const openUpstream = (signal) => fetchUpstream(`${effectiveDeepseekBaseUrl}/chat/completions`, {
+      const openUpstream = (target, signal) => target.fetcher(`${target.baseUrl}/chat/completions`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${effectiveDeepseekKey}`,
+          Authorization: `Bearer ${target.apiKey}`,
           ...(wantStream ? { Accept: "text/event-stream" } : {}),
         },
-        body: JSON.stringify(upstreamPayload),
+        body: JSON.stringify(buildLlmUpstreamPayload({
+          model: target.model,
+          thinkingMode: target.thinkingMode,
+          wantStream,
+          maxTokens,
+          messages,
+        })),
         signal,
       });
 
@@ -1880,7 +1981,7 @@ async function createApp(customDbPath, options = {}) {
         const t = setTimeout(() => ac.abort(), upstreamConnectTimeoutMs);
         let upstreamResp;
         try {
-          upstreamResp = await openUpstream(ac.signal);
+          upstreamResp = await openUpstream(primaryTarget, ac.signal);
         } finally {
           clearTimeout(t);
           res.off("close", onGone);
@@ -1897,7 +1998,7 @@ async function createApp(customDbPath, options = {}) {
           userId: req.user.id,
           email: req.user.email,
           service: "llm",
-          model: "deepseek-flash",
+          model: primaryTarget.model,
           units: promptToks + compToks,
           costMicroCny: computeLlmCostMicroCny(promptToks, compToks),
         });
@@ -1936,9 +2037,18 @@ async function createApp(customDbPath, options = {}) {
       const emitMetric = (leg) => {
         if (metricLogged) return;
         metricLogged = true;
-        const m = { upHdrMs: leg ? leg.hdrMs : (legs[0]?.hdrMs ?? -1), upFirstTokMs: leg ? leg.firstTokMs : -1, hedged: hedgeTriggered ? 1 : 0 };
+        const m = {
+          upHdrMs: leg ? leg.hdrMs : (legs[0]?.hdrMs ?? -1),
+          upFirstTokMs: leg ? leg.firstTokMs : -1,
+          hedged: hedgeTriggered ? 1 : 0,
+          hedgeMode,
+          winner: leg ? leg.role : "none",
+          hedgeModel: hedgeTarget.model,
+        };
         try { options.onLlmStreamMetric?.(m); } catch {}
-        console.log(`[TypeZero Cloud] llm_stream upHdrMs=${m.upHdrMs} upFirstTokMs=${m.upFirstTokMs} hedged=${m.hedged}`);
+        console.log(
+          `[TypeZero Cloud] llm_stream upHdrMs=${m.upHdrMs} upFirstTokMs=${m.upFirstTokMs} hedged=${m.hedged} hedgeMode=${m.hedgeMode} winner=${m.winner} hedgeModel=${m.hedgeModel}`,
+        );
       };
       const inspectSseLine = (leg, rawLine) => {
         const trimmed = rawLine.trim();
@@ -1982,7 +2092,7 @@ async function createApp(customDbPath, options = {}) {
           userId: req.user.id,
           email: req.user.email,
           service: "llm",
-          model: "deepseek-flash",
+          model: leg.model || primaryTarget.model,
           units: promptToks + compToks,
           costMicroCny: computeLlmCostMicroCny(promptToks, compToks),
         });
@@ -2003,12 +2113,36 @@ async function createApp(customDbPath, options = {}) {
         leg.bufferedChunks.length = 0;
         return true;
       };
-      const runLeg = async (role) => {
-        const leg = { role, ac: new AbortController(), reader: null, connectTimer: null, idleTimer: null, maxTotalTimer: null, hdrMs: -1, firstTokMs: -1, bufferedChunks: [], sseLineRemainder: "", streamedContentChars: 0, outputRawBytes: 0, usagePromptTokens: null, usageCompletionTokens: null, usageTotalTokens: null, failed: false };
+      const launchHedge = () => {
+        if (hedgeTriggered || winner || clientGone || raceSettled) return;
+        if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
+        hedgeTriggered = true;
+        runLeg("hedge", hedgeTarget).catch(() => {});
+      };
+      const runLeg = async (role, target) => {
+        const leg = {
+          role,
+          model: target.model,
+          ac: new AbortController(),
+          reader: null,
+          connectTimer: null,
+          idleTimer: null,
+          maxTotalTimer: null,
+          hdrMs: -1,
+          firstTokMs: -1,
+          bufferedChunks: [],
+          sseLineRemainder: "",
+          streamedContentChars: 0,
+          outputRawBytes: 0,
+          usagePromptTokens: null,
+          usageCompletionTokens: null,
+          usageTotalTokens: null,
+          failed: false,
+        };
         legs.push(leg);
         try {
           leg.connectTimer = setTimeout(() => leg.ac.abort(), upstreamConnectTimeoutMs);
-          const resp = await openUpstream(leg.ac.signal);
+          const resp = await openUpstream(target, leg.ac.signal);
           clearTimeout(leg.connectTimer);
           leg.hdrMs = Math.max(0, Date.now() - reqStartMs);
           if (clientGone || (winner && winner !== leg)) { await resp.body?.cancel?.().catch(() => {}); return; }
@@ -2056,7 +2190,14 @@ async function createApp(customDbPath, options = {}) {
             try { if (!res.writableEnded) res.end(); } catch {}
             finishRace(true);
           } else if (leg.failed && !winner && !clientGone && !raceSettled) {
-            if (leg.role === "primary" && !hedgeTriggered && hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
+            if (leg.role === "primary" && !hedgeTriggered && hedgeTimer) {
+              if (hedgeCrossProviderReady) {
+                launchHedge();
+                return;
+              }
+              clearTimeout(hedgeTimer);
+              hedgeTimer = null;
+            }
             if (!hedgeTimer && legs.every((l) => l.failed)) finishRace(false);
           }
         }
@@ -2077,10 +2218,10 @@ async function createApp(customDbPath, options = {}) {
         if (hedgeDelayMs > 0) {
           hedgeTimer = setTimeout(() => {
             hedgeTimer = null;
-            if (!winner && !clientGone && !raceSettled) { hedgeTriggered = true; runLeg("hedge").catch(() => {}); }
+            launchHedge();
           }, hedgeDelayMs);
         }
-        runLeg("primary").catch(() => {});
+        runLeg("primary", primaryTarget).catch(() => {});
         const ok = await raceDone;
         if (!ok && !clientGone && !res.headersSent) {
           return res.status(502).json({ error: { code: "UPSTREAM_ERROR", message: "言说自研云端成文引擎响应异常，请稍候重试" } });
@@ -2820,6 +2961,8 @@ if (require.main === module) {
 module.exports = {
   createApp,
   MICRO_PER_CNY,
+  resolveHedgeThinkingMode,
+  buildLlmUpstreamPayload,
   resolveLocalWindowsFallback,
   resolveAssetSha256,
   extractSha256FromDigest,
