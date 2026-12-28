@@ -21,8 +21,33 @@ public final class PolishEngine {
     /// (DeepSeek, Volcengine Ark, DashScope, SiliconFlow, Ollama, etc.) -> shaves 150–350ms RTT!
     private let directSession: URLSession
     private let customTransportSession: URLSession?
-    public var onOfficialCloudAuthExpired: ((_ source: String, _ code: String?, _ message: String) -> Void)?
-    public var onOfficialCloudTokenRefreshed: ((_ newToken: String) -> Void)?
+    private let callbackLock = NSLock()
+    private var _onOfficialCloudAuthExpired: ((_ source: String, _ code: String?, _ message: String) -> Void)?
+    private var _onOfficialCloudTokenRefreshed: ((_ newToken: String) -> Void)?
+    public var onOfficialCloudAuthExpired: ((_ source: String, _ code: String?, _ message: String) -> Void)? {
+        get {
+            callbackLock.lock()
+            defer { callbackLock.unlock() }
+            return _onOfficialCloudAuthExpired
+        }
+        set {
+            callbackLock.lock()
+            _onOfficialCloudAuthExpired = newValue
+            callbackLock.unlock()
+        }
+    }
+    public var onOfficialCloudTokenRefreshed: ((_ newToken: String) -> Void)? {
+        get {
+            callbackLock.lock()
+            defer { callbackLock.unlock() }
+            return _onOfficialCloudTokenRefreshed
+        }
+        set {
+            callbackLock.lock()
+            _onOfficialCloudTokenRefreshed = newValue
+            callbackLock.unlock()
+        }
+    }
     var treatAllRequestsAsOfficialCloudForTesting: Bool = false
     var saveRefreshedTokenOverrideForTesting: ((String) -> Bool)? = nil
 
@@ -2741,13 +2766,16 @@ public final class PolishEngine {
         if !rawNumProfile.hardNumbers.isEmpty
             || rawNumProfile.hasOptionalIndefiniteOne
             || rawNumProfile.hasOptionalDualTwo
-            || !outNumProfile.hardNumbers.isEmpty {
+            || !outNumProfile.hardNumbers.isEmpty
+            || (!rawNumProfile.embeddedTechNumbers.isEmpty && !outNumProfile.embeddedTechNumbers.isEmpty) {
             let rawHard = Set(rawNumProfile.hardNumbers)
             let outHard = Set(outNumProfile.hardNumbers)
-            var rawAllowed = rawHard
+            var rawAllowed = rawHard.union(rawNumProfile.embeddedTechNumbers)
             if rawNumProfile.hasOptionalIndefiniteOne { rawAllowed.insert("1") }
             if rawNumProfile.hasOptionalDualTwo { rawAllowed.insert("2") }
             var outPresent = outHard
+                .union(outNumProfile.embeddedTechNumbers)
+                .union(outNumProfile.sequentialListCounts)
             if outNumProfile.hasOptionalIndefiniteOne { outPresent.insert("1") }
             if outNumProfile.hasOptionalDualTwo { outPresent.insert("2") }
             let numbersOK: Bool
@@ -2756,7 +2784,12 @@ public final class PolishEngine {
                     || (rawHard.isEmpty && (rawNumProfile.hasOptionalIndefiniteOne || rawNumProfile.hasOptionalDualTwo))
                 numbersOK = hasValidRepairTarget && outHard.isSubset(of: rawAllowed)
             } else {
-                numbersOK = rawHard.isSubset(of: outPresent) && outHard.isSubset(of: rawAllowed)
+                let embeddedTechPreserved = rawNumProfile.embeddedTechNumbers.isEmpty
+                    || outNumProfile.embeddedTechNumbers.isEmpty
+                    || rawNumProfile.embeddedTechNumbers.isSubset(of: outPresent)
+                numbersOK = rawHard.isSubset(of: outPresent)
+                    && outHard.isSubset(of: rawAllowed)
+                    && embeddedTechPreserved
             }
             if !numbersOK {
                 return (inTrim, "numericFactGuard")
@@ -2834,11 +2867,21 @@ public final class PolishEngine {
         public let hardNumbers: [String]
         public let hasOptionalIndefiniteOne: Bool
         public let hasOptionalDualTwo: Bool
+        public let sequentialListCounts: Set<String>
+        public let embeddedTechNumbers: Set<String>
 
-        public init(hardNumbers: [String], hasOptionalIndefiniteOne: Bool, hasOptionalDualTwo: Bool = false) {
+        public init(
+            hardNumbers: [String],
+            hasOptionalIndefiniteOne: Bool,
+            hasOptionalDualTwo: Bool = false,
+            sequentialListCounts: Set<String> = [],
+            embeddedTechNumbers: Set<String> = []
+        ) {
             self.hardNumbers = hardNumbers
             self.hasOptionalIndefiniteOne = hasOptionalIndefiniteOne
             self.hasOptionalDualTwo = hasOptionalDualTwo
+            self.sequentialListCounts = sequentialListCounts
+            self.embeddedTechNumbers = embeddedTechNumbers
         }
     }
 
@@ -2860,11 +2903,28 @@ public final class PolishEngine {
             pattern: #"(?i)(?:https?://[^\s，。！？、；：]+|[a-z0-9-]+\.(?:com|cn|net|org|io|ai|vip|work|app|dev|top|xyz|co|me)\b)"#,
             template: " "
         )
-        working = replaceRegex(
-            in: working,
-            pattern: #"(?i)(?:(?<![a-z0-9])(?:3d|2d|4d|5g|4g|6g|1080p|720p)(?![a-z0-9])|(?<![a-z0-9-])(?!rmb|usd|cny|hkd|eur|gbp|jpy|twd|krw|aud|cad|sgd)(?!q[1-4](?![a-z0-9]))[a-z][a-z0-9_]*\d[a-z0-9_]*(?![.\d]))"#,
-            template: " "
-        )
+        // Extract embedded numbers from glued alphanumeric tech tokens ("M4", "GPT6", "iPhone16", "Qwen3", "MP4", "P0", "v2",
+        // "utf8", "sha256", "gpt4o", "wifi6", "base64", "NASA5G", "3D", "5G", "B2B", "Web3") into `embeddedTechNumbers`
+        // BEFORE masking them, enabling symmetric satisfaction with spoken ("M四") and hyphenated ("UTF-8", "SHA-256") forms
+        // without false-blocking homophone tech tokens like "Web3"/"B2B".
+        var embeddedTechNumbers: Set<String> = []
+        let gluedTechPattern = #"(?i)(?:(?<![a-z0-9])(?:3d|2d|4d|5g|4g|6g|1080p|720p)(?![a-z0-9])|(?<![a-z0-9-])(?!rmb|usd|cny|hkd|eur|gbp|jpy|twd|krw|aud|cad|sgd)(?!q[1-4](?![a-z0-9]))[a-z][a-z0-9_]*\d[a-z0-9_]*(?![.\d]))"#
+        if let techRegex = try? NSRegularExpression(pattern: gluedTechPattern),
+           let digitRunRegex = try? NSRegularExpression(pattern: #"\d+"#) {
+            let techMatches = techRegex.matches(in: working, range: NSRange(working.startIndex..<working.endIndex, in: working)).reversed()
+            for m in techMatches {
+                guard let r = Range(m.range, in: working) else { continue }
+                let tokenStr = String(working[r])
+                let dMatches = digitRunRegex.matches(in: tokenStr, range: NSRange(tokenStr.startIndex..<tokenStr.endIndex, in: tokenStr))
+                for dm in dMatches {
+                    if let dr = Range(dm.range, in: tokenStr),
+                       let canon = canonicalizeNumberToken(String(tokenStr[dr])) {
+                        embeddedTechNumbers.insert(canon)
+                    }
+                }
+                working.replaceSubrange(r, with: " ")
+            }
+        }
         // Mask sequential placeholder digit strings ("123" / "1234" / "123123123" <-> "1、2、3" / "一二三")
         working = replaceRegex(
             in: working,
@@ -2888,6 +2948,10 @@ public final class PolishEngine {
                 }
             }
         }
+
+        // Record contiguous sequential numbered list counts (N >= 2, e.g. 1..3 -> "3") before masking list markers
+        // so spoken summary counts ("做三件事" / "两个问题") are satisfied by an exact N-item list (while truncating to 2 items still blocks).
+        let sequentialListCounts = extractSequentialListCounts(from: working)
 
         // Mask structural list & heading markers:
         // 1a) Line-start "1. xxx" / "1) xxx" / "1）xxx" / "1] xxx": allows item text starting with digits or "万年历" ("2. 40 天气温", "2. 万年历")
@@ -2924,7 +2988,7 @@ public final class PolishEngine {
         )
         working = replaceRegex(
             in: working,
-            pattern: #"(?m)^[ \t]*[一二三四五六七八九十]{1,2}[、.](?![\d零〇一二两三四五六七八九十])[ \t]*(?=\S)"#,
+            pattern: #"(?m)^[ \t]*[一二三四五六七八九十]{1,2}[、.,，](?![\d零〇一二两三四五六七八九十])[ \t]*(?=\S)"#,
             template: " "
         )
 
@@ -2993,7 +3057,9 @@ public final class PolishEngine {
             return FactualNumberProfile(
                 hardNumbers: results,
                 hasOptionalIndefiniteOne: sawOptionalIndefiniteOne,
-                hasOptionalDualTwo: sawOptionalDualTwo
+                hasOptionalDualTwo: sawOptionalDualTwo,
+                sequentialListCounts: sequentialListCounts,
+                embeddedTechNumbers: embeddedTechNumbers
             )
         }
         let nsRange = NSRange(working.startIndex..<working.endIndex, in: working)
@@ -3007,8 +3073,84 @@ public final class PolishEngine {
         return FactualNumberProfile(
             hardNumbers: results,
             hasOptionalIndefiniteOne: sawOptionalIndefiniteOne,
-            hasOptionalDualTwo: sawOptionalDualTwo
+            hasOptionalDualTwo: sawOptionalDualTwo,
+            sequentialListCounts: sequentialListCounts,
+            embeddedTechNumbers: embeddedTechNumbers
         )
+    }
+
+    private static func extractSequentialListCounts(from text: String) -> Set<String> {
+        var counts: Set<String> = []
+
+        func recordContiguousRuns(from indices: [Int]) {
+            var expected = 1
+            var runLen = 0
+            for idx in indices {
+                if idx == expected {
+                    runLen += 1
+                    expected += 1
+                } else {
+                    if runLen >= 2 {
+                        counts.insert("\(runLen)")
+                    }
+                    if idx == 1 {
+                        runLen = 1
+                        expected = 2
+                    } else {
+                        runLen = 0
+                        expected = 1
+                    }
+                }
+            }
+            if runLen >= 2 {
+                counts.insert("\(runLen)")
+            }
+        }
+
+        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+
+        // 1. Line-start Arabic numbered lists ("1. ", "1) ", "1）", "1] ", "1、")
+        if let arabicLineRegex = try? NSRegularExpression(
+            pattern: #"(?m)^[ \t]*(?:[-*•][ \t]*)?([1-9]\d?)[ \t]*(?:[）)\]、]|\.(?!\d))[ \t]*(?=\S)"#
+        ) {
+            let indices = arabicLineRegex.matches(in: text, range: nsRange).compactMap { m -> Int? in
+                guard let r = Range(m.range(at: 1), in: text) else { return nil }
+                return Int(text[r])
+            }
+            recordContiguousRuns(from: indices)
+        }
+
+        // 2. Line-start Chinese numbered lists ("一、", "一.", "一，", "一,")
+        if let cnLineRegex = try? NSRegularExpression(
+            pattern: #"(?m)^[ \t]*([一二三四五六七八九十]{1,2})[、.,，](?![\d零〇一二两三四五六七八九十])[ \t]*(?=\S)"#
+        ) {
+            let indices = cnLineRegex.matches(in: text, range: nsRange).compactMap { m -> Int? in
+                guard let r = Range(m.range(at: 1), in: text),
+                      let val = parseChineseInteger(String(text[r])) else { return nil }
+                return Int(val)
+            }
+            recordContiguousRuns(from: indices)
+        }
+
+        // 3. Inline numbered lists ("：1）...；2）...", "(1)...(2)", "（一）...（二）")
+        if let inlineRegex = try? NSRegularExpression(
+            pattern: #"(?:[：:；;，,][ \t]*([1-9]\d?)[ \t]*[、）)\]]|(?:^|[\s，。；：,;:!\?！？])[（(]\s*([1-9]\d?|[一二三四五六七八九十]{1,2})\s*[)）])"#
+        ) {
+            let indices = inlineRegex.matches(in: text, range: nsRange).compactMap { m -> Int? in
+                if let r = Range(m.range(at: 1), in: text) {
+                    return Int(text[r])
+                }
+                if let r = Range(m.range(at: 2), in: text) {
+                    let s = String(text[r])
+                    if let n = Int(s) { return n }
+                    if let cn = parseChineseInteger(s) { return Int(cn) }
+                }
+                return nil
+            }
+            recordContiguousRuns(from: indices)
+        }
+
+        return counts
     }
 
     private static func normalizeSpokenNumericExpressions(_ input: String) -> String {

@@ -404,19 +404,52 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         if isUsingSenseVoice { return "sensevoice" }
         return "apple"
     }
-    public var asrProvider: ASRProviderOption = .volcSeedASR
+    private let configLock = NSLock()
+    private var _asrProvider: ASRProviderOption = .volcSeedASR
+    public var asrProvider: ASRProviderOption {
+        get { configLock.lock(); defer { configLock.unlock() }; return _asrProvider }
+        set { configLock.lock(); _asrProvider = newValue; configLock.unlock() }
+    }
     public var enableVolcSeedASR: Bool {
         get { asrProvider == .volcSeedASR }
         set { asrProvider = newValue ? .volcSeedASR : .localSenseVoice }
     }
-    public var volcSpeechAPIKey: String = ""
-    public var volcEndWindowSizeMs: Int? = nil
+    private var _volcSpeechAPIKey: String = ""
+    public var volcSpeechAPIKey: String {
+        get { configLock.lock(); defer { configLock.unlock() }; return _volcSpeechAPIKey }
+        set { configLock.lock(); _volcSpeechAPIKey = newValue; configLock.unlock() }
+    }
+    private var _volcEndWindowSizeMs: Int? = nil
+    public var volcEndWindowSizeMs: Int? {
+        get { configLock.lock(); defer { configLock.unlock() }; return _volcEndWindowSizeMs }
+        set { configLock.lock(); _volcEndWindowSizeMs = newValue; configLock.unlock() }
+    }
     public private(set) var lastFinalizationPath: String = "local"
-    public var useCloudTrialRelay: Bool = false
-    public var cloudTrialJWT: String = ""
-    public var openAIASRBaseURL: String = "https://api.openai.com/v1"
-    public var openAIASRModel: String = OpenAITranscriptionClient.defaultFileModel
-    public var openAIASRAPIKey: String = ""
+    private var _useCloudTrialRelay: Bool = false
+    public var useCloudTrialRelay: Bool {
+        get { configLock.lock(); defer { configLock.unlock() }; return _useCloudTrialRelay }
+        set { configLock.lock(); _useCloudTrialRelay = newValue; configLock.unlock() }
+    }
+    private var _cloudTrialJWT: String = ""
+    public var cloudTrialJWT: String {
+        get { configLock.lock(); defer { configLock.unlock() }; return _cloudTrialJWT }
+        set { configLock.lock(); _cloudTrialJWT = newValue; configLock.unlock() }
+    }
+    private var _openAIASRBaseURL: String = "https://api.openai.com/v1"
+    public var openAIASRBaseURL: String {
+        get { configLock.lock(); defer { configLock.unlock() }; return _openAIASRBaseURL }
+        set { configLock.lock(); _openAIASRBaseURL = newValue; configLock.unlock() }
+    }
+    private var _openAIASRModel: String = OpenAITranscriptionClient.defaultFileModel
+    public var openAIASRModel: String {
+        get { configLock.lock(); defer { configLock.unlock() }; return _openAIASRModel }
+        set { configLock.lock(); _openAIASRModel = newValue; configLock.unlock() }
+    }
+    private var _openAIASRAPIKey: String = ""
+    public var openAIASRAPIKey: String {
+        get { configLock.lock(); defer { configLock.unlock() }; return _openAIASRAPIKey }
+        set { configLock.lock(); _openAIASRAPIKey = newValue; configLock.unlock() }
+    }
     public var enableWhisperAGC: Bool = true
     public var enableInstantMicWarmStandby: Bool = false {
         didSet {
@@ -434,7 +467,11 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             }
         }
     }
-    public var speechLocale: String = "auto"
+    private var _speechLocale: String = "auto"
+    public var speechLocale: String {
+        get { configLock.lock(); defer { configLock.unlock() }; return _speechLocale }
+        set { configLock.lock(); _speechLocale = newValue; configLock.unlock() }
+    }
     public var preferredInputDeviceUID: String = "auto" {
         didSet {
             guard oldValue != preferredInputDeviceUID else { return }

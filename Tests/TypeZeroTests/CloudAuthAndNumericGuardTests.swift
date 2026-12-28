@@ -127,7 +127,25 @@ struct CloudAuthNumericAuditP0RegressionTests {
             // Clock phrases with time-of-day cue or explicit 分/十 remain preserved
             ("下午三点零五开会。", "下午 3:05 开会。"),
             ("我们明天三点零五分准时出发。", "我们明天 3:05 准时出发。"),
-            ("明天三点二十开会。", "明天 3:20 开会。")
+            ("明天三点二十开会。", "明天 3:20 开会。"),
+            // P1-1: Spoken summary count -> contiguous numbered list & Chinese comma list headers
+            ("我们今天要做三件事，先检查接口，再看分段，最后测稳定性", "1. 检查接口\n2. 看分段\n3. 测稳定性"),
+            ("这里有两个问题，首先是登录超时，其次是提示不清楚", "1. 登录超时\n2. 提示不清楚"),
+            ("先检查日志，再看权限，最后重登测试", "一，检查日志\n二，看权限\n三，重登测试"),
+            // P1-2: Mixed Chinese/Latin spoken numerals -> compact alphanumeric model/spec tokens
+            ("我们测试一下 G PT六推理表现", "我们测试一下 GPT6 推理表现。"),
+            ("这台电脑是苹果 M四芯片运行很快", "这台电脑是苹果 M4 芯片，运行很快。"),
+            ("今年准备换一台 iPhone十六手机", "今年准备换一台 iPhone16 手机。"),
+            ("本地部署了阿里 Qwen三模型", "本地部署了阿里 Qwen3 模型。"),
+            ("把视频导出成 MP四格式发给我", "把视频导出成 MP4 格式发给我。"),
+            ("这是一个 P零级别的线上问题", "这是一个 P0 级别的线上问题。"),
+            ("接口已经切到了 v二版本", "接口已经切到了 v2 版本。"),
+            // P1-3: Unhyphenated ASR tech tokens -> standard hyphenated/spaced notation
+            ("文件编码统一保存成 utf8 格式", "文件编码统一保存成 UTF-8 格式。"),
+            ("下载后核对一下安装包 sha256 校验值", "下载后核对一下安装包 SHA-256 校验值。"),
+            ("语音转写备选可以用 gpt4o 模型", "语音转写备选可以用 GPT-4o 模型。"),
+            ("家里路由器已经支持 wifi6 网络了", "家里路由器已经支持 Wi-Fi 6 网络了。"),
+            ("先把这段签名转成 base64 字符串", "先把这段签名转成 Base-64 字符串。")
         ]
         for (raw, out) in validPairs {
             let res = PolishEngine.guardAgainstHallucinatedAnswerWithReason(rawInput: raw, llmOutput: out)
@@ -149,7 +167,19 @@ struct CloudAuthNumericAuditP0RegressionTests {
             ("我们试试 G PT六的效果。", "我们试试 GPT-5 的效果。"),
             ("预算大约两百块。", "预算大约 2000 块。"),
             ("请帮我把这段话整理得更通顺一些。", "请帮我把这 3 段话整理得更通顺一些。"),
-            ("今天天气真不错我们出门走走。", "今天天气真不错，满分 100 分，我们出门走走。")
+            ("今天天气真不错我们出门走走。", "今天天气真不错，满分 100 分，我们出门走走。"),
+            // P1-1 / P1-2 / P1-3 tampering & truncation counterexamples MUST stay blocked
+            ("我们今天要做三件事，先检查接口，再看分段，最后测稳定性", "1. 检查接口\n2. 看分段"),
+            ("这台电脑是苹果 M四芯片运行很快", "这台电脑是苹果 M3 芯片，运行很快。"),
+            ("我们测试一下 G PT六推理表现", "我们测试一下 GPT5 推理表现。"),
+            ("文件编码统一保存成 utf8 格式", "文件编码统一保存成 UTF-16 格式。"),
+            ("下载后核对一下安装包 sha256 校验值", "下载后核对一下安装包 SHA-512 校验值。"),
+            ("语音转写备选可以用 gpt4o 模型", "语音转写备选可以用 GPT-5o 模型。"),
+            ("家里路由器已经支持 wifi6 网络了", "家里路由器已经支持 Wi-Fi 7 网络了。"),
+            ("先把这段签名转成 base64 字符串", "先把这段签名转成 Base-32 字符串。"),
+            ("接口已经切到了 v二版本", "接口已经切到了 v3 版本。"),
+            ("这是一个 P零级别的线上问题", "这是一个 P1 级别的线上问题。"),
+            ("今天开会讨论一下项目进度。", "今天 3 点开会讨论一下项目进度。")
         ]
         for (raw, out) in invalidPairs {
             let res = PolishEngine.guardAgainstHallucinatedAnswerWithReason(rawInput: raw, llmOutput: out)
@@ -376,6 +406,52 @@ struct CloudAuthNumericAuditP0RegressionTests {
         let nextCycle = tracker.recordExpiration(isOfficialCloudMode: true, source: "api_me", reason: "auth_expired")
         #expect(nextCycle.accepted == true)
         #expect(nextCycle.shouldNotifyUser == true)
+    }
+
+    @Test("StreamingASREngine.cloudTrialJWT handles 20,000 concurrent cross-thread long-JWT reads and writes with zero torn reads")
+    func streamingASREngineCloudTrialJWTConcurrentReadWriteSafety() {
+        let engine = StreamingASREngine()
+        let tokenA = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9." + String(repeating: "A", count: 140) + ".sig_alpha_111111"
+        let tokenB = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9." + String(repeating: "B", count: 220) + ".sig_bravo_222222222222"
+        engine.cloudTrialJWT = tokenA
+
+        let iterations = 20_000
+        let corruptedReads = ThreadSafeBox(0)
+        let writerReady = DispatchSemaphore(value: 0)
+        let readerReady = DispatchSemaphore(value: 0)
+        let goSignal = DispatchSemaphore(value: 0)
+        let group = DispatchGroup()
+
+        group.enter()
+        DispatchQueue.global(qos: .userInteractive).async {
+            writerReady.signal()
+            goSignal.wait()
+            for i in 0..<iterations {
+                engine.cloudTrialJWT = (i % 2 == 0) ? tokenA : tokenB
+            }
+            group.leave()
+        }
+
+        group.enter()
+        DispatchQueue.global(qos: .userInteractive).async {
+            readerReady.signal()
+            goSignal.wait()
+            for _ in 0..<iterations {
+                let snap = engine.cloudTrialJWT
+                if snap != tokenA && snap != tokenB {
+                    corruptedReads.withLock { $0 += 1 }
+                }
+            }
+            group.leave()
+        }
+
+        writerReady.wait()
+        readerReady.wait()
+        goSignal.signal()
+        goSignal.signal()
+        group.wait()
+
+        #expect(corruptedReads.get() == 0, "Expected 0 torn reads across \(iterations) concurrent long-JWT reads/writes")
     }
 }
 
