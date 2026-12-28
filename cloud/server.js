@@ -152,12 +152,63 @@ const DISPOSABLE_DOMAINS = new Set([
   "mvrht.net",
 ]);
 
+const JWT_TTL_MIN_SEC = 3600;
+const JWT_TTL_MAX_SEC = 365 * 86400;
+const DEFAULT_JWT_TTL_SEC = 90 * 86400;
+const DEFAULT_JWT_REFRESH_REMAINING_SEC = 60 * 86400;
+
+function resolveJwtTtlSec(raw = process.env.TYPEZERO_JWT_TTL_SEC) {
+  if (raw === undefined || raw === null || String(raw).trim() === "") {
+    return DEFAULT_JWT_TTL_SEC;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return DEFAULT_JWT_TTL_SEC;
+  return Math.min(JWT_TTL_MAX_SEC, Math.max(JWT_TTL_MIN_SEC, Math.floor(parsed)));
+}
+
+function resolveJwtRefreshRemainingSec(
+  raw = process.env.TYPEZERO_JWT_REFRESH_REMAINING_SEC,
+  ttlSec = resolveJwtTtlSec(),
+) {
+  const safeTtl = resolveJwtTtlSec(ttlSec);
+  const maxRefresh = Math.max(0, safeTtl - 60);
+  if (raw === undefined || raw === null || String(raw).trim() === "") {
+    return Math.min(DEFAULT_JWT_REFRESH_REMAINING_SEC, maxRefresh);
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) {
+    return Math.min(DEFAULT_JWT_REFRESH_REMAINING_SEC, maxRefresh);
+  }
+  return Math.min(maxRefresh, Math.max(0, Math.floor(parsed)));
+}
+
+const JWT_TTL_SEC = resolveJwtTtlSec();
+const JWT_REFRESH_REMAINING_SEC = resolveJwtRefreshRemainingSec(undefined, JWT_TTL_SEC);
+
+function attachRefreshedTokenHeader(res, token) {
+  if (!token || !res || res.headersSent) return;
+  res.setHeader("X-TypeZero-Refreshed-Token", token);
+  const existingExpose = String(res.getHeader("Access-Control-Expose-Headers") || "").trim();
+  if (!existingExpose) {
+    res.setHeader("Access-Control-Expose-Headers", "X-TypeZero-Refreshed-Token");
+  } else {
+    const exposed = existingExpose.split(",").map((s) => s.trim().toLowerCase());
+    if (!exposed.includes("x-typezero-refreshed-token")) {
+      res.setHeader("Access-Control-Expose-Headers", `${existingExpose}, X-TypeZero-Refreshed-Token`);
+    }
+  }
+}
+
 // ---------- Helpers ----------
-function signJwt(payload, expiresInSec = 30 * 86400) {
+function signJwt(payload, expiresInSec = resolveJwtTtlSec()) {
+  const hasExplicitTtl = expiresInSec !== undefined && expiresInSec !== null && String(expiresInSec).trim() !== "";
+  const ttl = hasExplicitTtl && Number.isFinite(Number(expiresInSec))
+    ? Math.floor(Number(expiresInSec))
+    : resolveJwtTtlSec();
   const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
   const now = Math.floor(Date.now() / 1000);
   const body = Buffer.from(
-    JSON.stringify({ ...payload, iat: now, exp: now + expiresInSec }),
+    JSON.stringify({ ...payload, iat: now, exp: now + ttl }),
   ).toString("base64url");
   const sig = crypto
     .createHmac("sha256", JWT_SECRET)
@@ -166,25 +217,49 @@ function signJwt(payload, expiresInSec = 30 * 86400) {
   return `${header}.${body}.${sig}`;
 }
 
-function verifyJwt(token) {
-  if (!token || typeof token !== "string") return null;
+function verifyJwtDetailed(token) {
+  if (!token || typeof token !== "string") {
+    return { ok: false, reason: "invalid", claims: null };
+  }
   const parts = token.split(".");
-  if (parts.length !== 3) return null;
+  if (parts.length !== 3) {
+    return { ok: false, reason: "invalid", claims: null };
+  }
   const [header, body, sig] = parts;
+  if (!header || !body || !sig) {
+    return { ok: false, reason: "invalid", claims: null };
+  }
   const expected = crypto
     .createHmac("sha256", JWT_SECRET)
     .update(`${header}.${body}`)
     .digest("base64url");
   const sigBuf = Buffer.from(sig);
   const expBuf = Buffer.from(expected);
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) return null;
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return { ok: false, reason: "invalid", claims: null };
+  }
   try {
     const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
-    if (parsed.exp && parsed.exp < Math.floor(Date.now() / 1000)) return null;
-    return parsed;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { ok: false, reason: "invalid", claims: null };
+    }
+    if (parsed.exp !== undefined) {
+      if (typeof parsed.exp !== "number" || !Number.isFinite(parsed.exp)) {
+        return { ok: false, reason: "invalid", claims: null };
+      }
+      if (parsed.exp <= Math.floor(Date.now() / 1000)) {
+        return { ok: false, reason: "expired", claims: null };
+      }
+    }
+    return { ok: true, reason: null, claims: parsed };
   } catch {
-    return null;
+    return { ok: false, reason: "invalid", claims: null };
   }
+}
+
+function verifyJwt(token) {
+  const verified = verifyJwtDetailed(token);
+  return verified.ok ? verified.claims : null;
 }
 
 function hashOtp(email, code) {
@@ -1119,6 +1194,14 @@ async function createApp(customDbPath, options = {}) {
   ).trim().toLowerCase() || "auto";
   const hedgeCrossProviderReady = Boolean(effectiveHedgeBaseUrl && effectiveHedgeApiKey && effectiveHedgeModel);
   const effectiveUpstreamAsrWsUrl = String(options.upstreamAsrWsUrl || "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async");
+  const effectiveJwtTtlSec = resolveJwtTtlSec(
+    options.jwtTtlSec ?? process.env.TYPEZERO_JWT_TTL_SEC ?? JWT_TTL_SEC,
+  );
+  const effectiveJwtRefreshRemainingSec = resolveJwtRefreshRemainingSec(
+    options.jwtRefreshRemainingSec ?? process.env.TYPEZERO_JWT_REFRESH_REMAINING_SEC,
+    effectiveJwtTtlSec,
+  );
+  const signAppJwt = (payload, expiresInSec = effectiveJwtTtlSec) => signJwt(payload, expiresInSec);
   const nowFn = typeof options.nowFn === "function" ? options.nowFn : Date.now;
   let lastUpstreamModelsWarmAt = 0;
   const undiciCandidate = options.undiciImpl !== undefined ? options.undiciImpl : undiciModule;
@@ -1447,7 +1530,7 @@ async function createApp(customDbPath, options = {}) {
     const latestApplication = !CloudDB.isGuestEmail(user.email)
       ? db.findLatestVipCodeApplicationForUser({ userEmail: user.email })
       : null;
-    const token = signJwt({ uid: user.id, email: user.email });
+    const token = signAppJwt({ uid: user.id, email: user.email });
     res.json({
       ok: true,
       token,
@@ -1536,7 +1619,7 @@ async function createApp(customDbPath, options = {}) {
         throw new Error("该账号已被暂停使用");
       }
 
-      const token = signJwt({ uid: user.id, email: user.email });
+      const token = signAppJwt({ uid: user.id, email: user.email });
       sess.status = "completed";
       sess.token = token;
       sess.user = formatUserPublic(user);
@@ -1582,14 +1665,29 @@ async function createApp(customDbPath, options = {}) {
   function requireUser(req, res, next) {
     const auth = String(req.headers.authorization || "");
     const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-    const claims = verifyJwt(token);
-    if (!claims || !claims.uid) {
-      return res.status(401).json({ error: "登录凭证无效或已过期，请重新登录言说输入法账号" });
+    const verified = verifyJwtDetailed(token);
+    if (!verified.ok || !verified.claims?.uid) {
+      const authCode = verified.reason === "expired" ? "auth_expired" : "auth_invalid";
+      return res.status(401).json({
+        error: "登录凭证无效或已过期，请重新登录言说输入法账号",
+        code: authCode,
+      });
     }
-    const user = db.findUserById(claims.uid);
-    if (!user) return res.status(401).json({ error: "账号不存在" });
+    const user = db.findUserById(verified.claims.uid);
+    if (!user) return res.status(401).json({ error: "账号不存在", code: "auth_invalid" });
     if (user.is_banned) return res.status(403).json({ error: "账号已被暂停使用" });
     req.user = user;
+    req.authClaims = verified.claims;
+    req.refreshedToken = null;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const remainingSec = typeof verified.claims.exp === "number" && Number.isFinite(verified.claims.exp)
+      ? verified.claims.exp - nowSec
+      : 0;
+    if (effectiveJwtRefreshRemainingSec > 0 && remainingSec < effectiveJwtRefreshRemainingSec) {
+      const freshToken = signAppJwt({ uid: user.id, email: user.email });
+      req.refreshedToken = freshToken;
+      attachRefreshedTokenHeader(res, freshToken);
+    }
     next();
   }
 
@@ -1607,6 +1705,23 @@ async function createApp(customDbPath, options = {}) {
   }
 
   // ---------- 4. Account & Balance ----------
+  app.post("/api/auth/refresh", requireUser, (req, res) => {
+    if (!checkRateLimit(`auth_refresh:${req.user.id}`, 60, 60_000)) {
+      return res.status(429).json({ error: "刷新凭证过于频繁，请稍候再试" });
+    }
+    const token = req.refreshedToken || signAppJwt({ uid: req.user.id, email: req.user.email });
+    const claims = verifyJwt(token);
+    const expSec = claims && Number.isFinite(claims.exp)
+      ? claims.exp
+      : Math.floor(Date.now() / 1000) + effectiveJwtTtlSec;
+    attachRefreshedTokenHeader(res, token);
+    res.json({
+      ok: true,
+      token,
+      expiresAt: new Date(expSec * 1000).toISOString(),
+    });
+  });
+
   app.get("/api/me", requireUser, (req, res) => {
     const budget = db.getBudgetSnapshot();
     const redemptions = db.listUserVipRedemptions(req.user.id, 10).map(formatVipRedeemPublic);
@@ -1661,7 +1776,7 @@ async function createApp(customDbPath, options = {}) {
       return res.status(result.status || 400).json({ error: result.error });
     }
 
-    const token = signJwt({ uid: result.user.id, email: result.user.email });
+    const token = signAppJwt({ uid: result.user.id, email: result.user.email });
     const redemptions = db.listUserVipRedemptions(result.user.id, 10).map(formatVipRedeemPublic);
     const redeemed = formatVipRedeemPublic(result.codeRow);
     const userPub = formatUserPublic(result.user, redemptions);
@@ -2687,8 +2802,19 @@ async function createApp(customDbPath, options = {}) {
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
 
-  function rejectWsUpgrade(socket, code, reason) {
-    socket.end(`HTTP/1.1 ${code} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  function rejectWsUpgrade(socket, code, reason, extraHeaders = null) {
+    let response = `HTTP/1.1 ${code} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n`;
+    if (extraHeaders && typeof extraHeaders === "object") {
+      for (const [k, v] of Object.entries(extraHeaders)) {
+        if (!k || v === undefined || v === null) continue;
+        const safeKey = String(k).replace(/[\r\n:]/g, "").trim();
+        const safeVal = String(v).replace(/[\r\n]/g, "").trim();
+        if (safeKey && safeVal) {
+          response += `${safeKey}: ${safeVal}\r\n`;
+        }
+      }
+    }
+    socket.end(`${response}\r\n`);
   }
 
   server.on("upgrade", (req, socket, head) => {
@@ -2714,7 +2840,7 @@ async function createApp(customDbPath, options = {}) {
     if (isVoucherCodeFormat(rawToken)) {
       const voucher = db.findVoucherByCode(rawToken);
       if (!voucher) {
-        rejectWsUpgrade(socket, 401, "Unauthorized");
+        rejectWsUpgrade(socket, 401, "Unauthorized", { "X-TypeZero-Auth-Error": "auth_invalid" });
         return;
       }
       if ((voucher.status || "active") !== "active") {
@@ -2736,15 +2862,20 @@ async function createApp(customDbPath, options = {}) {
       maxSessionMs = Math.min(180_000, Math.max(5_000, Math.ceil(remSec * 1000) + 3_000));
       sessionPrincipal = { kind: "voucher", voucher };
     } else {
-      const claims = verifyJwt(rawToken);
-      if (!claims || !claims.uid) {
-        rejectWsUpgrade(socket, 401, "Unauthorized");
+      const verified = verifyJwtDetailed(rawToken);
+      if (!verified.ok || !verified.claims?.uid) {
+        const authCode = verified.reason === "expired" ? "auth_expired" : "auth_invalid";
+        rejectWsUpgrade(socket, 401, "Unauthorized", { "X-TypeZero-Auth-Error": authCode });
         return;
       }
-      const user = db.findUserById(claims.uid);
+      const user = db.findUserById(verified.claims.uid);
+      if (!user) {
+        rejectWsUpgrade(socket, 401, "Unauthorized", { "X-TypeZero-Auth-Error": "auth_invalid" });
+        return;
+      }
       const budget = db.getBudgetSnapshot();
-      const trial = user ? evaluateUserTrial(user) : null;
-      if (!user || user.is_banned || !trial?.canUseAsr || !budget.withinBudget || !effectiveVolcKey) {
+      const trial = evaluateUserTrial(user);
+      if (user.is_banned || !trial?.canUseAsr || !budget.withinBudget || !effectiveVolcKey) {
         rejectWsUpgrade(socket, 402, "Payment Required");
         return;
       }
@@ -2927,7 +3058,7 @@ async function createApp(customDbPath, options = {}) {
     upstreamKeepAliveAgent?.destroy?.().catch?.(() => {});
   });
 
-  return { app, server, db, signJwt, hashOtp, notifyFeishuVoucherExhausted, evaluateUserTrial, checkAndDispatchBudgetAlerts };
+  return { app, server, db, signJwt: signAppJwt, verifyJwt, verifyJwtDetailed, hashOtp, notifyFeishuVoucherExhausted, evaluateUserTrial, checkAndDispatchBudgetAlerts };
 }
 
 if (require.main === module) {
@@ -2961,6 +3092,13 @@ if (require.main === module) {
 module.exports = {
   createApp,
   MICRO_PER_CNY,
+  JWT_TTL_SEC,
+  JWT_REFRESH_REMAINING_SEC,
+  resolveJwtTtlSec,
+  resolveJwtRefreshRemainingSec,
+  signJwt,
+  verifyJwt,
+  verifyJwtDetailed,
   resolveHedgeThinkingMode,
   buildLlmUpstreamPayload,
   resolveLocalWindowsFallback,
