@@ -206,7 +206,7 @@ public final class AppState: ObservableObject {
     }
 
     public var isOfficialCloudTrialActive: Bool {
-        guard llmConfig.useOfficialCloudTrial else { return false }
+        guard llmConfig.useOfficialCloudTrial, !isCloudAuthExpired else { return false }
         let token = KeychainHelper.loadCloudJWT().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty else { return false }
         if let u = cloudUser {
@@ -264,6 +264,10 @@ public final class AppState: ObservableObject {
     var activeDictationASRToken: UInt64 = 0
     var cloudASRFailoverGate = CloudASRFailoverGate(threshold: 3)
     var isShowingCloudASRFailoverBanner: Bool = false
+    @Published public var isCloudAuthExpired: Bool = false
+    var cloudAuthExpirationTracker = CloudAuthExpirationTracker()
+    var onCloudAuthExpiredNoticePresented: ((_ title: String, _ message: String, _ source: String) -> Void)? = nil
+    var saveCloudJWTOverrideForTesting: ((String) -> Bool)? = nil
     var lastSyncedASREngineFingerprint: String = ""
     var userSubmittedViaEnter: Bool = false
     final class WeakTextViewBox {
@@ -677,20 +681,29 @@ public final class AppState: ObservableObject {
                 self.asrEngine.reloadSenseVoiceModelAsync()
             }
         }
-        asrEngine.onCloudFailoverNotice = { [weak self] sessionToken, reason in
-            guard let self else { return }
-            let decision = self.cloudASRFailoverGate.recordFailure(sessionToken: sessionToken)
-            ContextInjector.appendInjectionTrace(
-                "asrFailover count=\(decision.count) shown=\(decision.shouldNotify) reason=\(reason)"
+        asrEngine.onCloudFailoverEvent = { [weak self] sessionToken, reason, isAuthExpired in
+            self?.handleCloudASRFailoverEvent(
+                sessionToken: sessionToken,
+                reason: reason,
+                isAuthExpired: isAuthExpired
             )
-            if decision.shouldNotify {
-                self.statusBanner = "✈️ 云端语音连续 \(decision.count) 次异常，离线热备已接管：\(reason)"
-                self.isShowingCloudASRFailoverBanner = true
+        }
+        polishEngine.onOfficialCloudAuthExpired = { [weak self] source, code, message in
+            Task { @MainActor [weak self] in
+                self?.handleOfficialCloudAuthExpired(
+                    source: source,
+                    detail: code ?? message
+                )
             }
-            if self.isUsingDoubaoVoucher {
-                Task { [weak self] in
-                    await self?.refreshVoucherStatusIfApplicable(notifyUserOnLowOrExhausted: true)
-                }
+        }
+        polishEngine.onOfficialCloudTokenRefreshed = { [weak self] newToken in
+            Task { @MainActor [weak self] in
+                self?.handleOfficialCloudTokenRefreshed(newToken)
+            }
+        }
+        CloudAuthClient.setOnTokenRefreshed { [weak self] newToken in
+            Task { @MainActor [weak self] in
+                self?.handleOfficialCloudTokenRefreshed(newToken)
             }
         }
         asrEngine.onCloudSessionSucceeded = { [weak self] in
@@ -1189,6 +1202,7 @@ public final class AppState: ObservableObject {
         let previousUser = cloudUser
         do {
             let profile = try await CloudAuthClient.fetchProfile(token: token)
+            clearCloudAuthExpirationState()
             cloudUser = profile
             let trial = profile.effectiveTrial
             if !trial.isUsable && wasUsingOfficial {
@@ -1212,16 +1226,31 @@ public final class AppState: ObservableObject {
             handleVipApplicationStatusTransition(previousUser: previousUser, currentUser: profile)
             syncVipApplicationPolling()
             syncASREngineConfig()
+        } catch let authErr as CloudAuthError {
+            if case .authExpired(let code, let msg) = authErr {
+                if wasUsingOfficial || llmConfig.useOfficialCloudTrial {
+                    handleOfficialCloudAuthExpired(source: "api_me", detail: code ?? msg)
+                } else {
+                    if !KeychainHelper.saveCloudJWT("") {
+                        statusBanner = Self.keychainWriteFailedMessage
+                    }
+                    cloudUser = nil
+                    syncASREngineConfig()
+                }
+            }
         } catch {
             // Keep token if transient network error; clear only if explicitly unauthorized
             let msg = error.localizedDescription
             if msg.contains("失效") || msg.contains("401") || msg.contains("暂停") {
-                if !KeychainHelper.saveCloudJWT("") {
-                    statusBanner = Self.keychainWriteFailedMessage
+                if wasUsingOfficial || llmConfig.useOfficialCloudTrial {
+                    handleOfficialCloudAuthExpired(source: "api_me", detail: msg)
+                } else {
+                    if !KeychainHelper.saveCloudJWT("") {
+                        statusBanner = Self.keychainWriteFailedMessage
+                    }
+                    cloudUser = nil
+                    syncASREngineConfig()
                 }
-                cloudUser = nil
-                llmConfig.useOfficialCloudTrial = false
-                syncASREngineConfig()
             }
         }
     }
@@ -1336,6 +1365,7 @@ public final class AppState: ObservableObject {
                 return false
             }
             cloudUser = res.user
+            clearCloudAuthExpirationState()
             vipRedeemCodeInput = ""
             llmConfig.useOfficialCloudTrial = true
             llmConfig.selectASRProvider(.volcSeedASR)
@@ -1397,6 +1427,7 @@ public final class AppState: ObservableObject {
             return
         }
         cloudUser = user
+        clearCloudAuthExpirationState()
         let trial = user.effectiveTrial
         if trial.isUsable {
             llmConfig.useOfficialCloudTrial = true
@@ -1444,6 +1475,7 @@ public final class AppState: ObservableObject {
             return
         }
         cloudUser = nil
+        clearCloudAuthExpirationState()
         llmConfig.useOfficialCloudTrial = false
         cloudAuthMessage = "已退出当前账号"
         syncASREngineConfig()

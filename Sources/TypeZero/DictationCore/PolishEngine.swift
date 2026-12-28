@@ -21,6 +21,50 @@ public final class PolishEngine {
     /// (DeepSeek, Volcengine Ark, DashScope, SiliconFlow, Ollama, etc.) -> shaves 150–350ms RTT!
     private let directSession: URLSession
     private let customTransportSession: URLSession?
+    public var onOfficialCloudAuthExpired: ((_ source: String, _ code: String?, _ message: String) -> Void)?
+    public var onOfficialCloudTokenRefreshed: ((_ newToken: String) -> Void)?
+    var treatAllRequestsAsOfficialCloudForTesting: Bool = false
+    var saveRefreshedTokenOverrideForTesting: ((String) -> Bool)? = nil
+
+    public static func isOfficialCloudLLMEndpoint(_ baseURL: String) -> Bool {
+        baseURL.lowercased().contains("mykkai.com/api/llm")
+    }
+
+    private func isOfficialCloudRequest(baseURL: String) -> Bool {
+        treatAllRequestsAsOfficialCloudForTesting || Self.isOfficialCloudLLMEndpoint(baseURL)
+    }
+
+    private func handleOfficialCloudHTTPResponse(
+        _ response: URLResponse?,
+        data: Data?,
+        baseURL: String,
+        sentToken: String,
+        source: String
+    ) {
+        guard isOfficialCloudRequest(baseURL: baseURL),
+              let http = response as? HTTPURLResponse else {
+            return
+        }
+        if (200...299).contains(http.statusCode) {
+            CloudTokenRefreshHandler.applyRefreshedTokenIfPresent(
+                from: http,
+                currentToken: sentToken,
+                saveToken: saveRefreshedTokenOverrideForTesting ?? { KeychainHelper.saveCloudJWT($0) },
+                onUpdated: { [weak self] newToken in
+                    self?.onOfficialCloudTokenRefreshed?(newToken)
+                }
+            )
+        } else if http.statusCode == 401 {
+            let inspection = CloudAuthErrorInspector.inspect(response: http, data: data)
+            if inspection.isAuthError {
+                onOfficialCloudAuthExpired?(
+                    source,
+                    inspection.errorCode,
+                    inspection.message ?? "云端认证已过期（HTTP 401）"
+                )
+            }
+        }
+    }
 
     private static let cloudRelayCircuitDefaultsKey = "tz_cloud_llm_circuit_open_until"
 
@@ -272,7 +316,15 @@ public final class PolishEngine {
             }
         }
         req.timeoutInterval = 3.0
-        transportSession(for: trimmed).dataTask(with: req) { _, _, _ in }.resume()
+        transportSession(for: trimmed).dataTask(with: req) { [weak self] data, response, _ in
+            self?.handleOfficialCloudHTTPResponse(
+                response,
+                data: data,
+                baseURL: trimmed,
+                sentToken: apiKey,
+                source: "llm_models"
+            )
+        }.resume()
     }
 
     public static func supportsImplicitPrefixCachePrewarm(baseURL: String) -> Bool {
@@ -1908,9 +1960,33 @@ public final class PolishEngine {
             (bytes, response) = try await activeSession.bytes(for: request)
         }
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            let httpResp = response as? HTTPURLResponse
+            let code = httpResp?.statusCode ?? -1
+            if let httpResp, code == 401, isOfficialCloudRequest(baseURL: baseURL) {
+                var errData = Data()
+                do {
+                    for try await byte in bytes {
+                        errData.append(byte)
+                        if errData.count >= 4096 { break }
+                    }
+                } catch {}
+                handleOfficialCloudHTTPResponse(
+                    httpResp,
+                    data: errData,
+                    baseURL: baseURL,
+                    sentToken: apiKey,
+                    source: "llm_chat_sse"
+                )
+            }
             throw NSError(domain: "TypeZero.LLM", code: code, userInfo: [NSLocalizedDescriptionKey: "接口返回 HTTP \(code)（请核对当前服务商 API Key 与模型 ID \(model) 是否匹配）"])
         }
+        handleOfficialCloudHTTPResponse(
+            http,
+            data: nil,
+            baseURL: baseURL,
+            sentToken: apiKey,
+            source: "llm_chat_sse"
+        )
 
         var accumulated = ""
         var isFirst = true
@@ -2287,8 +2363,22 @@ public final class PolishEngine {
             (data, response) = try await activeSession.data(for: request)
         }
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            handleOfficialCloudHTTPResponse(
+                response,
+                data: data,
+                baseURL: baseURL,
+                sentToken: apiKey,
+                source: "llm_chat"
+            )
             throw URLError(.badServerResponse)
         }
+        handleOfficialCloudHTTPResponse(
+            http,
+            data: nil,
+            baseURL: baseURL,
+            sentToken: apiKey,
+            source: "llm_chat"
+        )
 
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = json["choices"] as? [[String: Any]],
@@ -2647,8 +2737,11 @@ public final class PolishEngine {
         }
 
         let rawNumProfile = extractFactualNumberProfile(inTrim)
-        if !rawNumProfile.hardNumbers.isEmpty || rawNumProfile.hasOptionalIndefiniteOne || rawNumProfile.hasOptionalDualTwo {
-            let outNumProfile = extractFactualNumberProfile(outTrim)
+        let outNumProfile = extractFactualNumberProfile(outTrim)
+        if !rawNumProfile.hardNumbers.isEmpty
+            || rawNumProfile.hasOptionalIndefiniteOne
+            || rawNumProfile.hasOptionalDualTwo
+            || !outNumProfile.hardNumbers.isEmpty {
             let rawHard = Set(rawNumProfile.hardNumbers)
             let outHard = Set(outNumProfile.hardNumbers)
             var rawAllowed = rawHard
@@ -2769,7 +2862,7 @@ public final class PolishEngine {
         )
         working = replaceRegex(
             in: working,
-            pattern: #"(?i)(?:(?<![a-z0-9])(?:3d|2d|4d|5g|4g|6g|1080p|720p)(?![a-z0-9])|(?<![a-z])(?!rmb|usd|cny|hkd|eur|gbp|jpy|twd|krw|aud|cad|sgd)(?!q[1-4](?![a-z0-9]))[a-z][a-z0-9_-]*\d[a-z0-9_-]*)"#,
+            pattern: #"(?i)(?:(?<![a-z0-9])(?:3d|2d|4d|5g|4g|6g|1080p|720p)(?![a-z0-9])|(?<![a-z0-9-])(?!rmb|usd|cny|hkd|eur|gbp|jpy|twd|krw|aud|cad|sgd)(?!q[1-4](?![a-z0-9]))[a-z][a-z0-9_]*\d[a-z0-9_]*(?![.\d]))"#,
             template: " "
         )
         // Mask sequential placeholder digit strings ("123" / "1234" / "123123123" <-> "1、2、3" / "一二三")
@@ -2887,8 +2980,15 @@ public final class PolishEngine {
 
         let measuredUnitClass = #"[\#(countableClassifiers)元块角毛分万亿千百年月日号周天岁事倍折%度米克斤吨楼室秒点成下]|小时|分钟|星期|美元|人民币|公里"#
         // Real factual Chinese numerals begin with `[零〇一二两三四五六七八九十]` (never bare `[百千万亿]` like "千万不要").
-        // Decimal `点` requires at least one Chinese digit after `点` so clock/point phrases like "三点开会" match `"三"` via `measuredUnitClass`.
-        let tokenPattern = #"\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*[万亿千百]?|\d+(?:\.\d+)?\s*[万亿千百]?|[零〇一二两三四五六七八九十](?:[零〇一二两三四五六七八九十百千万亿]+|点[零〇一二三四五六七八九]+[万亿千百]?)|[零〇一二两三四五六七八九十](?=\#(measuredUnitClass))"#
+        // Decimal branch runs BEFORE multi-char integer branch so multi-char integers before `点` (e.g. "二十点五") parse as 20.5, not 20.
+        // Single Chinese digits match before measured units, adjacent to Latin/model prefixes ("G PT六" <-> "GPT-6"),
+        // or in explicit standalone/numeric slots ("把参数改成六" <-> "把参数改成 6") without matching non-numeric words ("外部三赛道").
+        let chineseDecimalBranch = #"[零〇一二两三四五六七八九十][零〇一二两三四五六七八九十百千万亿]*点[零〇一二三四五六七八九]+[万亿千百]?"#
+        let chineseMultiCharIntBranch = #"[零〇一二两三四五六七八九十][零〇一二两三四五六七八九十百千万亿]+"#
+        let chineseSingleUnitBranch = #"[零〇一二两三四五六七八九十](?=\#(measuredUnitClass))"#
+        let chineseSingleLatinAdjacentBranch = #"(?<=[A-Za-z_-]|[A-Za-z] )[零〇一二两三四五六七八九十](?![零〇一二两三四五六七八九十百千万亿点])"#
+        let chineseSingleSlotBranch = #"(?<=^|[，。！？、；：,.!?;:（(\s]|是|为|选|改|成|到|至|从|加|减|乘|除|于|共|约|排|号|级|档|版|代)[零〇一二两三四五六七八九十](?=$|[，。！？、；：,.!?;:）)\s的吧呢吗啊呀哦嘛了和与或及到至比加减乘除])"#
+        let tokenPattern = #"\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*[万亿千百]?|\d+(?:\.\d+)?\s*[万亿千百]?|\#(chineseDecimalBranch)|\#(chineseMultiCharIntBranch)|\#(chineseSingleUnitBranch)|\#(chineseSingleLatinAdjacentBranch)|\#(chineseSingleSlotBranch)"#
         guard let regex = try? NSRegularExpression(pattern: tokenPattern) else {
             return FactualNumberProfile(
                 hardNumbers: results,
@@ -2920,6 +3020,30 @@ public final class PolishEngine {
             pattern: #"百分之([零〇一二两三四五六七八九十百千万\d]+(?:点[零〇一二三四五六七八九\d]+)?)"#,
             template: " $1% "
         )
+
+        // 1b. Mixed Arabic/Chinese spoken decimals ("2点6", "2点六", "二点6", "20点5" -> " 2.6 " / " 20.5 ")
+        // Runs after clock extraction so clock phrases ("3点20分", "3点半") are already handled.
+        let mixedDigitMap: [Character: Character] = [
+            "零": "0", "〇": "0", "0": "0", "一": "1", "1": "1", "二": "2", "两": "2", "2": "2", "三": "3", "3": "3",
+            "四": "4", "4": "4", "五": "5", "5": "5", "六": "6", "6": "6", "七": "7", "7": "7", "八": "8", "8": "8", "九": "9", "9": "9"
+        ]
+        if let mixedDecRegex = try? NSRegularExpression(pattern: #"(?:(\d+)\s*点\s*([零〇一二三四五六七八九]+|\d(?![\d分]))|([零〇一二两三四五六七八九十][零〇一二两三四五六七八九十百千万亿]*)\s*点\s*(\d+))([万亿千百]?)"#) {
+            let matches = mixedDecRegex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).reversed()
+            for m in matches {
+                guard let fullR = Range(m.range, in: text) else { continue }
+                let scale = Range(m.range(at: 5), in: text).map { String(text[$0]) } ?? ""
+                if let intR = Range(m.range(at: 1), in: text),
+                   let fracR = Range(m.range(at: 2), in: text) {
+                    let fracMapped = String(text[fracR].compactMap { mixedDigitMap[$0] })
+                    guard !fracMapped.isEmpty else { continue }
+                    text.replaceSubrange(fullR, with: " \(text[intR]).\(fracMapped)\(scale) ")
+                } else if let cnIntR = Range(m.range(at: 3), in: text),
+                          let arFracR = Range(m.range(at: 4), in: text),
+                          let intCanon = canonicalizeNumberToken(String(text[cnIntR])) {
+                    text.replaceSubrange(fullR, with: " \(intCanon).\(text[arFracR])\(scale) ")
+                }
+            }
+        }
 
         // 2. Spoken unit-middle decimal shorthand: "一块五" / "1 块 7" -> " 1.5元 " / " 1.7元 ", "两米八" -> " 2.8元 " (excludes "一块五毛")
         let digitCharMap: [Character: Int] = [
@@ -3051,17 +3175,19 @@ public final class PolishEngine {
             }
         }
 
-        // 2. Spoken clock phrases: "三点半" / "3点半" / "三点一刻" / "三点三刻" / "三点二十分" / "3点20" / "三点整" / "三点钟"
-        let spokenClockPattern = #"([零〇一二两三四五六七八九十]{1,3}|\d{1,2})\s*点\s*(?:(半|一刻|三刻|整|钟)|(\d{1,2}|[零〇一二三四五六七八九十]{1,3})\s*分|([零〇][一二三四五六七八九]|[一二三四五]十[一二三四五六七八九]?)(?![万亿千百\d]))"#
+        // 2. Spoken clock phrases: "三点半" / "3点半" / "三点一刻" / "三点三刻" / "三点二十分" / "三点二十" / "三点整" / "三点钟"
+        // Note: bare "X点零Y" without "分" (e.g. "零点零五" = 0.05, "一点零五" = 1.05) is a decimal unless preceded by a time-of-day cue ("下午三点零五").
+        let spokenClockPattern = #"(?:(早上|早晨|上午|中午|下午|傍晚|晚上|凌晨|半夜|夜里|明早|今晚|今早|明天|今天|昨晚|昨天)\s*)?([零〇一二两三四五六七八九十]{1,3}|\d{1,2})\s*点\s*(?:(半|一刻|三刻|整|钟)|(\d{1,2}|[零〇一二三四五六七八九十]{1,3})\s*分|([一二三四五]十[一二三四五六七八九]?)(?![万亿千百\d])|([零〇][一二三四五六七八九])(?![万亿千百\d]))"#
         if let clockRegex = try? NSRegularExpression(pattern: spokenClockPattern) {
             let matches = clockRegex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).reversed()
             for m in matches {
                 guard let fullR = Range(m.range, in: text),
-                      let hR = Range(m.range(at: 1), in: text),
+                      let hR = Range(m.range(at: 2), in: text),
                       let hStr = canonicalizeNumberToken(String(text[hR])),
                       let hVal = Int64(hStr),
                       (0...24).contains(hVal) else { continue }
-                if let tagR = Range(m.range(at: 2), in: text) {
+                let hasTimeOfDayCue = Range(m.range(at: 1), in: text) != nil
+                if let tagR = Range(m.range(at: 3), in: text) {
                     let tag = String(text[tagR])
                     switch tag {
                     case "半": results.append("\(hVal):30")
@@ -3070,10 +3196,15 @@ public final class PolishEngine {
                     default: results.append("\(hVal)")
                     }
                     text.replaceSubrange(fullR, with: " ")
-                } else {
-                    let minRange = Range(m.range(at: 3), in: text) ?? Range(m.range(at: 4), in: text)
-                    if let mr = minRange,
-                       let mStr = canonicalizeNumberToken(String(text[mr])),
+                } else if let minRange = Range(m.range(at: 4), in: text) ?? Range(m.range(at: 5), in: text) {
+                    if let mStr = canonicalizeNumberToken(String(text[minRange])),
+                       let mVal = Int64(mStr),
+                       (0...59).contains(mVal) {
+                        results.append(mVal == 0 ? "\(hVal)" : String(format: "%lld:%02lld", hVal, mVal))
+                        text.replaceSubrange(fullR, with: " ")
+                    }
+                } else if hasTimeOfDayCue, let zeroMinRange = Range(m.range(at: 6), in: text) {
+                    if let mStr = canonicalizeNumberToken(String(text[zeroMinRange])),
                        let mVal = Int64(mStr),
                        (0...59).contains(mVal) {
                         results.append(mVal == 0 ? "\(hVal)" : String(format: "%lld:%02lld", hVal, mVal))

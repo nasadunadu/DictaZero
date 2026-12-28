@@ -9,9 +9,31 @@ public final class VolcSeedASRClient: @unchecked Sendable {
     private static let endpointURLString = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async"
     public static let defaultResourceID = "volc.seedasr.sauc.duration"
 
+    public struct WebSocketAuthInspection: Equatable, Sendable {
+        public let isAuthExpired: Bool
+        public let statusCode: Int?
+        public let authErrorCode: String?
+    }
+
+    private final class SessionDelegateProxy: NSObject, URLSessionWebSocketDelegate, URLSessionTaskDelegate, @unchecked Sendable {
+        weak var owner: VolcSeedASRClient?
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            guard let owner else { return }
+            if let http = task.response as? HTTPURLResponse {
+                owner.recordHTTPResponse(http, forTaskID: task.taskIdentifier)
+            }
+            if let error, let wsTask = task as? URLSessionWebSocketTask {
+                owner.handleDelegateTaskCompletionError(wsTask, error: error)
+            }
+        }
+    }
+
     private let directSession: URLSession
+    private let delegateProxy: SessionDelegateProxy
     private let sendQueue = DispatchQueue(label: "io.github.typezero.volc.seedasr.send", qos: .userInteractive)
     private let stateLock = NSLock()
+    private var taskHTTPResponses: [Int: HTTPURLResponse] = [:]
 
     private var webSocketTask: URLSessionWebSocketTask?
     private var lastPrewarmAt: Date = .distantPast
@@ -48,6 +70,46 @@ public final class VolcSeedASRClient: @unchecked Sendable {
 
     public var onStreamingTranscript: ((_ text: String, _ isDefiniteUtterance: Bool) -> Void)?
     public var onConnectionFallbackNeeded: ((_ reason: String) -> Void)?
+    public var onConnectionFallbackNeededWithAuth: ((_ reason: String, _ isAuthExpired: Bool) -> Void)?
+
+    public static func inspectAuthExpiration(
+        response: URLResponse?,
+        reason: String = ""
+    ) -> WebSocketAuthInspection {
+        guard let http = response as? HTTPURLResponse else {
+            return WebSocketAuthInspection(isAuthExpired: false, statusCode: nil, authErrorCode: nil)
+        }
+        let headerCode = CloudTokenRefreshHandler.headerValue(
+            named: CloudTokenRefreshHandler.authErrorHeaderName,
+            in: http
+        )?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nonEmptyHeaderCode = (headerCode?.isEmpty == false) ? headerCode : nil
+        let isAuthExpired = (http.statusCode == 401) || (nonEmptyHeaderCode != nil)
+        return WebSocketAuthInspection(
+            isAuthExpired: isAuthExpired,
+            statusCode: http.statusCode,
+            authErrorCode: nonEmptyHeaderCode
+        )
+    }
+
+    fileprivate func recordHTTPResponse(_ response: HTTPURLResponse, forTaskID taskID: Int) {
+        stateLock.lock()
+        taskHTTPResponses[taskID] = response
+        stateLock.unlock()
+    }
+
+    fileprivate func handleDelegateTaskCompletionError(_ task: URLSessionWebSocketTask, error: Error) {
+        stateLock.lock()
+        let isCurrent = (webSocketTask === task)
+        let gen = sessionGeneration
+        stateLock.unlock()
+        guard isCurrent else { return }
+        handleEarlySocketErrorOrFailover(
+            failedTask: task,
+            generation: gen,
+            reason: error.localizedDescription
+        )
+    }
 
     private var currentSessionGeneration: UInt64 {
         stateLock.lock()
@@ -102,12 +164,15 @@ public final class VolcSeedASRClient: @unchecked Sendable {
     }
 
     public init() {
+        let proxy = SessionDelegateProxy()
         let cfg = URLSessionConfiguration.ephemeral
         // CRITICAL: Bypass system VPN/proxy so domestic WebSocket RTT stays ~25ms instead of ~300ms overseas detour!
         cfg.connectionProxyDictionary = [:]
         cfg.timeoutIntervalForRequest = 5.0
         cfg.timeoutIntervalForResource = 300.0
-        self.directSession = URLSession(configuration: cfg)
+        self.delegateProxy = proxy
+        self.directSession = URLSession(configuration: cfg, delegate: proxy, delegateQueue: nil)
+        proxy.owner = self
     }
 
     deinit {
@@ -608,6 +673,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         finalizationIntermediateHandler = nil
         replayHandshakeFrames.removeAll(keepingCapacity: false)
         pendingPCM16Bytes.removeAll(keepingCapacity: false)
+        taskHTTPResponses.removeAll(keepingCapacity: false)
         stateLock.unlock()
 
         timeoutItem?.cancel()
@@ -626,6 +692,17 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         stateLock.lock()
         guard sessionGeneration == generation, webSocketTask === failedTask else {
             stateLock.unlock()
+            return
+        }
+        let capturedResponse = (failedTask.response as? HTTPURLResponse) ?? taskHTTPResponses[failedTask.taskIdentifier]
+        let authInspection = Self.inspectAuthExpiration(response: capturedResponse, reason: reason)
+        if authInspection.isAuthExpired {
+            stateLock.unlock()
+            failedTask.cancel(with: .normalClosure, reason: nil)
+            let codeTag = authInspection.authErrorCode ?? "auth_expired"
+            let statusTag = authInspection.statusCode.map { "HTTP \($0)" } ?? "HTTP 401"
+            let effectiveReason = "\(statusTag) (\(codeTag))"
+            triggerFailover(generation: generation, reason: effectiveReason, isAuthExpired: true)
             return
         }
         if isActive,
@@ -736,7 +813,7 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         triggerFailover(generation: generation, reason: reason)
     }
 
-    private func triggerFailover(generation: UInt64, reason: String) {
+    private func triggerFailover(generation: UInt64, reason: String, isAuthExpired: Bool = false) {
         stateLock.lock()
         guard sessionGeneration == generation, !hasFailedOver else {
             stateLock.unlock()
@@ -758,12 +835,13 @@ public final class VolcSeedASRClient: @unchecked Sendable {
         let wasActive = isActive
         stateLock.unlock()
 
-        ContextInjector.appendInjectionTrace("seedASR failover gen=\(generation) active=\(wasActive) rxFrames=\(rx) txChunks=\(tx) reason=\(Self.sanitizeTraceReason(reason))")
+        ContextInjector.appendInjectionTrace("seedASR failover gen=\(generation) active=\(wasActive) authExpired=\(isAuthExpired) rxFrames=\(rx) txChunks=\(tx) reason=\(Self.sanitizeTraceReason(reason))")
         timeoutItem?.cancel()
         settleItem?.cancel()
         waiting?.resume(returning: nil)
         DispatchQueue.main.async { [weak self] in
             guard let self, self.currentSessionGeneration == generation else { return }
+            self.onConnectionFallbackNeededWithAuth?(reason, isAuthExpired)
             self.onConnectionFallbackNeeded?(reason)
         }
     }
