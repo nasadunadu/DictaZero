@@ -2763,33 +2763,38 @@ public final class PolishEngine {
 
         let rawNumProfile = extractFactualNumberProfile(inTrim)
         let outNumProfile = extractFactualNumberProfile(outTrim)
-        if !rawNumProfile.hardNumbers.isEmpty
+        let rawHard = Set(rawNumProfile.hardNumbers)
+        let outHard = Set(outNumProfile.hardNumbers)
+        let rawTech = rawNumProfile.embeddedTechNumbers
+        let outTech = outNumProfile.embeddedTechNumbers
+        if !rawHard.isEmpty
             || rawNumProfile.hasOptionalIndefiniteOne
             || rawNumProfile.hasOptionalDualTwo
-            || !outNumProfile.hardNumbers.isEmpty
-            || (!rawNumProfile.embeddedTechNumbers.isEmpty && !outNumProfile.embeddedTechNumbers.isEmpty) {
-            let rawHard = Set(rawNumProfile.hardNumbers)
-            let outHard = Set(outNumProfile.hardNumbers)
-            var rawAllowed = rawHard.union(rawNumProfile.embeddedTechNumbers)
-            if rawNumProfile.hasOptionalIndefiniteOne { rawAllowed.insert("1") }
-            if rawNumProfile.hasOptionalDualTwo { rawAllowed.insert("2") }
+            || !outHard.isEmpty
+            || !rawTech.isEmpty
+            || !outTech.isEmpty {
+            var rawHardAllowed = rawHard
+            if rawNumProfile.hasOptionalIndefiniteOne { rawHardAllowed.insert("1") }
+            if rawNumProfile.hasOptionalDualTwo { rawHardAllowed.insert("2") }
+            let rawTechAllowed = rawTech.union(rawHard)
+
             var outPresent = outHard
-                .union(outNumProfile.embeddedTechNumbers)
+                .union(outTech)
                 .union(outNumProfile.sequentialListCounts)
             if outNumProfile.hasOptionalIndefiniteOne { outPresent.insert("1") }
             if outNumProfile.hasOptionalDualTwo { outPresent.insert("2") }
+
+            let outHardOK = outHard.isSubset(of: rawHardAllowed)
+            let outTechOK = outTech.isSubset(of: rawTechAllowed)
             let numbersOK: Bool
             if selfRepairDetected {
                 let hasValidRepairTarget = !outPresent.isEmpty
-                    || (rawHard.isEmpty && (rawNumProfile.hasOptionalIndefiniteOne || rawNumProfile.hasOptionalDualTwo))
-                numbersOK = hasValidRepairTarget && outHard.isSubset(of: rawAllowed)
+                    || (rawHard.isEmpty && rawTech.isEmpty && (rawNumProfile.hasOptionalIndefiniteOne || rawNumProfile.hasOptionalDualTwo))
+                numbersOK = hasValidRepairTarget && outHardOK && outTechOK
             } else {
-                let embeddedTechPreserved = rawNumProfile.embeddedTechNumbers.isEmpty
-                    || outNumProfile.embeddedTechNumbers.isEmpty
-                    || rawNumProfile.embeddedTechNumbers.isSubset(of: outPresent)
-                numbersOK = rawHard.isSubset(of: outPresent)
-                    && outHard.isSubset(of: rawAllowed)
-                    && embeddedTechPreserved
+                let rawHardOK = rawHard.isSubset(of: outPresent)
+                let rawTechOK = rawTech.isSubset(of: outTech.union(outHard))
+                numbersOK = rawHardOK && rawTechOK && outHardOK && outTechOK
             }
             if !numbersOK {
                 return (inTrim, "numericFactGuard")
@@ -2903,19 +2908,19 @@ public final class PolishEngine {
             pattern: #"(?i)(?:https?://[^\s，。！？、；：]+|[a-z0-9-]+\.(?:com|cn|net|org|io|ai|vip|work|app|dev|top|xyz|co|me)\b)"#,
             template: " "
         )
-        // Extract embedded numbers from glued alphanumeric tech tokens ("M4", "GPT6", "iPhone16", "Qwen3", "MP4", "P0", "v2",
-        // "utf8", "sha256", "gpt4o", "wifi6", "base64", "NASA5G", "3D", "5G", "B2B", "Web3") into `embeddedTechNumbers`
-        // BEFORE masking them, enabling symmetric satisfaction with spoken ("M四") and hyphenated ("UTF-8", "SHA-256") forms
-        // without false-blocking homophone tech tokens like "Web3"/"B2B".
+        // Extract technical identifier numbers symmetrically into `embeddedTechNumbers` and mask them out of `working`
+        // so standalone factual numbers (`outHard`) stay strictly isolated from tech tokens (blocking "B2B -> 2 天", "MP4 -> 4 段", "5G -> 5 小时"),
+        // while tech tokens across glued ("utf8", "M4", "GPT6"), hyphenated ("UTF-8", "SHA-256", "GPT-4o", "gpt-image-2.6"),
+        // and spaced ("Wi-Fi 6", "GPT 6", "GPT Image 2.6", "iPhone 15") forms validate symmetrically across all branches.
         var embeddedTechNumbers: Set<String> = []
-        let gluedTechPattern = #"(?i)(?:(?<![a-z0-9])(?:3d|2d|4d|5g|4g|6g|1080p|720p)(?![a-z0-9])|(?<![a-z0-9-])(?!rmb|usd|cny|hkd|eur|gbp|jpy|twd|krw|aud|cad|sgd)(?!q[1-4](?![a-z0-9]))[a-z][a-z0-9_]*\d[a-z0-9_]*(?![.\d]))"#
-        if let techRegex = try? NSRegularExpression(pattern: gluedTechPattern),
-           let digitRunRegex = try? NSRegularExpression(pattern: #"\d+"#) {
+        let techIdentifierPattern = #"(?i)(?:(?<![a-z0-9])(?:3d|2d|4d|5g|4g|6g|1080p|720p)(?![a-z0-9])|(?<![a-z0-9-])(?!rmb|usd|cny|hkd|eur|gbp|jpy|twd|krw|aud|cad|sgd)(?:[a-z][a-z0-9]*-)+\d+(?:\.\d+)?[a-z0-9_-]*|(?<![a-z0-9-])(?:[a-z]+-[a-z]+|(?:gpt|iphone|ipad|macbook|macos|ios|claude|gemini|qwen|deepseek|llama|mistral|whisper|http|tls|ssh|usb|hdmi|pcie|ddr|utf|sha|base|mp|ipv|wifi)(?:[ \t]+[a-z]+)?)[ \t]+\d+(?:\.\d+)?(?![a-z\d]*[ \t]*(?:天|小时|分钟|秒|个|次|段|条|元|块|万|千|百|%|days?|hours?|minutes?|seconds?|dollars?|items?))|(?<![a-z0-9-])(?!rmb|usd|cny|hkd|eur|gbp|jpy|twd|krw|aud|cad|sgd)(?!q[1-4](?![a-z0-9]))[a-z][a-z0-9_]*\d[a-z0-9_]*(?![.\d]))"#
+        if let techRegex = try? NSRegularExpression(pattern: techIdentifierPattern),
+           let numRunRegex = try? NSRegularExpression(pattern: #"\d+(?:\.\d+)?"#) {
             let techMatches = techRegex.matches(in: working, range: NSRange(working.startIndex..<working.endIndex, in: working)).reversed()
             for m in techMatches {
                 guard let r = Range(m.range, in: working) else { continue }
                 let tokenStr = String(working[r])
-                let dMatches = digitRunRegex.matches(in: tokenStr, range: NSRange(tokenStr.startIndex..<tokenStr.endIndex, in: tokenStr))
+                let dMatches = numRunRegex.matches(in: tokenStr, range: NSRange(tokenStr.startIndex..<tokenStr.endIndex, in: tokenStr))
                 for dm in dMatches {
                     if let dr = Range(dm.range, in: tokenStr),
                        let canon = canonicalizeNumberToken(String(tokenStr[dr])) {
@@ -2923,6 +2928,19 @@ public final class PolishEngine {
                     }
                 }
                 working.replaceSubrange(r, with: " ")
+            }
+        }
+        // Recognize spoken Chinese phonetic tech homophones ("必途必" -> B2B / "2", "外部三" -> Web3 / "3")
+        // strictly inside `embeddedTechNumbers` (never `hardNumbers`) so homophone normalization passes without relaxing `outHard`.
+        let homophoneTechEntries: [(pattern: String, canonical: String)] = [
+            (#"必途必|比图比"#, "2"),
+            (#"外部三|外步三|歪脖三|卫博三"#, "3")
+        ]
+        for entry in homophoneTechEntries {
+            let replaced = replaceRegex(in: working, pattern: entry.pattern, template: " ")
+            if replaced != working {
+                embeddedTechNumbers.insert(entry.canonical)
+                working = replaced
             }
         }
         // Mask sequential placeholder digit strings ("123" / "1234" / "123123123" <-> "1、2、3" / "一二三")
@@ -3037,7 +3055,7 @@ public final class PolishEngine {
         let sawKuaiOne = (working != beforeKuaiMask)
 
         let countableClassifiers = #"个位次件条名种类番阵眼趟遍顿场门桩把口声句段篇份项套张本支台部家处层轮波笔款间座辆根颗片只页行版期批单关环步招道题科封首幅顶盏艘架列栋幢扇盒瓶杯碗盘箱包袋双对副群伙帮串束朵棵株粒滴人集季册卷课讲堂席桌格针刀拍"#
-        let indefiniteOnePattern = #"(?<![零〇一二两三四五六七八九十百千万亿点第\d])一(?=[\#(countableClassifiers)])"#
+        let indefiniteOnePattern = #"(?<![A-Za-z零〇一二两三四五六七八九十百千万亿点第\d])一(?=[\#(countableClassifiers)])"#
         let beforeIndefiniteMask = working
         working = replaceRegex(in: working, pattern: indefiniteOnePattern, template: " ")
         let sawOptionalIndefiniteOne = sawDemoOne || sawKuaiOne || (working != beforeIndefiniteMask)
@@ -3146,6 +3164,18 @@ public final class PolishEngine {
                     if let cn = parseChineseInteger(s) { return Int(cn) }
                 }
                 return nil
+            }
+            recordContiguousRuns(from: indices)
+        }
+
+        // 4. Inline period numbered lists ("今天要做：1. 检查接口；2. 看分段；3. 测稳定性。")
+        // Guarded by `\.(?!\d)` so decimals like "，1.5；2.6" are never misread as list indices.
+        if let inlinePeriodRegex = try? NSRegularExpression(
+            pattern: #"(?:^|[：:；;，,\s])([1-9]\d?)\.(?!\d)[ \t]*(?=\S)"#
+        ) {
+            let indices = inlinePeriodRegex.matches(in: text, range: nsRange).compactMap { m -> Int? in
+                guard let r = Range(m.range(at: 1), in: text) else { return nil }
+                return Int(text[r])
             }
             recordContiguousRuns(from: indices)
         }

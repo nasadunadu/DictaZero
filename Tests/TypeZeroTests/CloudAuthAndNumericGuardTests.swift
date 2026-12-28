@@ -145,7 +145,10 @@ struct CloudAuthNumericAuditP0RegressionTests {
             ("下载后核对一下安装包 sha256 校验值", "下载后核对一下安装包 SHA-256 校验值。"),
             ("语音转写备选可以用 gpt4o 模型", "语音转写备选可以用 GPT-4o 模型。"),
             ("家里路由器已经支持 wifi6 网络了", "家里路由器已经支持 Wi-Fi 6 网络了。"),
-            ("先把这段签名转成 base64 字符串", "先把这段签名转成 Base-64 字符串。")
+            ("先把这段签名转成 base64 字符串", "先把这段签名转成 Base-64 字符串。"),
+            // R2-P1-2 legitimate self-repair + R2-P1-3 inline period numbered list
+            ("不对，把编码从 utf8 改成 utf16", "把编码改成 utf16。"),
+            ("我们今天要做三件事，先检查接口，再看分段，最后测稳定性", "今天要做：1. 检查接口；2. 看分段；3. 测稳定性。")
         ]
         for (raw, out) in validPairs {
             let res = PolishEngine.guardAgainstHallucinatedAnswerWithReason(rawInput: raw, llmOutput: out)
@@ -179,7 +182,17 @@ struct CloudAuthNumericAuditP0RegressionTests {
             ("先把这段签名转成 base64 字符串", "先把这段签名转成 Base-32 字符串。"),
             ("接口已经切到了 v二版本", "接口已经切到了 v3 版本。"),
             ("这是一个 P零级别的线上问题", "这是一个 P1 级别的线上问题。"),
-            ("今天开会讨论一下项目进度。", "今天 3 点开会讨论一下项目进度。")
+            ("今天开会讨论一下项目进度。", "今天 3 点开会讨论一下项目进度。"),
+            // R2-P1-1: tech token digits must NEVER authorize fabricated standalone factual numbers
+            ("我们是 B2B 团队，专注企业软件服务", "我们是 B2B 团队，专注企业软件服务，2 天就能交付。"),
+            ("把视频导出成 MP4 格式发到群里", "把这 4 段视频导出成 MP4 格式发到群里。"),
+            ("手机连上了 5G 信号很稳定", "手机连上了 5G 信号，5 小时都很稳定。"),
+            // R2-P1-2: tech token tampering under self-repair keywords & fabricated extra tech models
+            ("把文件编码改成 utf8 格式", "把文件编码改成 utf16 格式。"),
+            ("把导出格式改成 MP4 文件", "把导出格式改成 MP3 文件。"),
+            ("这台主力电脑是苹果 M4 芯片，旁边还有一台旧电脑", "这台主力电脑是苹果 M4 芯片，旁边还有一台 M3 旧电脑。"),
+            // R2-P1-3 boundary: decimals after comma/semicolon must NEVER be treated as inline period list counts
+            ("我们今天要做三件事，参数先记下来", "参数：1.5；2.6；3.8。")
         ]
         for (raw, out) in invalidPairs {
             let res = PolishEngine.guardAgainstHallucinatedAnswerWithReason(rawInput: raw, llmOutput: out)
