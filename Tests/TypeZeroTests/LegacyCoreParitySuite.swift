@@ -26,6 +26,14 @@ public enum SelfTestSuite {
         }
 
         print("==> Running TypeZero Core Regression Suite...")
+        runAllPart1(expect)
+        runAllPart2(expect)
+
+        print("==> Summary: \(passed) passed, \(failed) failed.")
+        return failed == 0 ? 0 : 1
+    }
+
+    private static func runAllPart1(_ expect: (@autoclosure () -> Bool, String) -> Void) {
 
         // 1. Fuzzy Accent Phonetic Skeleton (`zh/z`, `ing/in`, `n/l`)
         expect(
@@ -965,6 +973,9 @@ public enum SelfTestSuite {
                 ) == false,
             "Personal style 5,000-char clamp, KV-cacheable System Prompt tail mounting, cache signature invalidation, and short-phrase bypass override all pass"
         )
+    }
+
+    private static func runAllPart2(_ expect: (@autoclosure () -> Bool, String) -> Void) {
 
         // Test: Desktop Pet Voice-to-Keystroke Pinyin Decomposition, 10.58s Original Clack-Clack Forehead-Butting Handover & Mechanical Switch Audio Bank
         let petSteps = PetVoiceBridge.decomposeToKeystrokes("今天3点Hi!")
@@ -1951,9 +1962,6 @@ public enum SelfTestSuite {
                 && !bypassMediumSentence,
             "Deep polish defaults enforce semantic blank-line blocks, short-sentence protection, clean example fillers, strict filler removal, tightened bypass guard, and deterministic 0.15 temperature"
         )
-
-        print("==> Summary: \(passed) passed, \(failed) failed.")
-        return failed == 0 ? 0 : 1
     }
 
     /// Live dual-engine smoke benchmark (`TypeZero --bench-asr`): tests both Local 886MB FP32 SenseVoice and Cloud Volcengine Seed-ASR 2.0 on real audio without printing any credentials.
