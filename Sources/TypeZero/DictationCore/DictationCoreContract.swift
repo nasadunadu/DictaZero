@@ -35,6 +35,17 @@ public enum DictationCoreContract {
     public static let volcDefiniteFastFinalizeTimeoutMs: UInt64 = 200
     public static let volcFullTwoPassTimeoutMs: UInt64 = 1050
 
+    /// Post-final safe early-settlement gate: after `flags=0x2` is dispatched (`isFinishing`) and at least 1 post-final
+    /// server frame arrived (`postFinalRx >= 1`) with non-empty text, settle once text stays unchanged for 250ms and
+    /// silence/definite safety holds. Any text update resets the timer; `postFinalRx == 0` always keeps the full 1050ms budget.
+    public static let volcPostFinalSettleWindowMs: UInt64 = 250
+    public static let volcPostFinalSettleMinSilenceSec: Double = 0.22
+
+    /// Late-stage speculative hedge suppression thresholds & shared U3 patchable diff whitelist.
+    public static let lateHedgeSuppressElapsedMs: Int = 380
+    public static let lateHedgeInFlightMinRuntimeMs: Int = 350
+    public static let patchableSpecDiffKinds: Set<String> = ["punctTone", "itnEq", "midSub", "tailParticle"]
+
     /// Adaptive post-stop tail-capture grace window preserving active trailing syllables while trimming dead air.
     public static let tailGracePausedSilenceSec: Double = 0.24
     public static let tailGracePausedNs: UInt64 = 0
@@ -94,6 +105,20 @@ public enum DictationCoreContract {
             return volcDefiniteFastFinalizeTimeoutMs
         }
         return volcFullTwoPassTimeoutMs
+    }
+
+    public static func canEarlySettlePostFinal(
+        isFinishing: Bool,
+        hasFailedOver: Bool,
+        receivedFrameAfterFinalPacket: Bool,
+        hasNonEmptyText: Bool,
+        isLastUtteranceDefinite: Bool,
+        trailingSilenceSec: Double
+    ) -> Bool {
+        guard isFinishing, !hasFailedOver, receivedFrameAfterFinalPacket, hasNonEmptyText else {
+            return false
+        }
+        return isLastUtteranceDefinite || trailingSilenceSec >= volcPostFinalSettleMinSilenceSec
     }
 
     public static func tailCaptureGraceNanoseconds(trailingSilenceSec: Double) -> UInt64 {
@@ -372,12 +397,30 @@ public final class DualSlotSpeculativePolisher {
     }
 
     /// Offers an intermediate streaming tail update while `finishStreaming()` is awaiting Seed-ASR two-pass.
-    /// NEVER cancels `primaryTask`! Launches or updates `tailHedgeTask` only when real words changed.
-    public func offerIntermediateTail(draft: String, launchOffsetMs: Int = 0, builder: (String) -> LaunchResult) {
+    /// NEVER cancels `primaryTask`! Launches or updates `tailHedgeTask` only when real words changed, and suppresses
+    /// late-stage full-sentence hedges (`launchOffsetMs >= 380ms`) when an existing slot is safely U3-patchable.
+    public func offerIntermediateTail(
+        draft: String,
+        launchOffsetMs: Int = 0,
+        allowLatePatchableSuppression: Bool = true,
+        recalledLexiconTerms: Set<String> = [],
+        builder: (String) -> LaunchResult
+    ) {
         let clean = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
         if !primary.draft.isEmpty && PolishEngine.canReuseSpeculativeResult(speculativeDraft: primary.draft, finalASRTranscript: clean) { return }
         if !hedge.draft.isEmpty && PolishEngine.canReuseSpeculativeResult(speculativeDraft: hedge.draft, finalASRTranscript: clean) { return }
+
+        if allowLatePatchableSuppression,
+           PolishEngine.isGuardedPatchReuseEnabled,
+           launchOffsetMs >= DictationCoreContract.lateHedgeSuppressElapsedMs,
+           canDeferLateHedgeToExistingSlot(
+               candidateDraft: clean,
+               launchOffsetMs: launchOffsetMs,
+               recalledLexiconTerms: recalledLexiconTerms
+           ) {
+            return
+        }
 
         let launched = builder(clean)
         guard launched.task != nil else {
@@ -392,6 +435,28 @@ public final class DualSlotSpeculativePolisher {
         }
     }
 
+    private func canDeferLateHedgeToExistingSlot(
+        candidateDraft: String,
+        launchOffsetMs: Int,
+        recalledLexiconTerms: Set<String>
+    ) -> Bool {
+        for slot in [hedge, primary] {
+            guard slot.task != nil, !slot.draft.isEmpty else { continue }
+            let slotRuntimeMs = max(0, launchOffsetMs - slot.launchMs)
+            let isEligible = (slot.completed != nil) || (slotRuntimeMs >= DictationCoreContract.lateHedgeInFlightMinRuntimeMs)
+            guard isEligible else { continue }
+            if PolishEngine.canDeferSpeculativeDiffToGuardedPatch(
+                specDraft: slot.draft,
+                candidateDraft: candidateDraft,
+                completedSpecOutput: slot.completed?.text,
+                recalledLexiconTerms: recalledLexiconTerms
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
     /// Returns candidate slots (hedge first, then primary) with completion snapshot & elapsed ms for U3 patch reuse.
     public func patchCandidates(now: DispatchTime = .now()) -> [PatchCandidate] {
         [(name: "hedge", slot: hedge), (name: "primary", slot: primary)].compactMap { item in
@@ -402,14 +467,14 @@ public final class DualSlotSpeculativePolisher {
     }
 
     /// Selects a matching speculative slot for `finalTranscript` and cancels the unused sibling slot.
-    public func selectMatchingSlot(for finalTranscript: String) -> (task: Task<Outcome, Never>, matchedDraft: String, slotName: String)? {
+    public func selectMatchingSlot(for finalTranscript: String) -> (task: Task<Outcome, Never>, matchedDraft: String, slotName: String, launchMs: Int)? {
         if let t = hedge.task, PolishEngine.canReuseSpeculativeResult(speculativeDraft: hedge.draft, finalASRTranscript: finalTranscript) {
             primary.observer?.cancel(); primary.task?.cancel(); primary.task = nil
-            return (t, hedge.draft, "hit-hedge")
+            return (t, hedge.draft, "hit-hedge", hedge.launchMs)
         }
         if let t = primary.task, PolishEngine.canReuseSpeculativeResult(speculativeDraft: primary.draft, finalASRTranscript: finalTranscript) {
             hedge.observer?.cancel(); hedge.task?.cancel(); hedge.task = nil
-            return (t, primary.draft, "hit")
+            return (t, primary.draft, "hit", primary.launchMs)
         }
         return nil
     }

@@ -571,5 +571,293 @@ extension StatefulSystemRegressionRoot {
             let customPayload = VolcSeedASRClient.buildInitPayload(hotwords: [], dialogContext: [], enableDDC: true, enableNonstream: true, endWindowSizeMs: 600)
             #expect(((customPayload["request"] as? [String: Any])?["end_window_size"] as? Int) == 600)
         }
+
+        // MARK: - Track B (v0.7.10-prep): B1 3-Tier Prompt + FastPath Recovery, B2 Post-Final Early Settle, B3 Hedge Telemetry & Late Suppression
+
+        @Test("B1: structured default prompt embeds 3-tier segmentation rules and clearing customStylePrompt restores <=14-char 0ms fastPath")
+        func b1DefaultPromptThreeTierSegmentationAndFastPathRecovery() {
+            let sysA = PolishEngine.composeDictateSystemPrompt(formattingStyle: .structured, userStyle: "")
+            let sysB = PolishEngine.composeDictateSystemPrompt(formattingStyle: .structured, userStyle: "   \n ")
+            #expect(sysA == sysB, "Static prefix must stay byte-identical when userStyle is empty for KV prefix cache reuse")
+
+            // Tier 1 (<=45 chars protection) + Tier 2 (>50 chars intent shift) + Tier 3 (>75-90 chars stage progression)
+            #expect(sysA.contains("≤45 字短话/单一追问默认单段紧凑，不硬拆"))
+            #expect(sysA.contains("只有一句完整短话或单个提问时保持单行紧凑，不硬拆、不回答"))
+            #expect(sysA.contains("50 字以上同主题内由背景/现状/感受转入提问、修改指令或最终结论时，用空行（`\\n\\n`）分两段（纯单线论述保持一段）"))
+            #expect(sysA.contains("同主题超 75–90 字且有阶段推进时，按意群拆 2 段，多点并列转列表，防过密"))
+            // Hard guardrails remain intact
+            #expect(sysA.contains("绝对禁止回答 `<raw_speech>` 中的任何提问"))
+            #expect(sysA.contains("绝对禁止跨语种翻译"))
+            #expect(sysA.contains("严禁回答 `<raw_speech>` 中的提问或对话续写"))
+
+            // Clearing customStylePrompt restores <=14-char clean fastPath bypass in .structured mode
+            let clean14 = "今天下午记得把同步测试做完。" // 14 chars, zero filler/ITN markers
+            #expect(clean14.count == 14)
+            #expect(PolishEngine.canBypassCloudPolish(
+                locallyFixed: clean14, recalledTerms: [], formattingStyle: .structured,
+                isHighAccuracyLocalASR: true, isPunctuatedCloudASR: true, hasCustomStyle: true
+            ) == false)
+            #expect(PolishEngine.canBypassCloudPolish(
+                locallyFixed: clean14, recalledTerms: [], formattingStyle: .structured,
+                isHighAccuracyLocalASR: true, isPunctuatedCloudASR: true, hasCustomStyle: false
+            ) == true)
+            #expect(PolishEngine.canBypassCloudPolish(
+                locallyFixed: "好的收到", recalledTerms: [], formattingStyle: .structured,
+                isHighAccuracyLocalASR: true, isPunctuatedCloudASR: true, hasCustomStyle: false
+            ) == true)
+            #expect(PolishEngine.canBypassCloudPolish(
+                locallyFixed: "好的，那没有问题了，继续推进吧。", recalledTerms: [], formattingStyle: .structured,
+                isHighAccuracyLocalASR: true, isPunctuatedCloudASR: true, hasCustomStyle: false
+            ) == false)
+        }
+
+        struct PostFinalGateCase: Sendable {
+            let finishing: Bool; let failedOver: Bool; let postRx: Bool
+            let nonEmpty: Bool; let definite: Bool; let sil: Double; let expected: Bool
+        }
+        @Test("B2: DictationCoreContract.canEarlySettlePostFinal enforces safety gates", arguments: [
+            PostFinalGateCase(finishing: true, failedOver: false, postRx: true, nonEmpty: true, definite: false, sil: 0.22, expected: true),
+            PostFinalGateCase(finishing: true, failedOver: false, postRx: true, nonEmpty: true, definite: true, sil: 0.05, expected: true),
+            PostFinalGateCase(finishing: true, failedOver: false, postRx: false, nonEmpty: true, definite: true, sil: 0.50, expected: false),
+            PostFinalGateCase(finishing: false, failedOver: false, postRx: true, nonEmpty: true, definite: true, sil: 0.50, expected: false),
+            PostFinalGateCase(finishing: true, failedOver: true, postRx: true, nonEmpty: true, definite: true, sil: 0.50, expected: false),
+            PostFinalGateCase(finishing: true, failedOver: false, postRx: true, nonEmpty: false, definite: true, sil: 0.50, expected: false),
+            PostFinalGateCase(finishing: true, failedOver: false, postRx: true, nonEmpty: true, definite: false, sil: 0.12, expected: false)
+        ])
+        func b2CanEarlySettlePostFinalGateMatrix(_ c: PostFinalGateCase) {
+            #expect(DictationCoreContract.canEarlySettlePostFinal(
+                isFinishing: c.finishing,
+                hasFailedOver: c.failedOver,
+                receivedFrameAfterFinalPacket: c.postRx,
+                hasNonEmptyText: c.nonEmpty,
+                isLastUtteranceDefinite: c.definite,
+                trailingSilenceSec: c.sil
+            ) == c.expected)
+        }
+
+        @Test("B2: VolcSeedASRClient early-settles on stable postFinalRx>=1, resets on mid-window revision, and guards full timeout on postFinalRx==0")
+        func b2VolcPostFinalEarlySettleResetAndFallbackGuard() async throws {
+            let clock = ContinuousClock()
+
+            // 1) postFinalRx >= 1 + stable text + silence >= 0.22s -> settles early well below 1050ms
+            do {
+                let server = try LoopbackWSServer()
+                let port = await server.start()
+                defer { server.stop() }
+
+                let client = VolcSeedASRClient()
+                server.onAudioFrame = { flags, _ in
+                    if flags == 0x2 {
+                        server.sendVolcFrame(flags: 0x1, text: "已收到终包且文本稳定", definite: false)
+                    }
+                }
+                client.startSession(apiKey: "test-key", hotwords: [], customEndpointURL: "ws://127.0.0.1:\(port)/sauc", useBearerAuth: true)
+                try? await Task.sleep(nanoseconds: 40_000_000)
+
+                let t0 = clock.now
+                let res = await client.finishAndAwaitFinalTranscript(
+                    timeoutMs: DictationCoreContract.volcFullTwoPassTimeoutMs,
+                    trailingSilenceSec: 0.25,
+                    postFinalSettleWindowMs: 160
+                )
+                let elapsed = clock.now - t0
+                #expect(res == "已收到终包且文本稳定")
+                #expect(client.lastFinalizationPath == "postFinalSettled")
+                #expect(elapsed >= .milliseconds(130) && elapsed < .milliseconds(700))
+            }
+
+            // 2) postFinalRx >= 1 + mid-window text revision -> timer resets, never truncates two-pass edit
+            do {
+                let server = try LoopbackWSServer()
+                let port = await server.start()
+                defer { server.stop() }
+
+                let client = VolcSeedASRClient()
+                server.onAudioFrame = { flags, _ in
+                    if flags == 0x2 {
+                        server.sendVolcFrame(flags: 0x1, text: "先发旧词一版", definite: false)
+                        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(100)) {
+                            server.sendVolcFrame(flags: 0x1, text: "二遍纠错最终稿", definite: false)
+                        }
+                    }
+                }
+                client.startSession(apiKey: "test-key", hotwords: [], customEndpointURL: "ws://127.0.0.1:\(port)/sauc", useBearerAuth: true)
+                try? await Task.sleep(nanoseconds: 40_000_000)
+
+                let t0 = clock.now
+                let res = await client.finishAndAwaitFinalTranscript(
+                    timeoutMs: DictationCoreContract.volcFullTwoPassTimeoutMs,
+                    trailingSilenceSec: 0.25,
+                    postFinalSettleWindowMs: 180
+                )
+                let elapsed = clock.now - t0
+                #expect(res == "二遍纠错最终稿")
+                #expect(client.lastFinalizationPath == "postFinalSettled")
+                #expect(elapsed >= .milliseconds(240) && elapsed < .milliseconds(800))
+            }
+
+            // 3) postFinalRx == 0 -> strictly honors full timeout budget (never settles early)
+            do {
+                let server = try LoopbackWSServer()
+                let port = await server.start()
+                defer { server.stop() }
+
+                let client = VolcSeedASRClient()
+                server.onAudioFrame = { flags, _ in
+                    if flags == 0x0 {
+                        server.sendVolcFrame(flags: 0x0, text: "终包前已有草稿", definite: false)
+                    }
+                }
+                client.startSession(apiKey: "test-key", hotwords: [], customEndpointURL: "ws://127.0.0.1:\(port)/sauc", useBearerAuth: true)
+                try? await Task.sleep(nanoseconds: 40_000_000)
+                client.appendPCM16Samples([Int16](repeating: 120, count: 400))
+                client.flushPendingAudioPacketIfNeeded()
+                try? await Task.sleep(nanoseconds: 50_000_000)
+
+                let t0 = clock.now
+                let res = await client.finishAndAwaitFinalTranscript(
+                    timeoutMs: 420,
+                    trailingSilenceSec: 0.30,
+                    postFinalSettleWindowMs: 120
+                )
+                let elapsed = clock.now - t0
+                #expect(res == "终包前已有草稿")
+                #expect(client.lastFinalizationPath == "timeoutCloud")
+                #expect(elapsed >= .milliseconds(370))
+            }
+
+            // 4) postFinalRx >= 1 but mid-speech release (sil < 0.22s, definite == false) -> honors full timeout budget
+            do {
+                let server = try LoopbackWSServer()
+                let port = await server.start()
+                defer { server.stop() }
+
+                let client = VolcSeedASRClient()
+                server.onAudioFrame = { flags, _ in
+                    if flags == 0x2 {
+                        server.sendVolcFrame(flags: 0x1, text: "贴边松手等待全量", definite: false)
+                    }
+                }
+                client.startSession(apiKey: "test-key", hotwords: [], customEndpointURL: "ws://127.0.0.1:\(port)/sauc", useBearerAuth: true)
+                try? await Task.sleep(nanoseconds: 40_000_000)
+
+                let t0 = clock.now
+                let res = await client.finishAndAwaitFinalTranscript(
+                    timeoutMs: 360,
+                    trailingSilenceSec: 0.05,
+                    postFinalSettleWindowMs: 100
+                )
+                let elapsed = clock.now - t0
+                #expect(res == "贴边松手等待全量")
+                #expect(client.lastFinalizationPath == "timeoutCloud")
+                #expect(elapsed >= .milliseconds(310))
+            }
+        }
+
+        @Test("B3: hit-hedge records real non-zero specLaunchMs before cancelAll()")
+        @MainActor
+        func b3HitHedgeRecordsRealSpecLaunchMs() async {
+            let traceURL = FileManager.default.temporaryDirectory.appendingPathComponent("tz_b3_hedge_launch_\(UUID().uuidString).log")
+            ContextInjector.setTraceLogURLForTesting(traceURL)
+            defer {
+                ContextInjector.setTraceLogURLForTesting(nil)
+                try? FileManager.default.trashItem(at: traceURL, resultingItemURL: nil)
+            }
+
+            let h = CoordinatorHarness("b3_hedge_launch_ms")
+            defer { h.cleanup() }
+            h.draftText = "我们明天开会讨论旧方案"
+            h.polishHandler = { raw, _ in (raw + "。", nil, 25, false) }
+            h.state.testHooks?.finishStreamingOverride = { _, onIntermediate in
+                try? await Task.sleep(nanoseconds: 90_000_000)
+                onIntermediate("今天立刻改成全面重写新方案")
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                return ("今天立刻改成全面重写新方案", 1.2)
+            }
+            var ev: DictationTelemetryEvent?
+            h.state.testHooks?.onTelemetryEvent = { ev = $0 }
+            h.state.beginDictationSession(mode: .dictate)
+            await h.state.finishDictationSession()
+
+            #expect(ev?.specStatus == "hit-hedge")
+            let content = (try? String(contentsOf: traceURL, encoding: .utf8)) ?? ""
+            let timingLine = content.split(separator: "\n").last(where: { $0.contains("timing ") }) ?? ""
+            #expect(timingLine.contains("spec=hit-hedge"))
+            #expect(timingLine.contains("specSlot=hedge"))
+            let launchToken = timingLine.split(separator: " ").first(where: { $0.hasPrefix("specLaunchMs=") }) ?? ""
+            let launchVal = Int(launchToken.replacingOccurrences(of: "specLaunchMs=", with: "")) ?? 0
+            #expect(launchVal >= 50, "Expected real non-zero hedge launch offset in trace, got '\(launchToken)'")
+        }
+
+        @Test("B3: late U3-patchable intermediate frames suppress Slot 2 hedge while major rewrites & early frames still launch")
+        @MainActor
+        func b3LateHedgeSuppressionAndMajorRewriteAllowance() async {
+            // 1) Pure DualSlotSpeculativePolisher unit checks
+            let pInFlight = DualSlotSpeculativePolisher()
+            let tSlow = Task<DualSlotSpeculativePolisher.Outcome, Never> {
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                return ("请帮我检查这几个现成状态。", 400, 800, false)
+            }
+            pInFlight.setPrimary((tSlow, "请帮我检查这几个现成状态", "launched"), launchOffsetMs: 0)
+            var lateBuilderCalls = 0
+            pInFlight.offerIntermediateTail(draft: "请帮我检查这几个线程状态", launchOffsetMs: 420) { d in
+                lateBuilderCalls += 1
+                let t = Task<DualSlotSpeculativePolisher.Outcome, Never> { (d + "。", 10, 10, false) }
+                return (t, d, "launched")
+            }
+            #expect(lateBuilderCalls == 0 && pInFlight.tailHedgeTask == nil, "Late >=380ms midSub should defer to U3 patch")
+
+            // Major rewrite at >=380ms MUST still launch hedge
+            pInFlight.offerIntermediateTail(draft: "不对明天全部推翻重写方案", launchOffsetMs: 440) { d in
+                lateBuilderCalls += 1
+                let t = Task<DualSlotSpeculativePolisher.Outcome, Never> { (d + "。", 10, 10, false) }
+                return (t, d, "launched")
+            }
+            #expect(lateBuilderCalls == 1 && pInFlight.tailHedgeTask != nil && pInFlight.tailHedgeLaunchMs == 440)
+            pInFlight.cancelAll()
+
+            // Completed primary with missing question mark MUST NOT suppress late punctTone hedge
+            let pMissingQ = DualSlotSpeculativePolisher()
+            let tDonePeriod = Task<DualSlotSpeculativePolisher.Outcome, Never> { ("今天下班去吃饭。", 120, 180, false) }
+            pMissingQ.setPrimary((tDonePeriod, "今天下班去吃饭", "launched"), launchOffsetMs: 0)
+            _ = await tDonePeriod.value
+            try? await Task.sleep(nanoseconds: 20_000_000)
+            pMissingQ.offerIntermediateTail(draft: "今天下班去吃饭？", launchOffsetMs: 420) { d in
+                let t = Task<DualSlotSpeculativePolisher.Outcome, Never> { ("今天下班去吃饭？", 120, 180, false) }
+                return (t, d, "launched")
+            }
+            #expect(pMissingQ.tailHedgeTask != nil, "Completed primary lacking '?' cannot U3-patch punctTone, so hedge must launch")
+            pMissingQ.cancelAll()
+
+            // Early (<380ms) tailParticle STILL launches hedge in parallel
+            let pEarly = DualSlotSpeculativePolisher()
+            let tPrimaryEarly = Task<DualSlotSpeculativePolisher.Outcome, Never> { ("我们已经测试过。", 100, 160, false) }
+            pEarly.setPrimary((tPrimaryEarly, "我们已经测试过", "launched"), launchOffsetMs: 0)
+            pEarly.offerIntermediateTail(draft: "我们已经测试过了", launchOffsetMs: 200) { d in
+                let t = Task<DualSlotSpeculativePolisher.Outcome, Never> { ("我们已经测试过了。", 100, 160, false) }
+                return (t, d, "launched")
+            }
+            #expect(pEarly.tailHedgeTask != nil && pEarly.tailHedgeLaunchMs == 200)
+            pEarly.cancelAll()
+
+            // 2) Coordinator end-to-end: late (>=380ms) midSub defers to primary + U3 guardedPatch with 1 total LLM call
+            let h = CoordinatorHarness("b3_late_suppress_u3_reuse")
+            defer { h.cleanup() }
+            h.draftText = "请帮我检查这几个现成状态"
+            h.polishHandler = { raw, _ in (raw + "。", nil, 20, false) }
+            h.state.testHooks?.finishStreamingOverride = { _, onIntermediate in
+                try? await Task.sleep(nanoseconds: 410_000_000)
+                onIntermediate("请帮我检查这几个线程状态")
+                try? await Task.sleep(nanoseconds: 25_000_000)
+                return ("请帮我检查这几个线程状态", 1.3)
+            }
+            var ev: DictationTelemetryEvent?
+            h.state.testHooks?.onTelemetryEvent = { ev = $0 }
+            h.state.beginDictationSession(mode: .dictate)
+            await h.state.finishDictationSession()
+            #expect(h.polishCalls == 1)
+            #expect(ev?.specStatus == "hit-patched-midSub")
+            #expect(h.injected == ["请帮我检查这几个线程状态。"])
+        }
     }
 }

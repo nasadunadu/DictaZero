@@ -327,6 +327,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     private var pcm24kSourceFormat: AVAudioFormat?
     private let pcm24kTargetFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24_000, channels: 1, interleaved: false)
     private var activeSessionUsesAppleSpeechFailover: Bool = false
+    private var activeSessionUsesOfficialCloudRelay: Bool = false
     private var activeSessionUsesOpenAIRealtime: Bool = false
 
     // Lightweight inline VAD state
@@ -403,19 +404,52 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         if isUsingSenseVoice { return "sensevoice" }
         return "apple"
     }
-    public var asrProvider: ASRProviderOption = .volcSeedASR
+    private let configLock = NSLock()
+    private var _asrProvider: ASRProviderOption = .volcSeedASR
+    public var asrProvider: ASRProviderOption {
+        get { configLock.lock(); defer { configLock.unlock() }; return _asrProvider }
+        set { configLock.lock(); _asrProvider = newValue; configLock.unlock() }
+    }
     public var enableVolcSeedASR: Bool {
         get { asrProvider == .volcSeedASR }
         set { asrProvider = newValue ? .volcSeedASR : .localSenseVoice }
     }
-    public var volcSpeechAPIKey: String = ""
-    public var volcEndWindowSizeMs: Int? = nil
+    private var _volcSpeechAPIKey: String = ""
+    public var volcSpeechAPIKey: String {
+        get { configLock.lock(); defer { configLock.unlock() }; return _volcSpeechAPIKey }
+        set { configLock.lock(); _volcSpeechAPIKey = newValue; configLock.unlock() }
+    }
+    private var _volcEndWindowSizeMs: Int? = nil
+    public var volcEndWindowSizeMs: Int? {
+        get { configLock.lock(); defer { configLock.unlock() }; return _volcEndWindowSizeMs }
+        set { configLock.lock(); _volcEndWindowSizeMs = newValue; configLock.unlock() }
+    }
     public private(set) var lastFinalizationPath: String = "local"
-    public var useCloudTrialRelay: Bool = false
-    public var cloudTrialJWT: String = ""
-    public var openAIASRBaseURL: String = "https://api.openai.com/v1"
-    public var openAIASRModel: String = OpenAITranscriptionClient.defaultFileModel
-    public var openAIASRAPIKey: String = ""
+    private var _useCloudTrialRelay: Bool = false
+    public var useCloudTrialRelay: Bool {
+        get { configLock.lock(); defer { configLock.unlock() }; return _useCloudTrialRelay }
+        set { configLock.lock(); _useCloudTrialRelay = newValue; configLock.unlock() }
+    }
+    private var _cloudTrialJWT: String = ""
+    public var cloudTrialJWT: String {
+        get { configLock.lock(); defer { configLock.unlock() }; return _cloudTrialJWT }
+        set { configLock.lock(); _cloudTrialJWT = newValue; configLock.unlock() }
+    }
+    private var _openAIASRBaseURL: String = "https://api.openai.com/v1"
+    public var openAIASRBaseURL: String {
+        get { configLock.lock(); defer { configLock.unlock() }; return _openAIASRBaseURL }
+        set { configLock.lock(); _openAIASRBaseURL = newValue; configLock.unlock() }
+    }
+    private var _openAIASRModel: String = OpenAITranscriptionClient.defaultFileModel
+    public var openAIASRModel: String {
+        get { configLock.lock(); defer { configLock.unlock() }; return _openAIASRModel }
+        set { configLock.lock(); _openAIASRModel = newValue; configLock.unlock() }
+    }
+    private var _openAIASRAPIKey: String = ""
+    public var openAIASRAPIKey: String {
+        get { configLock.lock(); defer { configLock.unlock() }; return _openAIASRAPIKey }
+        set { configLock.lock(); _openAIASRAPIKey = newValue; configLock.unlock() }
+    }
     public var enableWhisperAGC: Bool = true
     public var enableInstantMicWarmStandby: Bool = false {
         didSet {
@@ -433,7 +467,11 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             }
         }
     }
-    public var speechLocale: String = "auto"
+    private var _speechLocale: String = "auto"
+    public var speechLocale: String {
+        get { configLock.lock(); defer { configLock.unlock() }; return _speechLocale }
+        set { configLock.lock(); _speechLocale = newValue; configLock.unlock() }
+    }
     public var preferredInputDeviceUID: String = "auto" {
         didSet {
             guard oldValue != preferredInputDeviceUID else { return }
@@ -452,6 +490,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
     public var onTokenizedPartialResult: ((_ token: UInt64, _ text: String, _ flushTrailingChar: Bool) -> Void)?
     public var onModelReady: (() -> Void)?
     public var onCloudFailoverNotice: ((_ sessionToken: UInt64, _ reason: String) -> Void)?
+    public var onCloudFailoverEvent: ((_ sessionToken: UInt64, _ reason: String, _ isAuthExpired: Bool) -> Void)?
     public var onCloudSessionSucceeded: (() -> Void)?
     public var onError: ((String) -> Void)?
     public var onTokenizedError: ((_ token: UInt64, _ message: String) -> Void)?
@@ -628,8 +667,8 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             self.onPartialResult?(text, isDefinite)
         }
 
-        seedASRClient.onConnectionFallbackNeeded = { [weak self] reason in
-            self?.switchActiveSessionFromCloudToLocalFP32(reason: reason)
+        seedASRClient.onConnectionFallbackNeededWithAuth = { [weak self] reason, isAuthExpired in
+            self?.switchActiveSessionFromCloudToLocalFP32(reason: reason, isAuthExpired: isAuthExpired)
         }
     }
 
@@ -1450,6 +1489,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
 
             activeMaxBackupSamples = maxBackupSamples
             activeSessionUsesCloudSeedASR = wantCloudSeedASR
+            activeSessionUsesOfficialCloudRelay = useCloudASR
             activeSessionUsesOpenAIASR = wantOpenAIASR
             activeSessionUsesOpenAIRealtime = wantOpenAIRealtime
             activeSessionUsesAppleSpeechFailover = false
@@ -1627,7 +1667,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         }
     }
 
-    private func switchActiveSessionFromCloudToLocalFP32(reason: String) {
+    private func switchActiveSessionFromCloudToLocalFP32(reason: String, isAuthExpired: Bool = false) {
         sampleLock.lock()
         guard activeSessionUsesCloudSeedASR, isCaptureActive else {
             sampleLock.unlock()
@@ -1637,7 +1677,9 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         let backupCopy = cloudFailoverBackupSamples
         let hwRate = currentSampleRate
         let activeLocale = speechLocale
+        let wasOfficialCloudRelay = activeSessionUsesOfficialCloudRelay
         activeSessionUsesCloudSeedASR = false
+        activeSessionUsesOfficialCloudRelay = false
         // Restore full utterance captured so far into activeSegmentSamples so local SenseVoice FP32 loses zero syllables!
         if !cloudFailoverBackupSamples.isEmpty {
             activeSegmentSamples = cloudFailoverBackupSamples
@@ -1645,6 +1687,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         }
         sampleLock.unlock()
 
+        let effectiveAuthExpired = isAuthExpired && wasOfficialCloudRelay
         cloudWatchdogTimer?.cancel()
         cloudWatchdogTimer = nil
         seedASRClient.stopAndReset()
@@ -1652,6 +1695,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         if senseVoiceHandle != nil && isHardwareCaptureRunning {
             startContinuousVADStreamingLoop()
             DispatchQueue.main.async { [weak self] in
+                self?.onCloudFailoverEvent?(failedSessionToken, reason, effectiveAuthExpired)
                 self?.onCloudFailoverNotice?(failedSessionToken, reason)
             }
             return
@@ -1659,7 +1703,7 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
 
         // No local SenseVoice model downloaded: NEVER leave the waveform animating silently into a black hole!
         // Try Apple native Speech live failover first; if unavailable/unauthorized, stop cleanly and surface an explicit error.
-        ContextInjector.appendInjectionTrace("asrFailoverNoLocal token=\(failedSessionToken) backupSamples=\(backupCopy.count) reason=\(reason)")
+        ContextInjector.appendInjectionTrace("asrFailoverNoLocal token=\(failedSessionToken) authExpired=\(effectiveAuthExpired) backupSamples=\(backupCopy.count) reason=\(reason)")
         if activateAppleSpeechFailover(
             sessionToken: failedSessionToken,
             backupSamples: backupCopy,
@@ -1667,7 +1711,9 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
             localeIdentifier: activeLocale
         ) {
             DispatchQueue.main.async { [weak self] in
-                self?.onCloudFailoverNotice?(failedSessionToken, "云端连接异常（\(reason)），已切换系统听写兜底")
+                let noticeReason = effectiveAuthExpired ? reason : "云端连接异常（\(reason)），已切换系统听写兜底"
+                self?.onCloudFailoverEvent?(failedSessionToken, noticeReason, effectiveAuthExpired)
+                self?.onCloudFailoverNotice?(failedSessionToken, noticeReason)
             }
             return
         }
@@ -1684,9 +1730,16 @@ public final class StreamingASREngine: NSObject, @unchecked Sendable {
         }
         AudioLevelBus.shared.reset()
         DispatchQueue.main.async { [weak self] in
-            let errMsg = "云端语音连接中断，请重试（建议在引擎页下载离线模型自动兜底）"
-            self?.onTokenizedError?(failedSessionToken, errMsg)
-            self?.onError?(errMsg)
+            if effectiveAuthExpired {
+                self?.onCloudFailoverEvent?(failedSessionToken, reason, true)
+                let errMsg = "言说云账号登录已过期，请打开设置重新登录（或下载本地离线模型自动兜底）"
+                self?.onTokenizedError?(failedSessionToken, errMsg)
+                self?.onError?(errMsg)
+            } else {
+                let errMsg = "云端语音连接中断，请重试（建议在引擎页下载离线模型自动兜底）"
+                self?.onTokenizedError?(failedSessionToken, errMsg)
+                self?.onError?(errMsg)
+            }
         }
     }
 

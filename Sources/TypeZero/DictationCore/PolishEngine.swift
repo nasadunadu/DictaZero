@@ -21,6 +21,75 @@ public final class PolishEngine {
     /// (DeepSeek, Volcengine Ark, DashScope, SiliconFlow, Ollama, etc.) -> shaves 150–350ms RTT!
     private let directSession: URLSession
     private let customTransportSession: URLSession?
+    private let callbackLock = NSLock()
+    private var _onOfficialCloudAuthExpired: ((_ source: String, _ code: String?, _ message: String) -> Void)?
+    private var _onOfficialCloudTokenRefreshed: ((_ newToken: String) -> Void)?
+    public var onOfficialCloudAuthExpired: ((_ source: String, _ code: String?, _ message: String) -> Void)? {
+        get {
+            callbackLock.lock()
+            defer { callbackLock.unlock() }
+            return _onOfficialCloudAuthExpired
+        }
+        set {
+            callbackLock.lock()
+            _onOfficialCloudAuthExpired = newValue
+            callbackLock.unlock()
+        }
+    }
+    public var onOfficialCloudTokenRefreshed: ((_ newToken: String) -> Void)? {
+        get {
+            callbackLock.lock()
+            defer { callbackLock.unlock() }
+            return _onOfficialCloudTokenRefreshed
+        }
+        set {
+            callbackLock.lock()
+            _onOfficialCloudTokenRefreshed = newValue
+            callbackLock.unlock()
+        }
+    }
+    var treatAllRequestsAsOfficialCloudForTesting: Bool = false
+    var saveRefreshedTokenOverrideForTesting: ((String) -> Bool)? = nil
+
+    public static func isOfficialCloudLLMEndpoint(_ baseURL: String) -> Bool {
+        baseURL.lowercased().contains("mykkai.com/api/llm")
+    }
+
+    private func isOfficialCloudRequest(baseURL: String) -> Bool {
+        treatAllRequestsAsOfficialCloudForTesting || Self.isOfficialCloudLLMEndpoint(baseURL)
+    }
+
+    private func handleOfficialCloudHTTPResponse(
+        _ response: URLResponse?,
+        data: Data?,
+        baseURL: String,
+        sentToken: String,
+        source: String
+    ) {
+        guard isOfficialCloudRequest(baseURL: baseURL),
+              let http = response as? HTTPURLResponse else {
+            return
+        }
+        if (200...299).contains(http.statusCode) {
+            CloudTokenRefreshHandler.applyRefreshedTokenIfPresent(
+                from: http,
+                currentToken: sentToken,
+                saveToken: saveRefreshedTokenOverrideForTesting ?? { KeychainHelper.saveCloudJWT($0) },
+                onUpdated: { [weak self] newToken in
+                    self?.onOfficialCloudTokenRefreshed?(newToken)
+                }
+            )
+        } else if http.statusCode == 401 {
+            let inspection = CloudAuthErrorInspector.inspect(response: http, data: data)
+            if inspection.isAuthError {
+                onOfficialCloudAuthExpired?(
+                    source,
+                    inspection.errorCode,
+                    inspection.message ?? "云端认证已过期（HTTP 401）"
+                )
+            }
+        }
+    }
 
     private static let cloudRelayCircuitDefaultsKey = "tz_cloud_llm_circuit_open_until"
 
@@ -152,12 +221,14 @@ public final class PolishEngine {
        - 从属信息紧随其所属主题，体现归属关系。
        - 不同主题使用空行（`\n\n`），体现语义边界。
        - 重要结论、最终要求和刻意强调可独立成段。
+       - 50 字以上同主题内由背景/现状/感受转入提问、修改指令或最终结论时，用空行（`\\n\\n`）分两段（纯单线论述保持一段）。
+       - 同主题超 75–90 字且有阶段推进时，按意群拆 2 段，多点并列转列表，防过密。
 
        让读者即使不逐字阅读，仅通过扫视排版，也能快速识别主题边界、信息分组和主次关系。
        禁止两个极端：
        - 过度聚合：不同的事情挤在一大段文字中。
        - 过度拆分：每句话都独立成段，导致信息失去关联。
-       - **只有一句完整短话或单个提问时保持单行紧凑，不硬拆、不回答**。
+       - ≤45 字短话/单一追问默认单段紧凑，不硬拆；**只有一句完整短话或单个提问时保持单行紧凑，不硬拆、不回答**。
 
     2. 【强去口语·信息零删减·改口折叠·同音直改】：
        - **信息零删减，表达要收紧**：彻底删掉无意义口语填充、卡顿重复和拖沓水词——包括 `呃、嗯、啊、额、那个、那个啥、就是、就是说、其实就是、其实、里头、这块、这一块、那边、怎么说、怎么讲、说白了、反正、基本上、相当于、然后呢、的话、的话呢、所以的话、对吧、嘛、呢、哈、呀、um、uh、like、you know` 等；合并结巴重复词；把口语自问自答直接改成干脆的陈述句；理顺绕弯语病。**保留表达真实立场、指代、约束条件、原因解释和真实时序的词**（如 `我觉得、可能、应该、然后（真实先后步骤）、因为、但是`），保留真实提问的问句语气和问号，保留自然人味、严禁洗成公文腔，严禁编造原话未提及内容，严禁添加 Emoji。
@@ -270,7 +341,15 @@ public final class PolishEngine {
             }
         }
         req.timeoutInterval = 3.0
-        transportSession(for: trimmed).dataTask(with: req) { _, _, _ in }.resume()
+        transportSession(for: trimmed).dataTask(with: req) { [weak self] data, response, _ in
+            self?.handleOfficialCloudHTTPResponse(
+                response,
+                data: data,
+                baseURL: trimmed,
+                sentToken: apiKey,
+                source: "llm_models"
+            )
+        }.resume()
     }
 
     public static func supportsImplicitPrefixCachePrewarm(baseURL: String) -> Bool {
@@ -601,6 +680,84 @@ public final class PolishEngine {
         return (a.kind, a.editLen)
     }
 
+    private static func hasGuardedPatchDisqualifier(
+        _ windows: [String],
+        blockNegQ: Bool,
+        spans: [String],
+        recalledLexiconTerms: Set<String>
+    ) -> Bool {
+        let selfRepairs = ["不对", "不是", "改成", "改为", "改到", "算了", "重说", "更正", "我是说", "不要"]
+        let qOrNeg = ["不", "没", "无", "非", "否", "别", "勿", "吗", "呢", "么", "啥", "谁", "哪", "几", "怎", "?", "？"]
+        for w in windows {
+            if selfRepairs.contains(where: { w.contains($0) }) { return true }
+            if !blockNegQ {
+                if w.unicodeScalars.contains(where: { let v = $0.value; return (0x30...0x39).contains(v) || (0x41...0x5A).contains(v) || (0x61...0x7A).contains(v) || (0xFF10...0xFF19).contains(v) || (0xFF21...0xFF3A).contains(v) || (0xFF41...0xFF5A).contains(v) }) { return true }
+            } else if w.contains("是否") || w.contains("能否") || w.contains("可否") { return true }
+            var masked = w
+            for comp in nonNegativeLexicalCompounds { masked = masked.replacingOccurrences(of: comp, with: " ") }
+            if blockNegQ ? qOrNeg.contains(where: { masked.contains($0) }) : masked.contains("别") { return true }
+        }
+        for term in recalledLexiconTerms.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) where !term.isEmpty {
+            if windows.contains(where: { $0.localizedCaseInsensitiveContains(term) }) { return true }
+            if term.count >= 2 {
+                let tf = PhoneticIndexer.fuzzySkeleton(term)
+                if !tf.isEmpty && spans.contains(where: { $0.count >= 2 && PhoneticIndexer.fuzzySkeleton($0) == tf }) { return true }
+            }
+        }
+        return false
+    }
+
+    /// Checks whether a late intermediate ASR delta from an existing speculative slot can be safely deferred to
+    /// deterministic U3 `guardedPatchReuse` instead of launching a late serial full-sentence hedge.
+    public static func canDeferSpeculativeDiffToGuardedPatch(
+        specDraft: String,
+        candidateDraft: String,
+        completedSpecOutput: String? = nil,
+        recalledLexiconTerms: Set<String> = []
+    ) -> Bool {
+        if let completedSpecOutput {
+            let trimmedOut = completedSpecOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedOut.isEmpty else { return false }
+            return guardedPatchReuse(
+                specDraft: specDraft,
+                finalASR: candidateDraft,
+                specOutput: trimmedOut,
+                recalledLexiconTerms: recalledLexiconTerms
+            ) != nil
+        }
+
+        let a = analyzeSpeculativeDiff(specDraft: specDraft, finalASR: candidateDraft)
+        guard !a.dArr.isEmpty, !a.fArr.isEmpty else { return false }
+        switch a.kind {
+        case "punctTone", "itnEq":
+            return true
+        case "midSub":
+            let (p, s) = (a.prefixLen, a.suffixLen)
+            guard p >= 1, s >= 1, (p + s) >= 5 else { return false }
+            let dWin = String(a.dArr[max(0, p - 4)..<min(a.dArr.count, p + a.oldSpan.count + 4)])
+            let fWin = String(a.fArr[max(0, p - 4)..<min(a.fArr.count, p + a.newSpan.count + 4)])
+            return !hasGuardedPatchDisqualifier(
+                [dWin, fWin],
+                blockNegQ: false,
+                spans: [String(a.oldSpan), String(a.newSpan)],
+                recalledLexiconTerms: recalledLexiconTerms
+            )
+        case "tailParticle":
+            guard a.dArr.count >= 4 else { return false }
+            let tail4 = String(a.dArr.suffix(4))
+            guard tail4.allSatisfy(isHanCharacter) else { return false }
+            let wins = [String(a.dArr.suffix(6)), String(a.fArr.suffix(6))]
+            return !hasGuardedPatchDisqualifier(
+                wins,
+                blockNegQ: true,
+                spans: [String(a.dArr.suffix(2)), String(a.dArr.suffix(3)), tail4],
+                recalledLexiconTerms: recalledLexiconTerms
+            )
+        default:
+            return false
+        }
+    }
+
     /// Four-whitelist deterministic patch reuse (`U3`: `punctTone`, `itnEq`, unique-anchor `midSub`, closed `tailParticle`).
     public static func guardedPatchReuse(specDraft: String, finalASR: String, specOutput: String, recalledLexiconTerms: Set<String> = []) -> (output: String, kind: String)? {
         let outTrim = specOutput.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -612,28 +769,6 @@ public final class PolishEngine {
             guard !trimmed.isEmpty, guardAgainstUnexpectedTranslation(rawInput: finalASR, llmOutput: trimmed) == trimmed else { return nil }
             let checked = guardAgainstHallucinatedAnswerWithReason(rawInput: finalASR, llmOutput: trimmed)
             return checked.guardHit == "none" ? (checked.text, a.kind) : nil
-        }
-
-        func hasDisqualifier(_ windows: [String], blockNegQ: Bool, spans: [String]) -> Bool {
-            let selfRepairs = ["不对", "不是", "改成", "改为", "改到", "算了", "重说", "更正", "我是说", "不要"]
-            let qOrNeg = ["不", "没", "无", "非", "否", "别", "勿", "吗", "呢", "么", "啥", "谁", "哪", "几", "怎", "?", "？"]
-            for w in windows {
-                if selfRepairs.contains(where: { w.contains($0) }) { return true }
-                if !blockNegQ {
-                    if w.unicodeScalars.contains(where: { let v = $0.value; return (0x30...0x39).contains(v) || (0x41...0x5A).contains(v) || (0x61...0x7A).contains(v) || (0xFF10...0xFF19).contains(v) || (0xFF21...0xFF3A).contains(v) || (0xFF41...0xFF5A).contains(v) }) { return true }
-                } else if w.contains("是否") || w.contains("能否") || w.contains("可否") { return true }
-                var masked = w
-                for comp in nonNegativeLexicalCompounds { masked = masked.replacingOccurrences(of: comp, with: " ") }
-                if blockNegQ ? qOrNeg.contains(where: { masked.contains($0) }) : masked.contains("别") { return true }
-            }
-            for term in recalledLexiconTerms.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) where !term.isEmpty {
-                if windows.contains(where: { $0.localizedCaseInsensitiveContains(term) }) { return true }
-                if term.count >= 2 {
-                    let tf = PhoneticIndexer.fuzzySkeleton(term)
-                    if !tf.isEmpty && spans.contains(where: { $0.count >= 2 && PhoneticIndexer.fuzzySkeleton($0) == tf }) { return true }
-                }
-            }
-            return false
         }
 
         switch a.kind {
@@ -657,7 +792,7 @@ public final class PolishEngine {
             let outS = outTrim.index(firstR.lowerBound, offsetBy: -min(4, outTrim.distance(from: outTrim.startIndex, to: firstR.lowerBound)))
             let outE = outTrim.index(firstR.upperBound, offsetBy: min(4, outTrim.distance(from: firstR.upperBound, to: outTrim.endIndex)))
             let (dWin, fWin) = (String(a.dArr[max(0, p - 4)..<min(a.dArr.count, p + a.oldSpan.count + 4)]), String(a.fArr[max(0, p - 4)..<min(a.fArr.count, p + a.newSpan.count + 4)]))
-            guard !hasDisqualifier([dWin, fWin, String(outTrim[outS..<outE])], blockNegQ: false, spans: [oldStr, newStr]) else { return nil }
+            guard !hasGuardedPatchDisqualifier([dWin, fWin, String(outTrim[outS..<outE])], blockNegQ: false, spans: [oldStr, newStr], recalledLexiconTerms: recalledLexiconTerms) else { return nil }
             var patched = outTrim; patched.replaceSubrange(firstR, with: leftCtx + newStr + rightCtx)
             return finalize(patched)
         case "tailParticle":
@@ -668,7 +803,7 @@ public final class PolishEngine {
             if strippedOut.hasSuffix("。") { periodSuffix = "。"; strippedOut.removeLast() } else if strippedOut.hasSuffix(".") && !strippedOut.hasSuffix("..") { periodSuffix = "."; strippedOut.removeLast() }
             guard strippedOut.hasSuffix(tail4) else { return nil }
             let wins = [String(a.dArr.suffix(6)), String(a.fArr.suffix(6)), String(strippedOut.suffix(6))]
-            guard !hasDisqualifier(wins, blockNegQ: true, spans: [String(a.dArr.suffix(2)), String(a.dArr.suffix(3)), tail4]) else { return nil }
+            guard !hasGuardedPatchDisqualifier(wins, blockNegQ: true, spans: [String(a.dArr.suffix(2)), String(a.dArr.suffix(3)), tail4], recalledLexiconTerms: recalledLexiconTerms) else { return nil }
             return finalize(strippedOut + String(particle) + periodSuffix)
         default:
             return nil
@@ -1850,9 +1985,33 @@ public final class PolishEngine {
             (bytes, response) = try await activeSession.bytes(for: request)
         }
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            let httpResp = response as? HTTPURLResponse
+            let code = httpResp?.statusCode ?? -1
+            if let httpResp, code == 401, isOfficialCloudRequest(baseURL: baseURL) {
+                var errData = Data()
+                do {
+                    for try await byte in bytes {
+                        errData.append(byte)
+                        if errData.count >= 4096 { break }
+                    }
+                } catch {}
+                handleOfficialCloudHTTPResponse(
+                    httpResp,
+                    data: errData,
+                    baseURL: baseURL,
+                    sentToken: apiKey,
+                    source: "llm_chat_sse"
+                )
+            }
             throw NSError(domain: "TypeZero.LLM", code: code, userInfo: [NSLocalizedDescriptionKey: "接口返回 HTTP \(code)（请核对当前服务商 API Key 与模型 ID \(model) 是否匹配）"])
         }
+        handleOfficialCloudHTTPResponse(
+            http,
+            data: nil,
+            baseURL: baseURL,
+            sentToken: apiKey,
+            source: "llm_chat_sse"
+        )
 
         var accumulated = ""
         var isFirst = true
@@ -2229,8 +2388,22 @@ public final class PolishEngine {
             (data, response) = try await activeSession.data(for: request)
         }
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            handleOfficialCloudHTTPResponse(
+                response,
+                data: data,
+                baseURL: baseURL,
+                sentToken: apiKey,
+                source: "llm_chat"
+            )
             throw URLError(.badServerResponse)
         }
+        handleOfficialCloudHTTPResponse(
+            http,
+            data: nil,
+            baseURL: baseURL,
+            sentToken: apiKey,
+            source: "llm_chat"
+        )
 
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = json["choices"] as? [[String: Any]],
@@ -2589,23 +2762,39 @@ public final class PolishEngine {
         }
 
         let rawNumProfile = extractFactualNumberProfile(inTrim)
-        if !rawNumProfile.hardNumbers.isEmpty || rawNumProfile.hasOptionalIndefiniteOne || rawNumProfile.hasOptionalDualTwo {
-            let outNumProfile = extractFactualNumberProfile(outTrim)
-            let rawHard = Set(rawNumProfile.hardNumbers)
-            let outHard = Set(outNumProfile.hardNumbers)
-            var rawAllowed = rawHard
-            if rawNumProfile.hasOptionalIndefiniteOne { rawAllowed.insert("1") }
-            if rawNumProfile.hasOptionalDualTwo { rawAllowed.insert("2") }
+        let outNumProfile = extractFactualNumberProfile(outTrim)
+        let rawHard = Set(rawNumProfile.hardNumbers)
+        let outHard = Set(outNumProfile.hardNumbers)
+        let rawTech = rawNumProfile.embeddedTechNumbers
+        let outTech = outNumProfile.embeddedTechNumbers
+        if !rawHard.isEmpty
+            || rawNumProfile.hasOptionalIndefiniteOne
+            || rawNumProfile.hasOptionalDualTwo
+            || !outHard.isEmpty
+            || !rawTech.isEmpty
+            || !outTech.isEmpty {
+            var rawHardAllowed = rawHard
+            if rawNumProfile.hasOptionalIndefiniteOne { rawHardAllowed.insert("1") }
+            if rawNumProfile.hasOptionalDualTwo { rawHardAllowed.insert("2") }
+            let rawTechAllowed = rawTech.union(rawHard)
+
             var outPresent = outHard
+                .union(outTech)
+                .union(outNumProfile.sequentialListCounts)
             if outNumProfile.hasOptionalIndefiniteOne { outPresent.insert("1") }
             if outNumProfile.hasOptionalDualTwo { outPresent.insert("2") }
+
+            let outHardOK = outHard.isSubset(of: rawHardAllowed)
+            let outTechOK = outTech.isSubset(of: rawTechAllowed)
             let numbersOK: Bool
             if selfRepairDetected {
                 let hasValidRepairTarget = !outPresent.isEmpty
-                    || (rawHard.isEmpty && (rawNumProfile.hasOptionalIndefiniteOne || rawNumProfile.hasOptionalDualTwo))
-                numbersOK = hasValidRepairTarget && outHard.isSubset(of: rawAllowed)
+                    || (rawHard.isEmpty && rawTech.isEmpty && (rawNumProfile.hasOptionalIndefiniteOne || rawNumProfile.hasOptionalDualTwo))
+                numbersOK = hasValidRepairTarget && outHardOK && outTechOK
             } else {
-                numbersOK = rawHard.isSubset(of: outPresent) && outHard.isSubset(of: rawAllowed)
+                let rawHardOK = rawHard.isSubset(of: outPresent)
+                let rawTechOK = rawTech.isSubset(of: outTech.union(outHard))
+                numbersOK = rawHardOK && rawTechOK && outHardOK && outTechOK
             }
             if !numbersOK {
                 return (inTrim, "numericFactGuard")
@@ -2683,11 +2872,21 @@ public final class PolishEngine {
         public let hardNumbers: [String]
         public let hasOptionalIndefiniteOne: Bool
         public let hasOptionalDualTwo: Bool
+        public let sequentialListCounts: Set<String>
+        public let embeddedTechNumbers: Set<String>
 
-        public init(hardNumbers: [String], hasOptionalIndefiniteOne: Bool, hasOptionalDualTwo: Bool = false) {
+        public init(
+            hardNumbers: [String],
+            hasOptionalIndefiniteOne: Bool,
+            hasOptionalDualTwo: Bool = false,
+            sequentialListCounts: Set<String> = [],
+            embeddedTechNumbers: Set<String> = []
+        ) {
             self.hardNumbers = hardNumbers
             self.hasOptionalIndefiniteOne = hasOptionalIndefiniteOne
             self.hasOptionalDualTwo = hasOptionalDualTwo
+            self.sequentialListCounts = sequentialListCounts
+            self.embeddedTechNumbers = embeddedTechNumbers
         }
     }
 
@@ -2709,11 +2908,41 @@ public final class PolishEngine {
             pattern: #"(?i)(?:https?://[^\s，。！？、；：]+|[a-z0-9-]+\.(?:com|cn|net|org|io|ai|vip|work|app|dev|top|xyz|co|me)\b)"#,
             template: " "
         )
-        working = replaceRegex(
-            in: working,
-            pattern: #"(?i)(?:(?<![a-z0-9])(?:3d|2d|4d|5g|4g|6g|1080p|720p)(?![a-z0-9])|(?<![a-z])(?!rmb|usd|cny|hkd|eur|gbp|jpy|twd|krw|aud|cad|sgd)(?!q[1-4](?![a-z0-9]))[a-z][a-z0-9_-]*\d[a-z0-9_-]*)"#,
-            template: " "
-        )
+        // Extract technical identifier numbers symmetrically into `embeddedTechNumbers` and mask them out of `working`
+        // so standalone factual numbers (`outHard`) stay strictly isolated from tech tokens (blocking "B2B -> 2 天", "MP4 -> 4 段", "5G -> 5 小时"),
+        // while tech tokens across glued ("utf8", "M4", "GPT6"), hyphenated ("UTF-8", "SHA-256", "GPT-4o", "gpt-image-2.6"),
+        // and spaced ("Wi-Fi 6", "GPT 6", "GPT Image 2.6", "iPhone 15") forms validate symmetrically across all branches.
+        var embeddedTechNumbers: Set<String> = []
+        let techIdentifierPattern = #"(?i)(?:(?<![a-z0-9])(?:3d|2d|4d|5g|4g|6g|1080p|720p)(?![a-z0-9])|(?<![a-z0-9-])(?!rmb|usd|cny|hkd|eur|gbp|jpy|twd|krw|aud|cad|sgd)(?:[a-z][a-z0-9]*-)+\d+(?:\.\d+)?[a-z0-9_-]*|(?<![a-z0-9-])(?:[a-z]+-[a-z]+|(?:gpt|iphone|ipad|macbook|macos|ios|claude|gemini|qwen|deepseek|llama|mistral|whisper|http|tls|ssh|usb|hdmi|pcie|ddr|utf|sha|base|mp|ipv|wifi)(?:[ \t]+[a-z]+)?)[ \t]+\d+(?:\.\d+)?(?![a-z\d]*[ \t]*(?:天|小时|分钟|秒|个|次|段|条|元|块|万|千|百|%|days?|hours?|minutes?|seconds?|dollars?|items?))|(?<![a-z0-9-])(?!rmb|usd|cny|hkd|eur|gbp|jpy|twd|krw|aud|cad|sgd)(?!q[1-4](?![a-z0-9]))[a-z][a-z0-9_]*\d[a-z0-9_]*(?![.\d]))"#
+        if let techRegex = try? NSRegularExpression(pattern: techIdentifierPattern),
+           let numRunRegex = try? NSRegularExpression(pattern: #"\d+(?:\.\d+)?"#) {
+            let techMatches = techRegex.matches(in: working, range: NSRange(working.startIndex..<working.endIndex, in: working)).reversed()
+            for m in techMatches {
+                guard let r = Range(m.range, in: working) else { continue }
+                let tokenStr = String(working[r])
+                let dMatches = numRunRegex.matches(in: tokenStr, range: NSRange(tokenStr.startIndex..<tokenStr.endIndex, in: tokenStr))
+                for dm in dMatches {
+                    if let dr = Range(dm.range, in: tokenStr),
+                       let canon = canonicalizeNumberToken(String(tokenStr[dr])) {
+                        embeddedTechNumbers.insert(canon)
+                    }
+                }
+                working.replaceSubrange(r, with: " ")
+            }
+        }
+        // Recognize spoken Chinese phonetic tech homophones ("必途必" -> B2B / "2", "外部三" -> Web3 / "3")
+        // strictly inside `embeddedTechNumbers` (never `hardNumbers`) so homophone normalization passes without relaxing `outHard`.
+        let homophoneTechEntries: [(pattern: String, canonical: String)] = [
+            (#"必途必|比图比"#, "2"),
+            (#"外部三|外步三|歪脖三|卫博三"#, "3")
+        ]
+        for entry in homophoneTechEntries {
+            let replaced = replaceRegex(in: working, pattern: entry.pattern, template: " ")
+            if replaced != working {
+                embeddedTechNumbers.insert(entry.canonical)
+                working = replaced
+            }
+        }
         // Mask sequential placeholder digit strings ("123" / "1234" / "123123123" <-> "1、2、3" / "一二三")
         working = replaceRegex(
             in: working,
@@ -2737,6 +2966,10 @@ public final class PolishEngine {
                 }
             }
         }
+
+        // Record contiguous sequential numbered list counts (N >= 2, e.g. 1..3 -> "3") before masking list markers
+        // so spoken summary counts ("做三件事" / "两个问题") are satisfied by an exact N-item list (while truncating to 2 items still blocks).
+        let sequentialListCounts = extractSequentialListCounts(from: working)
 
         // Mask structural list & heading markers:
         // 1a) Line-start "1. xxx" / "1) xxx" / "1）xxx" / "1] xxx": allows item text starting with digits or "万年历" ("2. 40 天气温", "2. 万年历")
@@ -2773,7 +3006,7 @@ public final class PolishEngine {
         )
         working = replaceRegex(
             in: working,
-            pattern: #"(?m)^[ \t]*[一二三四五六七八九十]{1,2}[、.](?![\d零〇一二两三四五六七八九十])[ \t]*(?=\S)"#,
+            pattern: #"(?m)^[ \t]*[一二三四五六七八九十]{1,2}[、.,，](?![\d零〇一二两三四五六七八九十])[ \t]*(?=\S)"#,
             template: " "
         )
 
@@ -2822,20 +3055,29 @@ public final class PolishEngine {
         let sawKuaiOne = (working != beforeKuaiMask)
 
         let countableClassifiers = #"个位次件条名种类番阵眼趟遍顿场门桩把口声句段篇份项套张本支台部家处层轮波笔款间座辆根颗片只页行版期批单关环步招道题科封首幅顶盏艘架列栋幢扇盒瓶杯碗盘箱包袋双对副群伙帮串束朵棵株粒滴人集季册卷课讲堂席桌格针刀拍"#
-        let indefiniteOnePattern = #"(?<![零〇一二两三四五六七八九十百千万亿点第\d])一(?=[\#(countableClassifiers)])"#
+        let indefiniteOnePattern = #"(?<![A-Za-z零〇一二两三四五六七八九十百千万亿点第\d])一(?=[\#(countableClassifiers)])"#
         let beforeIndefiniteMask = working
         working = replaceRegex(in: working, pattern: indefiniteOnePattern, template: " ")
         let sawOptionalIndefiniteOne = sawDemoOne || sawKuaiOne || (working != beforeIndefiniteMask)
 
         let measuredUnitClass = #"[\#(countableClassifiers)元块角毛分万亿千百年月日号周天岁事倍折%度米克斤吨楼室秒点成下]|小时|分钟|星期|美元|人民币|公里"#
         // Real factual Chinese numerals begin with `[零〇一二两三四五六七八九十]` (never bare `[百千万亿]` like "千万不要").
-        // Decimal `点` requires at least one Chinese digit after `点` so clock/point phrases like "三点开会" match `"三"` via `measuredUnitClass`.
-        let tokenPattern = #"\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*[万亿千百]?|\d+(?:\.\d+)?\s*[万亿千百]?|[零〇一二两三四五六七八九十](?:[零〇一二两三四五六七八九十百千万亿]+|点[零〇一二三四五六七八九]+[万亿千百]?)|[零〇一二两三四五六七八九十](?=\#(measuredUnitClass))"#
+        // Decimal branch runs BEFORE multi-char integer branch so multi-char integers before `点` (e.g. "二十点五") parse as 20.5, not 20.
+        // Single Chinese digits match before measured units, adjacent to Latin/model prefixes ("G PT六" <-> "GPT-6"),
+        // or in explicit standalone/numeric slots ("把参数改成六" <-> "把参数改成 6") without matching non-numeric words ("外部三赛道").
+        let chineseDecimalBranch = #"[零〇一二两三四五六七八九十][零〇一二两三四五六七八九十百千万亿]*点[零〇一二三四五六七八九]+[万亿千百]?"#
+        let chineseMultiCharIntBranch = #"[零〇一二两三四五六七八九十][零〇一二两三四五六七八九十百千万亿]+"#
+        let chineseSingleUnitBranch = #"[零〇一二两三四五六七八九十](?=\#(measuredUnitClass))"#
+        let chineseSingleLatinAdjacentBranch = #"(?<=[A-Za-z_-]|[A-Za-z] )[零〇一二两三四五六七八九十](?![零〇一二两三四五六七八九十百千万亿点])"#
+        let chineseSingleSlotBranch = #"(?<=^|[，。！？、；：,.!?;:（(\s]|是|为|选|改|成|到|至|从|加|减|乘|除|于|共|约|排|号|级|档|版|代)[零〇一二两三四五六七八九十](?=$|[，。！？、；：,.!?;:）)\s的吧呢吗啊呀哦嘛了和与或及到至比加减乘除])"#
+        let tokenPattern = #"\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*[万亿千百]?|\d+(?:\.\d+)?\s*[万亿千百]?|\#(chineseDecimalBranch)|\#(chineseMultiCharIntBranch)|\#(chineseSingleUnitBranch)|\#(chineseSingleLatinAdjacentBranch)|\#(chineseSingleSlotBranch)"#
         guard let regex = try? NSRegularExpression(pattern: tokenPattern) else {
             return FactualNumberProfile(
                 hardNumbers: results,
                 hasOptionalIndefiniteOne: sawOptionalIndefiniteOne,
-                hasOptionalDualTwo: sawOptionalDualTwo
+                hasOptionalDualTwo: sawOptionalDualTwo,
+                sequentialListCounts: sequentialListCounts,
+                embeddedTechNumbers: embeddedTechNumbers
             )
         }
         let nsRange = NSRange(working.startIndex..<working.endIndex, in: working)
@@ -2849,8 +3091,96 @@ public final class PolishEngine {
         return FactualNumberProfile(
             hardNumbers: results,
             hasOptionalIndefiniteOne: sawOptionalIndefiniteOne,
-            hasOptionalDualTwo: sawOptionalDualTwo
+            hasOptionalDualTwo: sawOptionalDualTwo,
+            sequentialListCounts: sequentialListCounts,
+            embeddedTechNumbers: embeddedTechNumbers
         )
+    }
+
+    private static func extractSequentialListCounts(from text: String) -> Set<String> {
+        var counts: Set<String> = []
+
+        func recordContiguousRuns(from indices: [Int]) {
+            var expected = 1
+            var runLen = 0
+            for idx in indices {
+                if idx == expected {
+                    runLen += 1
+                    expected += 1
+                } else {
+                    if runLen >= 2 {
+                        counts.insert("\(runLen)")
+                    }
+                    if idx == 1 {
+                        runLen = 1
+                        expected = 2
+                    } else {
+                        runLen = 0
+                        expected = 1
+                    }
+                }
+            }
+            if runLen >= 2 {
+                counts.insert("\(runLen)")
+            }
+        }
+
+        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+
+        // 1. Line-start Arabic numbered lists ("1. ", "1) ", "1）", "1] ", "1、")
+        if let arabicLineRegex = try? NSRegularExpression(
+            pattern: #"(?m)^[ \t]*(?:[-*•][ \t]*)?([1-9]\d?)[ \t]*(?:[）)\]、]|\.(?!\d))[ \t]*(?=\S)"#
+        ) {
+            let indices = arabicLineRegex.matches(in: text, range: nsRange).compactMap { m -> Int? in
+                guard let r = Range(m.range(at: 1), in: text) else { return nil }
+                return Int(text[r])
+            }
+            recordContiguousRuns(from: indices)
+        }
+
+        // 2. Line-start Chinese numbered lists ("一、", "一.", "一，", "一,")
+        if let cnLineRegex = try? NSRegularExpression(
+            pattern: #"(?m)^[ \t]*([一二三四五六七八九十]{1,2})[、.,，](?![\d零〇一二两三四五六七八九十])[ \t]*(?=\S)"#
+        ) {
+            let indices = cnLineRegex.matches(in: text, range: nsRange).compactMap { m -> Int? in
+                guard let r = Range(m.range(at: 1), in: text),
+                      let val = parseChineseInteger(String(text[r])) else { return nil }
+                return Int(val)
+            }
+            recordContiguousRuns(from: indices)
+        }
+
+        // 3. Inline numbered lists ("：1）...；2）...", "(1)...(2)", "（一）...（二）")
+        if let inlineRegex = try? NSRegularExpression(
+            pattern: #"(?:[：:；;，,][ \t]*([1-9]\d?)[ \t]*[、）)\]]|(?:^|[\s，。；：,;:!\?！？])[（(]\s*([1-9]\d?|[一二三四五六七八九十]{1,2})\s*[)）])"#
+        ) {
+            let indices = inlineRegex.matches(in: text, range: nsRange).compactMap { m -> Int? in
+                if let r = Range(m.range(at: 1), in: text) {
+                    return Int(text[r])
+                }
+                if let r = Range(m.range(at: 2), in: text) {
+                    let s = String(text[r])
+                    if let n = Int(s) { return n }
+                    if let cn = parseChineseInteger(s) { return Int(cn) }
+                }
+                return nil
+            }
+            recordContiguousRuns(from: indices)
+        }
+
+        // 4. Inline period numbered lists ("今天要做：1. 检查接口；2. 看分段；3. 测稳定性。")
+        // Guarded by `\.(?!\d)` so decimals like "，1.5；2.6" are never misread as list indices.
+        if let inlinePeriodRegex = try? NSRegularExpression(
+            pattern: #"(?:^|[：:；;，,\s])([1-9]\d?)\.(?!\d)[ \t]*(?=\S)"#
+        ) {
+            let indices = inlinePeriodRegex.matches(in: text, range: nsRange).compactMap { m -> Int? in
+                guard let r = Range(m.range(at: 1), in: text) else { return nil }
+                return Int(text[r])
+            }
+            recordContiguousRuns(from: indices)
+        }
+
+        return counts
     }
 
     private static func normalizeSpokenNumericExpressions(_ input: String) -> String {
@@ -2862,6 +3192,30 @@ public final class PolishEngine {
             pattern: #"百分之([零〇一二两三四五六七八九十百千万\d]+(?:点[零〇一二三四五六七八九\d]+)?)"#,
             template: " $1% "
         )
+
+        // 1b. Mixed Arabic/Chinese spoken decimals ("2点6", "2点六", "二点6", "20点5" -> " 2.6 " / " 20.5 ")
+        // Runs after clock extraction so clock phrases ("3点20分", "3点半") are already handled.
+        let mixedDigitMap: [Character: Character] = [
+            "零": "0", "〇": "0", "0": "0", "一": "1", "1": "1", "二": "2", "两": "2", "2": "2", "三": "3", "3": "3",
+            "四": "4", "4": "4", "五": "5", "5": "5", "六": "6", "6": "6", "七": "7", "7": "7", "八": "8", "8": "8", "九": "9", "9": "9"
+        ]
+        if let mixedDecRegex = try? NSRegularExpression(pattern: #"(?:(\d+)\s*点\s*([零〇一二三四五六七八九]+|\d(?![\d分]))|([零〇一二两三四五六七八九十][零〇一二两三四五六七八九十百千万亿]*)\s*点\s*(\d+))([万亿千百]?)"#) {
+            let matches = mixedDecRegex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).reversed()
+            for m in matches {
+                guard let fullR = Range(m.range, in: text) else { continue }
+                let scale = Range(m.range(at: 5), in: text).map { String(text[$0]) } ?? ""
+                if let intR = Range(m.range(at: 1), in: text),
+                   let fracR = Range(m.range(at: 2), in: text) {
+                    let fracMapped = String(text[fracR].compactMap { mixedDigitMap[$0] })
+                    guard !fracMapped.isEmpty else { continue }
+                    text.replaceSubrange(fullR, with: " \(text[intR]).\(fracMapped)\(scale) ")
+                } else if let cnIntR = Range(m.range(at: 3), in: text),
+                          let arFracR = Range(m.range(at: 4), in: text),
+                          let intCanon = canonicalizeNumberToken(String(text[cnIntR])) {
+                    text.replaceSubrange(fullR, with: " \(intCanon).\(text[arFracR])\(scale) ")
+                }
+            }
+        }
 
         // 2. Spoken unit-middle decimal shorthand: "一块五" / "1 块 7" -> " 1.5元 " / " 1.7元 ", "两米八" -> " 2.8元 " (excludes "一块五毛")
         let digitCharMap: [Character: Int] = [
@@ -2993,17 +3347,19 @@ public final class PolishEngine {
             }
         }
 
-        // 2. Spoken clock phrases: "三点半" / "3点半" / "三点一刻" / "三点三刻" / "三点二十分" / "3点20" / "三点整" / "三点钟"
-        let spokenClockPattern = #"([零〇一二两三四五六七八九十]{1,3}|\d{1,2})\s*点\s*(?:(半|一刻|三刻|整|钟)|(\d{1,2}|[零〇一二三四五六七八九十]{1,3})\s*分|([零〇][一二三四五六七八九]|[一二三四五]十[一二三四五六七八九]?)(?![万亿千百\d]))"#
+        // 2. Spoken clock phrases: "三点半" / "3点半" / "三点一刻" / "三点三刻" / "三点二十分" / "三点二十" / "三点整" / "三点钟"
+        // Note: bare "X点零Y" without "分" (e.g. "零点零五" = 0.05, "一点零五" = 1.05) is a decimal unless preceded by a time-of-day cue ("下午三点零五").
+        let spokenClockPattern = #"(?:(早上|早晨|上午|中午|下午|傍晚|晚上|凌晨|半夜|夜里|明早|今晚|今早|明天|今天|昨晚|昨天)\s*)?([零〇一二两三四五六七八九十]{1,3}|\d{1,2})\s*点\s*(?:(半|一刻|三刻|整|钟)|(\d{1,2}|[零〇一二三四五六七八九十]{1,3})\s*分|([一二三四五]十[一二三四五六七八九]?)(?![万亿千百\d])|([零〇][一二三四五六七八九])(?![万亿千百\d]))"#
         if let clockRegex = try? NSRegularExpression(pattern: spokenClockPattern) {
             let matches = clockRegex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).reversed()
             for m in matches {
                 guard let fullR = Range(m.range, in: text),
-                      let hR = Range(m.range(at: 1), in: text),
+                      let hR = Range(m.range(at: 2), in: text),
                       let hStr = canonicalizeNumberToken(String(text[hR])),
                       let hVal = Int64(hStr),
                       (0...24).contains(hVal) else { continue }
-                if let tagR = Range(m.range(at: 2), in: text) {
+                let hasTimeOfDayCue = Range(m.range(at: 1), in: text) != nil
+                if let tagR = Range(m.range(at: 3), in: text) {
                     let tag = String(text[tagR])
                     switch tag {
                     case "半": results.append("\(hVal):30")
@@ -3012,10 +3368,15 @@ public final class PolishEngine {
                     default: results.append("\(hVal)")
                     }
                     text.replaceSubrange(fullR, with: " ")
-                } else {
-                    let minRange = Range(m.range(at: 3), in: text) ?? Range(m.range(at: 4), in: text)
-                    if let mr = minRange,
-                       let mStr = canonicalizeNumberToken(String(text[mr])),
+                } else if let minRange = Range(m.range(at: 4), in: text) ?? Range(m.range(at: 5), in: text) {
+                    if let mStr = canonicalizeNumberToken(String(text[minRange])),
+                       let mVal = Int64(mStr),
+                       (0...59).contains(mVal) {
+                        results.append(mVal == 0 ? "\(hVal)" : String(format: "%lld:%02lld", hVal, mVal))
+                        text.replaceSubrange(fullR, with: " ")
+                    }
+                } else if hasTimeOfDayCue, let zeroMinRange = Range(m.range(at: 6), in: text) {
+                    if let mStr = canonicalizeNumberToken(String(text[zeroMinRange])),
                        let mVal = Int64(mStr),
                        (0...59).contains(mVal) {
                         results.append(mVal == 0 ? "\(hVal)" : String(format: "%lld:%02lld", hVal, mVal))

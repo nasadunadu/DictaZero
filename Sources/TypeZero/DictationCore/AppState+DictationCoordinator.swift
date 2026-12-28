@@ -594,11 +594,50 @@ extension AppState {
             try? await Task.sleep(nanoseconds: graceNs)
         }
 
+        let allowLatePatchableSuppression = (snapshotMode == .dictate && !isStylePreviewRoute && PolishEngine.isGuardedPatchReuseEnabled)
+
+        func recalledLexiconTokenSet(for text: String) -> Set<String> {
+            let entries: [LexiconEntry] = personalizationEnabledSnapshot
+                ? lexiconStore.recallRelevantTermsForScene(
+                    rawTranscript: text,
+                    activeDomain: snapshotContext.sceneDomain,
+                    activeWindowTitle: snapshotContext.windowTitle,
+                    enabledPacks: enabledPacksSnapshot,
+                    liveTerms: liveTermsSnapshot,
+                    recentContextTexts: recentTexts,
+                    limit: 26
+                )
+                : lexiconStore.recallRelevantTerms(
+                    for: text,
+                    activeWindowTitle: snapshotContext.windowTitle,
+                    limit: 26
+                )
+            var tokens = Set<String>()
+            for e in entries {
+                let t = e.term.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !t.isEmpty { tokens.insert(t) }
+                for a in e.aliases {
+                    let ca = a.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !ca.isEmpty { tokens.insert(ca) }
+                }
+            }
+            return tokens
+        }
+
         // Stage 2: If trailing syllable arrived during grace, feed Slot 2 (`tailHedge`) WITHOUT killing Slot 1!
         let postGraceDraft = testHooks?.liveStreamingDraftOverride?() ?? asrEngine.currentLiveStreamingDraft
         if !postGraceDraft.isEmpty {
             let stage2Ms = Int((DispatchTime.now().uptimeNanoseconds - stopTriggeredAt.uptimeNanoseconds) / 1_000_000)
-            dualSpec.offerIntermediateTail(draft: postGraceDraft, launchOffsetMs: stage2Ms, builder: makeSpeculativeTask)
+            let lateTokens = (allowLatePatchableSuppression && stage2Ms >= DictationCoreContract.lateHedgeSuppressElapsedMs)
+                ? recalledLexiconTokenSet(for: postGraceDraft)
+                : []
+            dualSpec.offerIntermediateTail(
+                draft: postGraceDraft,
+                launchOffsetMs: stage2Ms,
+                allowLatePatchableSuppression: allowLatePatchableSuppression,
+                recalledLexiconTerms: lateTokens,
+                builder: makeSpeculativeTask
+            )
         }
 
         isSessionActive = false
@@ -617,7 +656,16 @@ extension AppState {
                 let t = Task { @MainActor in
                     guard !Task.isCancelled, !finalASRLanded else { return }
                     let ms = Int((DispatchTime.now().uptimeNanoseconds - stopTriggeredAt.uptimeNanoseconds) / 1_000_000)
-                    dualSpec.offerIntermediateTail(draft: intermediateText, launchOffsetMs: ms, builder: makeSpeculativeTask)
+                    let lateTokens = (allowLatePatchableSuppression && ms >= DictationCoreContract.lateHedgeSuppressElapsedMs)
+                        ? recalledLexiconTokenSet(for: intermediateText)
+                        : []
+                    dualSpec.offerIntermediateTail(
+                        draft: intermediateText,
+                        launchOffsetMs: ms,
+                        allowLatePatchableSuppression: allowLatePatchableSuppression,
+                        recalledLexiconTerms: lateTokens,
+                        builder: makeSpeculativeTask
+                    )
                 }
                 hedgeTasks.append(t)
             }
@@ -755,6 +803,7 @@ extension AppState {
         if let matched = dualSpec.selectMatchingSlot(for: rawText) {
             liveInputSession?.haltPacerForAtomicFinalize()
             specLaunchedDraft = matched.matchedDraft
+            let matchedLaunchMs = matched.launchMs
             let specRes = await matched.task.value
             dualSpec.cancelAll()
             if !specRes.text.isEmpty {
@@ -769,7 +818,7 @@ extension AppState {
                 usedFastPath = specRes.usedFastPath
                 specStatus = matched.slotName
                 specSlotLabel = (matched.slotName == "hit-hedge") ? "hedge" : "primary"
-                specLaunchMs = (matched.slotName == "hit-hedge") ? dualSpec.tailHedgeLaunchMs : dualSpec.primaryLaunchMs
+                specLaunchMs = matchedLaunchMs
             } else {
                 let fallbackRes: (text: String, correctedSource: String?, latencyMs: Int, usedFastPath: Bool)
                 if let polishHook = testHooks?.polishOverride {
@@ -1125,7 +1174,7 @@ extension AppState {
         let text: String, latencyMs: Int, totalMs: Int, usedFastPath: Bool, kind: String, draft: String, launchMs: Int
     }
 
-    nonisolated private static let patchableSpecDiffKinds: Set<String> = ["punctTone", "itnEq", "midSub", "tailParticle"]
+    nonisolated private static let patchableSpecDiffKinds: Set<String> = DictationCoreContract.patchableSpecDiffKinds
 
     nonisolated private static func awaitOutcomeWithBudget(
         _ task: Task<DualSlotSpeculativePolisher.Outcome, Never>,

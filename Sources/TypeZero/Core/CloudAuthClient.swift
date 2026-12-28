@@ -262,18 +262,159 @@ private struct CloudMeResponse: Codable {
 }
 
 private struct CloudErrorResponse: Codable {
+    let code: String?
     let error: String?
     let message: String?
 }
 
-public enum CloudAuthError: LocalizedError, Sendable {
+public struct CloudHTTPAuthInspection: Equatable, Sendable {
+    public let isAuthError: Bool
+    public let statusCode: Int
+    public let errorCode: String?
+    public let message: String?
+}
+
+public enum CloudAuthErrorInspector {
+    public static func inspect(response: HTTPURLResponse, data: Data?) -> CloudHTTPAuthInspection {
+        let headerCode = CloudTokenRefreshHandler.headerValue(
+            named: CloudTokenRefreshHandler.authErrorHeaderName,
+            in: response
+        )?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var bodyCode: String?
+        var bodyMessage: String?
+
+        if let data, !data.isEmpty,
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let c = obj["code"] as? String, !c.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                bodyCode = c.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if let errStr = obj["error"] as? String, !errStr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                bodyMessage = errStr.trimmingCharacters(in: .whitespacesAndNewlines)
+            } else if let errObj = obj["error"] as? [String: Any] {
+                if bodyCode == nil, let nestedCode = errObj["code"] as? String,
+                   !nestedCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    bodyCode = nestedCode.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                if let nestedMsg = errObj["message"] as? String,
+                   !nestedMsg.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    bodyMessage = nestedMsg.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+            }
+            if bodyMessage == nil, let msgStr = obj["message"] as? String,
+               !msgStr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                bodyMessage = msgStr.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+
+        let resolvedCode: String? = {
+            if let c = bodyCode, !c.isEmpty { return c }
+            if let h = headerCode, !h.isEmpty { return h }
+            return nil
+        }()
+        let lowerCode = resolvedCode?.lowercased() ?? ""
+        let hasExplicitAuthCode = (lowerCode == "auth_expired" || lowerCode == "auth_invalid")
+            || (headerCode != nil && !(headerCode?.isEmpty ?? true))
+        let isAuthError = (response.statusCode == 401) || hasExplicitAuthCode
+
+        return CloudHTTPAuthInspection(
+            isAuthError: isAuthError,
+            statusCode: response.statusCode,
+            errorCode: resolvedCode,
+            message: bodyMessage
+        )
+    }
+}
+
+public enum CloudTokenRefreshHandler {
+    public static let refreshedTokenHeaderName = "X-TypeZero-Refreshed-Token"
+    public static let authErrorHeaderName = "X-TypeZero-Auth-Error"
+
+    public static func headerValue(named target: String, in response: HTTPURLResponse) -> String? {
+        if let direct = response.value(forHTTPHeaderField: target) {
+            return direct
+        }
+        let lowered = target.lowercased()
+        for (k, v) in response.allHeaderFields {
+            if let keyStr = k as? String, keyStr.lowercased() == lowered, let valStr = v as? String {
+                return valStr
+            }
+        }
+        return nil
+    }
+
+    /// Validates that a candidate token is non-empty, contains no whitespace/control characters,
+    /// and has a strict 3-segment Base64URL JWT structure (`header.payload.signature`).
+    public static func isValidJWTStructure(_ candidate: String) -> Bool {
+        guard !candidate.isEmpty else { return false }
+        for scalar in candidate.unicodeScalars {
+            if CharacterSet.whitespacesAndNewlines.contains(scalar)
+                || CharacterSet.controlCharacters.contains(scalar) {
+                return false
+            }
+        }
+        let segments = candidate.split(separator: ".", omittingEmptySubsequences: false)
+        guard segments.count == 3 else { return false }
+        for segment in segments {
+            guard !segment.isEmpty else { return false }
+            let validChars = segment.unicodeScalars.allSatisfy { sc in
+                (sc.value >= 0x41 && sc.value <= 0x5A)
+                    || (sc.value >= 0x61 && sc.value <= 0x7A)
+                    || (sc.value >= 0x30 && sc.value <= 0x39)
+                    || sc.value == 0x2D
+                    || sc.value == 0x5F
+                    || sc.value == 0x3D
+            }
+            guard validChars else { return false }
+        }
+        return true
+    }
+
+    /// Extracts a validated refreshed JWT from a `2xx` HTTP response if present and different from `currentToken`.
+    public static func extractValidatedRefreshedToken(
+        from response: HTTPURLResponse,
+        currentToken: String
+    ) -> String? {
+        guard (200...299).contains(response.statusCode) else { return nil }
+        guard let rawHeader = headerValue(named: refreshedTokenHeaderName, in: response) else {
+            return nil
+        }
+        guard isValidJWTStructure(rawHeader) else { return nil }
+        guard rawHeader != currentToken else { return nil }
+        return rawHeader
+    }
+
+    /// Atomically persists a validated refreshed JWT into Keychain without logging plaintext token content.
+    @discardableResult
+    public static func applyRefreshedTokenIfPresent(
+        from response: URLResponse?,
+        currentToken: String? = nil,
+        loadToken: () -> String = { KeychainHelper.loadCloudJWT() },
+        saveToken: (String) -> Bool = { KeychainHelper.saveCloudJWT($0) },
+        onUpdated: ((String) -> Void)? = nil
+    ) -> Bool {
+        guard let http = response as? HTTPURLResponse else { return false }
+        let existing = currentToken ?? loadToken()
+        guard let newToken = extractValidatedRefreshedToken(from: http, currentToken: existing) else {
+            return false
+        }
+        guard saveToken(newToken) else { return false }
+        ContextInjector.appendInjectionTrace("cloudTokenRefreshed status=\(http.statusCode)")
+        onUpdated?(newToken)
+        return true
+    }
+}
+
+public enum CloudAuthError: LocalizedError, Sendable, Equatable {
     case invalidURL
     case serverError(String)
+    case authExpired(code: String?, message: String)
 
     public var errorDescription: String? {
         switch self {
         case .invalidURL: return "云端服务地址无效"
         case .serverError(let msg): return msg
+        case .authExpired(_, let msg): return msg
         }
     }
 }
@@ -315,6 +456,22 @@ public enum CloudAuthClient {
             return nil
         }
         return prop.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static let tokenObserverLock = NSLock()
+    nonisolated(unsafe) private static var _onTokenRefreshed: (@Sendable (String) -> Void)?
+
+    public static func setOnTokenRefreshed(_ handler: (@Sendable (String) -> Void)?) {
+        tokenObserverLock.lock()
+        _onTokenRefreshed = handler
+        tokenObserverLock.unlock()
+    }
+
+    private static func notifyTokenRefreshed(_ newToken: String) {
+        tokenObserverLock.lock()
+        let handler = _onTokenRefreshed
+        tokenObserverLock.unlock()
+        handler?(newToken)
     }
 
     private static let session: URLSession = {
@@ -411,7 +568,14 @@ public enum CloudAuthClient {
             "platform": "macos"
         ])
         let (data, resp) = try await session.data(for: req)
-        try validateHTTP(resp, data: data)
+        try validateHTTP(resp, data: data, treat401AsAuthExpired: existingToken != nil)
+        if let existingToken {
+            CloudTokenRefreshHandler.applyRefreshedTokenIfPresent(
+                from: resp,
+                currentToken: existingToken.trimmingCharacters(in: .whitespacesAndNewlines),
+                onUpdated: { notifyTokenRefreshed($0) }
+            )
+        }
         if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let msg = obj["message"] as? String, !msg.isEmpty {
             return msg
@@ -473,21 +637,46 @@ public enum CloudAuthClient {
         return (decoded.asrReady, decoded.voucher)
     }
 
-    public static func fetchProfile(token: String) async throws -> CloudUserProfile {
-        guard let url = URL(string: "\(baseURL)/api/me") else { throw CloudAuthError.invalidURL }
+    public static func fetchProfile(
+        token: String,
+        baseURL: String = Self.baseURL,
+        urlSession: URLSession? = nil,
+        saveRefreshedToken: ((String) -> Bool)? = nil
+    ) async throws -> CloudUserProfile {
+        let trimmedBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let url = URL(string: "\(trimmedBase)/api/me") else { throw CloudAuthError.invalidURL }
         var req = URLRequest(url: url)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (data, resp) = try await session.data(for: req)
-        try validateHTTP(resp, data: data)
+        let activeSession = urlSession ?? session
+        let (data, resp) = try await activeSession.data(for: req)
+        try validateHTTP(resp, data: data, treat401AsAuthExpired: true)
+        CloudTokenRefreshHandler.applyRefreshedTokenIfPresent(
+            from: resp,
+            currentToken: token,
+            saveToken: saveRefreshedToken ?? { KeychainHelper.saveCloudJWT($0) },
+            onUpdated: { notifyTokenRefreshed($0) }
+        )
         let decoded = try JSONDecoder().decode(CloudMeResponse.self, from: data)
         return decoded.user
     }
 
-    private static func validateHTTP(_ response: URLResponse, data: Data) throws {
+    private static func validateHTTP(
+        _ response: URLResponse,
+        data: Data,
+        treat401AsAuthExpired: Bool = false
+    ) throws {
         guard let http = response as? HTTPURLResponse else {
             throw CloudAuthError.serverError("无法连接云端服务")
         }
         guard (200...299).contains(http.statusCode) else {
+            let inspection = CloudAuthErrorInspector.inspect(response: http, data: data)
+            let fallbackMsg = inspection.message ?? "服务返回 HTTP \(http.statusCode)"
+            if http.statusCode == 401 {
+                let codeLower = inspection.errorCode?.lowercased() ?? ""
+                if treat401AsAuthExpired || codeLower == "auth_expired" || codeLower == "auth_invalid" {
+                    throw CloudAuthError.authExpired(code: inspection.errorCode, message: fallbackMsg)
+                }
+            }
             if let errObj = try? JSONDecoder().decode(CloudErrorResponse.self, from: data),
                let msg = errObj.error ?? errObj.message, !msg.isEmpty {
                 throw CloudAuthError.serverError(msg)
